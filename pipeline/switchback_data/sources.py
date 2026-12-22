@@ -53,7 +53,30 @@ def osm_extract(cache: str, bbox: Sequence[float], url: str = GEOFABRIK_AZ, regi
 
 def arcgis_query(url: str, bbox: Sequence[float], out_fields: str, where: str = "1=1",
                  page: int = 1000) -> List[dict]:
-    """Paged envelope query returning GeoJSON features in WGS84."""
+    """Paged envelope query returning GeoJSON features in WGS84. Checks the total against the server's own
+    count and retries with smaller pages if pages came back short (Dec 22 2026: one run got 51 of 427)."""
+    expected = arcgis_count(url, bbox, where)
+    for size in (page, 200, 100):
+        feats = _arcgis_pages(url, bbox, out_fields, where, size)
+        if expected is None or len(feats) >= expected:
+            return feats
+        print(f"{url}: got {len(feats)} of {expected} features with page size {size}; retrying", flush=True)
+        time.sleep(5)
+    raise RuntimeError(f"{url}: only {len(feats)} of {expected} features after retries")
+
+
+def arcgis_count(url: str, bbox, where: str = "1=1"):
+    params = {"where": where, "geometry": ",".join(str(v) for v in bbox), "geometryType": "esriGeometryEnvelope",
+              "inSR": "4326", "spatialRel": "esriSpatialRelIntersects", "returnCountOnly": "true", "f": "json"}
+    try:
+        r = requests.get(url, params=params, timeout=120, headers=UA)
+        r.raise_for_status()
+        return int(r.json()["count"])
+    except Exception:
+        return None
+
+
+def _arcgis_pages(url: str, bbox, out_fields: str, where: str, page: int) -> List[dict]:
     feats: List[dict] = []
     offset = 0
     while True:

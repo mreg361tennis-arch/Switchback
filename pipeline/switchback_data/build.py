@@ -78,6 +78,17 @@ def km2(geom):
     return geom.area * (111.32 ** 2) * math.cos(math.radians(lat))
 
 
+def published_trail_count(region_id: str):
+    """Trail count of the data now live on the site, or None if it can't be read."""
+    import urllib.request
+    site = os.environ.get("SITE_URL", "https://mreg361tennis-arch.github.io/Switchback")
+    try:
+        with urllib.request.urlopen(f"{site}/data/regions/{region_id}.meta.json", timeout=30) as r:
+            return int(json.load(r).get("trail_count") or 0) or None
+    except Exception:
+        return None
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--region", required=True)
@@ -126,6 +137,11 @@ def main(argv=None):
     trails = [t for t in trails if bbox[0] <= t["start"][0] <= bbox[2] and bbox[1] <= t["start"][1] <= bbox[3]]
     trails.sort(key=lambda t: t["name"])
     log(f"trails: {len(trails)}")
+    prev = published_trail_count(region["id"])
+    if prev and len(trails) < prev * 0.95 and not os.environ.get("ALLOW_SHRINK"):
+        log(f"STOP: {len(trails)} trails, down from {prev} published. A source probably answered short; "
+            "keeping the published data. Set ALLOW_SHRINK=1 to publish anyway.")
+        sys.exit(3)
     junctions.add_junctions(trails)
     log("junctions:", sum(len(t["junctions"]) for t in trails), "on", sum(1 for t in trails if t["junctions"]), "trails")
 
