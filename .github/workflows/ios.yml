@@ -17,6 +17,9 @@ jobs:
   build:
     runs-on: macos-15
     timeout-minutes: 75
+    defaults:
+      run:
+        shell: bash
     env:
       SITE_URL: https://mreg361tennis-arch.github.io/Switchback
       BUNDLE_ID: io.github.mreg361tennis-arch.switchback
