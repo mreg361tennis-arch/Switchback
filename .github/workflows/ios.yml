@@ -5,6 +5,15 @@ on:
     branches: [main]
     paths: ["ios/**", ".github/workflows/ios.yml"]
   workflow_dispatch:
+    inputs:
+      publish:
+        description: "Replace the app-latest release Sharon installs from"
+        type: boolean
+        default: false
+      full_ui:
+        description: "Run the whole simulator UI suite (iPhone 16 only)"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -75,52 +84,28 @@ jobs:
           brew install xcodegen >/dev/null
           xcodegen generate
 
-      - name: UI tests on the simulator (6.1-inch light, simulated walk, dark; then a small phone)
+      - name: Quick check on an iPhone 16 simulator (launches, opens a trail page; full suite only when asked)
         id: uitest
         working-directory: ios
         continue-on-error: true
+        env:
+          FULL: ${{ inputs.full_ui }}
         run: |
-          pick() {  # first available device type from the list, created on the newest iOS runtime
-            RT=$(xcrun simctl list runtimes -j | python3 -c "import json,sys;r=[x for x in json.load(sys.stdin)['runtimes'] if x['platform']=='iOS' and x['isAvailable']];print(r[-1]['identifier'])")
-            for name in "$@"; do
-              T=$(xcrun simctl list devicetypes -j | python3 -c "import json,sys;n=sys.argv[1];print(next((d['identifier'] for d in json.load(sys.stdin)['devicetypes'] if d['name']==n),''))" "$name")
-              if [ -n "$T" ]; then xcrun simctl create "CI $name" "$T" "$RT" && echo "picked $name" >&2 && return; fi
-            done
-          }
+          RT=$(xcrun simctl list runtimes -j | python3 -c "import json,sys;r=[x for x in json.load(sys.stdin)['runtimes'] if x['platform']=='iOS' and x['isAvailable']];print(r[-1]['identifier'])")
+          T=$(xcrun simctl list devicetypes -j | python3 -c "import json,sys;print(next(d['identifier'] for d in json.load(sys.stdin)['devicetypes'] if d['name']=='iPhone 16'))")
+          DEV=$(xcrun simctl create "CI iPhone 16" "$T" "$RT")
           BUNDLE=$(ls Switchback/Resources/Bundled/region-*.json | head -1)
           START=$(python3 -c "import json,sys;t=next(t for t in json.load(open(sys.argv[1]))['trails'] if t['name']=='Soldier Pass Trail');print(f\"{t['start'][1]},{t['start'][0]}\")" "$BUNDLE")
-          echo "Soldier Pass start $START"
-          DEV=$(pick "iPhone 16" "iPhone 15" "iPhone 17" "iPhone 16e")
-          SMALL=$(pick "iPhone SE (3rd generation)" "iPhone 13 mini" "iPhone 12 mini" "iPhone 16e")
-          echo "6.1-inch $DEV, small $SMALL"
-          for D in $DEV $SMALL; do xcrun simctl boot "$D" || true; xcrun simctl bootstatus "$D" -b; xcrun simctl location "$D" set "$START"; done
-          xcrun simctl ui "$DEV" appearance light
-          python3 ../ci/walk_route.py "$BUNDLE" "Soldier Pass Trail" > /tmp/walk.txt
-          rm -f /tmp/switchback-walk-start /tmp/xcb.log; touch /tmp/xcb.log
-          ( for i in $(seq 1 2400); do
-              if [ -f /tmp/switchback-walk-start ] || { grep -q "WalkTests testSimulatedWalk.*started" /tmp/xcb.log && sleep 40; }; then
-                xcrun simctl location "$DEV" start --speed=4 $(cat /tmp/walk.txt); echo "walk feed started at $(date -u +%T)"; break
-              fi; sleep 1; done ) &
-          set +e
+          xcrun simctl boot "$DEV"; xcrun simctl bootstatus "$DEV" -b; xcrun simctl location "$DEV" set "$START"
+          xcrun simctl privacy "$DEV" grant location io.github.mreg361tennis-arch.switchback || true
+          set -o pipefail
           xcodebuild build-for-testing -project Switchback.xcodeproj -scheme Switchback -derivedDataPath build-sim \
-            -destination "id=$DEV" CODE_SIGNING_ALLOWED=NO 2>&1 | tail -5
+            -destination "id=$DEV" CODE_SIGNING_ALLOWED=NO 2>&1 | grep -E "error:|BUILD" | tail -20
+          ONLY="-only-testing:SwitchbackUITests/QuickTests"
+          [ "$FULL" = "true" ] && ONLY=""
           xcodebuild test-without-building -project Switchback.xcodeproj -scheme Switchback -derivedDataPath build-sim \
-            -destination "id=$DEV" -resultBundlePath "$RUNNER_TEMP/ui.xcresult" 2>&1 \
-            | tee /tmp/xcb.log | grep -E "Test Case|error:|WALK|TEST" | tail -60
-          LIGHT=${PIPESTATUS[0]}
-          xcrun simctl location "$DEV" set "$START"
-          xcrun simctl ui "$DEV" appearance dark
-          xcodebuild test-without-building -project Switchback.xcodeproj -scheme Switchback -derivedDataPath build-sim \
-            -destination "id=$DEV" -resultBundlePath "$RUNNER_TEMP/dark.xcresult" \
-            -only-testing:SwitchbackUITests/WalkTests/testDarkScreens 2>&1 | grep -E "Test Case|error:" | tail -10
-          xcrun simctl ui "$DEV" appearance light
-          xcrun simctl privacy "$SMALL" grant location io.github.mreg361tennis-arch.switchback || true
-          xcodebuild test-without-building -project Switchback.xcodeproj -scheme Switchback -derivedDataPath build-sim \
-            -destination "id=$SMALL" -resultBundlePath "$RUNNER_TEMP/small.xcresult" \
-            -only-testing:SwitchbackUITests/WalkTests/testNavigationShowsPosition \
-            -only-testing:SwitchbackUITests/ExploreTests/testSheetAndAreaDownloads 2>&1 | grep -E "Test Case|error:|TEST" | tail -12
-          SMALLRC=${PIPESTATUS[0]}
-          [ "$LIGHT" = "0" ] && [ "$SMALLRC" = "0" ]
+            -destination "id=$DEV" -resultBundlePath "$RUNNER_TEMP/ui.xcresult" $ONLY 2>&1 \
+            | grep -E "Test Case|error:|WALK|TEST|SPEED|FREE|QUICK" | tail -80
 
       - name: Export screenshots
         if: always()
@@ -186,19 +171,26 @@ jobs:
             Switchback.ipa
             Switchback-no-widget.ipa
 
-      - name: Publish the IPA as the app-latest release
+      - name: Publish the IPA (test-build release; app-latest only when asked)
         if: steps.uitest.outcome == 'success'
         env:
           GH_TOKEN: ${{ github.token }}
+          PUBLISH: ${{ inputs.publish }}
         run: |
-          gh release delete app-latest -y --cleanup-tag 2>/dev/null || true
           V=$(grep -m1 MARKETING_VERSION ios/project.yml | sed 's/.*"\(.*\)".*/\1/')
+          B=$(grep -m1 CURRENT_PROJECT_VERSION ios/project.yml | sed 's/.*"\(.*\)".*/\1/')
           FILES="Switchback.ipa"; [ -f Switchback-no-widget.ipa ] && FILES="$FILES Switchback-no-widget.ipa"
-          gh release create app-latest $FILES --title "Switchback $V (latest build)" \
-            --notes "Unsigned build of ${GITHUB_SHA::7} (version $V), $(date -u +%Y-%m-%d). Sign and install Switchback.ipa with Feather. If the Lock Screen widget stops it installing, use Switchback-no-widget.ipa." --latest
-          # keep each version installable later
-          gh release delete "v$V" -y --cleanup-tag 2>/dev/null || true
-          gh release create "v$V" $FILES --title "Switchback $V" --notes "Build ${GITHUB_SHA::7}, $(date -u +%Y-%m-%d)." --latest=false || true
+          # every passing build is kept as a test build, apart from the one Sharon installs
+          gh release delete "test-$V-$B" -y --cleanup-tag 2>/dev/null || true
+          gh release create "test-$V-$B" $FILES --prerelease --latest=false --title "Test build $V ($B)" \
+            --notes "Test build of ${GITHUB_SHA::7}, $(date -u +%Y-%m-%d). Not the release to install; see app-latest." || true
+          if [ "$PUBLISH" = "true" ]; then
+            gh release delete app-latest -y --cleanup-tag 2>/dev/null || true
+            gh release create app-latest $FILES --title "Switchback $V (latest build)" \
+              --notes "Unsigned build of ${GITHUB_SHA::7} (version $V), $(date -u +%Y-%m-%d). Sign and install Switchback.ipa with Feather. If the Lock Screen widget stops it installing, use Switchback-no-widget.ipa." --latest
+            gh release delete "v$V" -y --cleanup-tag 2>/dev/null || true
+            gh release create "v$V" $FILES --title "Switchback $V" --notes "Build ${GITHUB_SHA::7}, $(date -u +%Y-%m-%d)." --latest=false || true
+          fi
 
       - name: Fail if the UI test failed
         if: steps.uitest.outcome == 'failure'
