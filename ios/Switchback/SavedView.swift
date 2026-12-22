@@ -18,6 +18,10 @@ struct SavedView: View {
                 if page == .lists { lists } else { downloads }
             }
             .navigationTitle("Saved")
+            .toolbar {
+                NavigationLink { SettingsView() } label: { Image(systemName: "gearshape") }
+                    .accessibilityLabel("Settings")
+            }
             .navigationDestination(for: String.self) { id in
                 if let t = store.trail(id) { TrailDetailView(trail: t) } else if let p = store.park(id) { ParkView(park: p) }
             }

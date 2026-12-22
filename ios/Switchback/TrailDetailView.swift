@@ -73,6 +73,7 @@ struct TrailDetailView: View {
                 if let link = officialLink {
                     Link(destination: link) { Label("Official page", systemImage: "safari") }
                 }
+                ReviewsSection(trail: trail)
                 Text("Trail line from \(sourceName). Stats computed from USGS elevation data.")
                     .font(.caption).foregroundStyle(.secondary)
             }
