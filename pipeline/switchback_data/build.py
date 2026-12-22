@@ -178,7 +178,13 @@ def main(argv=None):
             "bundle_sha1": hashlib.sha1(raw).hexdigest(), "trail_count": len(trails),
             "park_count": len(park_recs)}
     json.dump(meta, open(os.path.join(rdir, f"{region['id']}.meta.json"), "w"), indent=1)
-    log(f"bundle {len(raw)/1e6:.1f} MB")
+    log(f"bundle {len(raw)/1e6:.1f} MB for {len(trails)} trails ({len(raw)/max(1,len(trails))/1e3:.1f} KB per trail)")
+    for p in park_recs[:30]:
+        mb = f"{p['download_bytes']/1e6:.1f} MB" if p.get("download_bytes") else "too large for one download"
+        log(f"park: {p['name']} | {p['designation']} | {len(p['trail_ids'])} trails | {p['area_km2']} km2 | {mb}")
+    for t in trails:
+        if t["key"] in {trails_mod.name_key(x["name"]) for x in region["test_trails"]} and t.get("download_bytes"):
+            log(f"trail download: {t['name']} ({t['park_name']}) {t['download_bytes']/1e6:.2f} MB")
     if errors:
         for e in errors:
             log("VALIDATION FAILED:", e)
