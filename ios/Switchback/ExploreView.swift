@@ -268,7 +268,8 @@ struct ExploreView: View {
             }
             .padding(.bottom, 8)
             .measureHeight($headerHeight)
-            resultList
+            // the list is only built while it can be seen, so a closed sheet costs nothing
+            if detent != .peek || drag != 0 { resultList }
         }
         .padding(.horizontal, 16)
         .frame(height: sheetHeight(H), alignment: .top)

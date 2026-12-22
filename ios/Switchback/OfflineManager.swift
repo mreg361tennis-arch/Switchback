@@ -43,7 +43,17 @@ final class OfflineManager: NSObject, ObservableObject {
                                                name: NSNotification.Name.MLNOfflinePackError, object: nil)
     }
 
-    @objc private func progressChanged(_ n: Notification) { Task { @MainActor in self.reload() } }
+    private var reloadPending = false
+    /// Progress arrives many times a second during a download; refresh the list at most twice a second.
+    @objc private func progressChanged(_ n: Notification) {
+        Task { @MainActor in
+            guard !self.reloadPending else { return }
+            self.reloadPending = true
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            self.reloadPending = false
+            self.reload()
+        }
+    }
 
     @objc private func packError(_ n: Notification) {
         let err = n.userInfo?[MLNOfflinePackUserInfoKey.error] as? NSError

@@ -141,6 +141,7 @@ jobs:
 
       - name: Publish screenshots to the ci-screens branch (for review)
         if: always()
+        continue-on-error: true
         run: |
           for d in shots shots-dark shots-small; do (cd $d && python3 - <<'PY' || true
           import json, os
@@ -154,7 +155,9 @@ jobs:
           for f in shots-dark/*.png; do [ -f "$f" ] && mv "$f" "shots/dark-$(basename "$f")"; done
           for f in shots-small/*.png; do [ -f "$f" ] && mv "$f" "shots/small-$(basename "$f")"; done
           cd shots
-          find . -type f ! -name '*.png' ! -name '*.jpg' ! -name '*.jpeg' -delete || true
+          # small JPEGs keep the push well under GitHub's request limits
+          for f in *.png; do [ -f "$f" ] && sips -s format jpeg -s formatOptions 55 -Z 1400 "$f" --out "${f%.png}.jpg" >/dev/null && rm "$f"; done
+          find . -type f ! -name '*.jpg' -delete || true
           ls
           git init -q -b ci-screens
           git -c user.name=ci -c user.email=ci@users.noreply.github.com add -A
