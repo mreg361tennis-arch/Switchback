@@ -1,0 +1,45 @@
+{
+  "id": "sedona-flagstaff",
+  "name": "Sedona and Flagstaff",
+  "bbox": [
+    -112.1,
+    34.6,
+    -111.35,
+    35.45
+  ],
+  "test_trails": [
+    {
+      "name": "Island Trail",
+      "near": [
+        -111.5097,
+        35.169
+      ],
+      "within_m": 2500
+    },
+    {
+      "name": "Rim Trail",
+      "near": [
+        -111.5097,
+        35.1717
+      ],
+      "within_m": 2500
+    },
+    {
+      "name": "Soldier Pass Trail",
+      "near": [
+        -111.7856,
+        34.883
+      ],
+      "within_m": 3000
+    },
+    {
+      "name": "Devil's Bridge Trail",
+      "near": [
+        -111.8136,
+        34.9036
+      ],
+      "within_m": 3000
+    }
+  ],
+  "osm_extract": "https://download.geofabrik.de/north-america/us/arizona-latest.osm.pbf"
+}

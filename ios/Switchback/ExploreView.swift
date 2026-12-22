@@ -29,6 +29,7 @@ struct ExploreView: View {
         NavigationStack(path: $path) {
             ZStack(alignment: .bottom) {
                 TrailMap(mode: .explore, trails: filtered, focus: selected, locateToken: locateToken,
+                         cameraBounds: store.regionInfos.first?.bbox,
                          onSelectTrail: { id in selectedId = id; expanded = false },
                          onRegionChange: { b, z in visible = b; zoom = z })
                     .ignoresSafeArea(edges: .top)

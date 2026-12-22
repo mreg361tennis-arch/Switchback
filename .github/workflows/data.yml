@@ -21,6 +21,9 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
     env:
       SITE_URL: https://mreg361tennis-arch.github.io/Switchback
     steps:
@@ -32,20 +35,11 @@ jobs:
           cache: pip
           cache-dependency-path: pipeline/requirements.txt
 
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-
       - name: Install tools
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq osmium-tool
           pip install -q -r pipeline/requirements.txt
-          gh release download -R protomaps/go-pmtiles --pattern '*Linux_x86_64.tar.gz' -O /tmp/pmtiles.tgz
-          tar -xzf /tmp/pmtiles.tgz -C /tmp pmtiles
-          /tmp/pmtiles version
-        env:
-          GH_TOKEN: ${{ github.token }}
 
       - name: Unit tests
         working-directory: pipeline
@@ -55,61 +49,34 @@ jobs:
         uses: actions/cache@v4
         with:
           path: pipeline/.cache/terrain
-          key: terrain-v1-${{ hashFiles('pipeline/region.json') }}
+          key: terrain-v1-${{ hashFiles('pipeline/regions/*.json') }}
 
-      - name: Find newest Protomaps build
-        id: pm
+      - name: Map style (OpenFreeMap Liberty + terrain + contours)
         run: |
-          for i in $(seq 0 14); do
-            d=$(date -u -d "-$i day" +%Y%m%d)
-            if curl -sfI "https://build.protomaps.com/$d.pmtiles" >/dev/null; then
-              echo "url=https://build.protomaps.com/$d.pmtiles" >> "$GITHUB_OUTPUT"; echo "build $d"; exit 0
-            fi
-          done
-          echo "no Protomaps build found in 15 days"; exit 1
-
-      - name: Map style, fonts and sprites
-        run: |
-          mkdir -p site/fonts site/sprites
-          cd pipeline/style && npm install --no-audit --no-fund --silent && node build_style.mjs ../../site/style.json "$SITE_URL" && cd ../..
-          git clone -q --depth 1 https://github.com/protomaps/basemaps-assets /tmp/assets
-          python - <<'PY'
-          import json, shutil, os
-          fonts = set()
-          for stack in json.load(open("site/style.fonts.json")):
-              fonts.update(stack.split(","))
-          fonts.update(["Noto Sans Regular", "Noto Sans Medium", "Noto Sans Italic"])
-          for f in sorted(fonts):
-              src = os.path.join("/tmp/assets/fonts", f)
-              if os.path.isdir(src):
-                  shutil.copytree(src, os.path.join("site/fonts", f), dirs_exist_ok=True)
-                  print("font", f)
-              else:
-                  print("MISSING font", f)
-          for name in os.listdir("/tmp/assets/sprites/v4"):
-              if name.startswith("light"):
-                  shutil.copy(os.path.join("/tmp/assets/sprites/v4", name), "site/sprites/" + name)
-                  print("sprite", name)
-          PY
-          rm site/style.fonts.json
-          du -sh site/fonts site/sprites
+          mkdir -p site
+          BBOXES=$(python -c "import json,glob;print(json.dumps([json.load(open(p))['bbox'] for p in sorted(glob.glob('pipeline/regions/*.json'))]))")
+          python pipeline/style/build_style.py site/style.json "$SITE_URL" "$BBOXES"
 
       - name: Build trails and tiles
         working-directory: pipeline
         run: |
-          python -m switchback_data.build --region region.json --out ../site --cache .cache \
-            --protomaps-build "${{ steps.pm.outputs.url }}" --pmtiles-bin /tmp/pmtiles
+          for r in regions/*.json; do
+            echo "::group::$r"
+            python -m switchback_data.build --region "$r" --out ../site --cache .cache
+            echo "::endgroup::"
+          done
+          python -m switchback_data.index ../site
 
       - name: Site summary
         run: |
           touch site/.nojekyll
           cat > site/index.html <<'HTML'
           <!doctype html><meta charset="utf-8"><title>Switchback map data</title>
-          <p>Map and trail data for the Switchback hiking app. Data © OpenStreetMap contributors (ODbL), Protomaps,
+          <p>Map and trail data for the Switchback hiking app. Data © OpenStreetMap contributors (ODbL), OpenFreeMap,
           NPS, USDA Forest Service; terrain courtesy of the U.S. Geological Survey.</p>
           HTML
           du -sh site; find site -type f | wc -l
-          cat site/data/manifest.json
+          cat site/data/regions.json
 
       - name: Keep the data bundle for review
         uses: actions/upload-artifact@v4

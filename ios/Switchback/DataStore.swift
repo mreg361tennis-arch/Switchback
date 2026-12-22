@@ -38,6 +38,7 @@ final class DataStore: ObservableObject {
     @Published private(set) var parks: [Park] = []
     @Published private(set) var regions: [RegionIndexEntry] = []
     @Published private(set) var tileStats: TileStats?
+    @Published private(set) var regionInfos: [RegionInfo] = []
     @Published private(set) var status: String = "Loading trails…"
     @Published var savedIds: Set<String> = [] { didSet { saveSaved() } }
     @Published private(set) var hikes: [RecordedHike] = []
@@ -90,6 +91,7 @@ final class DataStore: ObservableObject {
     private func apply(_ bundles: [RegionBundle]) {
         var ts: [Trail] = [], ps: [Park] = []
         for b in bundles { ts += b.trails; ps += b.parks; tileStats = b.tiles ?? tileStats }
+        regionInfos = bundles.map(\.region)
         trails = ts.sorted { $0.name < $1.name }
         parks = ps.sorted { $0.trailIds.count > $1.trailIds.count }
         trailById = Dictionary(ts.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })

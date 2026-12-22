@@ -1,6 +1,6 @@
 """Build the region data bundle and map tiles.
 
-usage: python -m switchback_data.build --region region.json --out site --cache .cache [--skip-tiles]
+usage: python -m switchback_data.build --region regions/ID.json --out site --cache .cache [--skip-tiles]
 """
 from __future__ import annotations
 
@@ -83,8 +83,6 @@ def main(argv=None):
     ap.add_argument("--out", required=True)
     ap.add_argument("--cache", default=".cache")
     ap.add_argument("--skip-tiles", action="store_true")
-    ap.add_argument("--protomaps-build", default="")
-    ap.add_argument("--pmtiles-bin", default="pmtiles")
     args = ap.parse_args(argv)
 
     region = json.load(open(args.region))
@@ -95,7 +93,7 @@ def main(argv=None):
     sampler = TerrainSampler(os.path.join(args.cache, "terrain"), zoom=14)
 
     log("OSM extract")
-    pbf = sources.osm_extract(args.cache, bbox)
+    pbf = sources.osm_extract(args.cache, bbox, region.get("osm_extract", sources.GEOFABRIK_AZ), region["id"])
     od = osm_mod.read_osm(pbf)
     log(f"OSM: {len(od.named_ways)} named trail names, {len(od.route_ways)} routes, "
         f"{len(od.trailheads)} trailheads, {len(od.parking)} parking, {len(od.parks)} park areas")
@@ -168,13 +166,15 @@ def main(argv=None):
         "tiles": tile_meta,
     }
     raw = json.dumps(bundle, separators=(",", ":")).encode()
-    with open(os.path.join(data_dir, "region.json"), "wb") as f:
+    rdir = os.path.join(data_dir, "regions")
+    os.makedirs(rdir, exist_ok=True)
+    with open(os.path.join(rdir, f"{region['id']}.json"), "wb") as f:
         f.write(raw)
-    manifest = {"schema": 1, "built_at": now, "region": region["id"],
-                "bundle": "data/region.json", "bundle_bytes": len(raw),
-                "bundle_sha1": hashlib.sha1(raw).hexdigest(), "trail_count": len(trails),
-                "park_count": len(park_recs)}
-    json.dump(manifest, open(os.path.join(data_dir, "manifest.json"), "w"), indent=1)
+    meta = {"id": region["id"], "name": region["name"], "bbox": region["bbox"], "built_at": now,
+            "bundle": f"data/regions/{region['id']}.json", "bundle_bytes": len(raw),
+            "bundle_sha1": hashlib.sha1(raw).hexdigest(), "trail_count": len(trails),
+            "park_count": len(park_recs)}
+    json.dump(meta, open(os.path.join(rdir, f"{region['id']}.meta.json"), "w"), indent=1)
     log(f"bundle {len(raw)/1e6:.1f} MB")
     if errors:
         for e in errors:
@@ -183,57 +183,58 @@ def main(argv=None):
     log("validation passed")
 
 
+def _sample_sizes(url_tmpl, bbox, zooms, per_zoom=6):
+    from .elevation import _http_get
+    out = {}
+    for z in zooms:
+        xs = list(tiles.tiles_for_bbox(bbox, z))
+        sample = xs[:: max(1, len(xs) // per_zoom)][:per_zoom]
+        n = []
+        for x, y in sample:
+            try:
+                n.append(len(_http_get(url_tmpl.format(z=z, x=x, y=y))))
+            except Exception as e:
+                log("sample failed", z, x, y, e)
+        if n:
+            out[z] = sum(n) / len(n)
+    return out
+
+
 def build_tiles(args, region, sampler, trails, park_recs):
     from shapely.geometry import shape
+    import requests
     out = args.out
-    base_dir = os.path.join(out, "tiles", "base")
     cont_dir = os.path.join(out, "tiles", "contours")
-    pm = args.pmtiles_bin
-    build = args.protomaps_build
-    log("Protomaps extracts from", build)
-    detail = tiles.protomaps_extract(build, os.path.join(args.cache, "detail.pmtiles"), region["bbox"],
-                                     0, region["maxzoom"], pm)
-    context = tiles.protomaps_extract(build, os.path.join(args.cache, "context.pmtiles"),
-                                      region["context_bbox"], 0, region["context_maxzoom"], pm)
-    sizes = tiles.pmtiles_to_dir(detail, base_dir)
-    s2 = tiles.pmtiles_to_dir(context, base_dir)
-    for z, v in s2.items():
-        sizes[z] += v
-    log("base tiles:", {z: len(v) for z, v in sorted(sizes.items())},
-        f"{sum(sum(v) for v in sizes.values())/1e6:.0f} MB")
     log("contours")
     arr, x0, y0 = tiles.terrain_mosaic(sampler, region["bbox"], 13)
     lines = tiles.contour_lines(arr, x0, y0, 13, 40.0)
     csizes = tiles.write_contour_tiles(lines, 13, cont_dir, [11, 12, 13, 14], region["bbox"])
     log("contour tiles:", {z: len(v) for z, v in sorted(csizes.items())},
         f"{sum(sum(v) for v in csizes.values())/1e6:.1f} MB")
-    # average terrain tile size per zoom, measured on a sample
-    tsz = {}
-    for z in range(8, 14):
-        xs = list(tiles.tiles_for_bbox(region["bbox"], z))
-        sample = xs[:: max(1, len(xs) // 6)][:6]
-        n = []
-        for x, y in sample:
-            from .elevation import TERRARIUM_URL, _http_get
-            n.append(len(_http_get(TERRARIUM_URL.format(z=z, x=x, y=y))))
-        tsz[z] = sum(n) / len(n)
-    avg = {"base": {z: (sum(v) / len(v)) for z, v in sizes.items() if v},
-           "contours": {z: (sum(v) / len(v)) for z, v in csizes.items() if v},
-           "terrain": tsz}
-    dirs = {"base": base_dir, "contours": cont_dir}
+    from .elevation import TERRARIUM_URL
+    tsz = _sample_sizes(TERRARIUM_URL, region["bbox"], range(8, 14))
+    base = {}
+    try:
+        tj = requests.get("https://tiles.openfreemap.org/planet", timeout=30, headers=sources.UA).json()
+        base = _sample_sizes(tj["tiles"][0], region["bbox"], range(8, 15))
+    except Exception as e:
+        log("OpenFreeMap sampling failed:", e)
+    avg = {"base": base, "contours": {z: (sum(v) / len(v)) for z, v in csizes.items() if v}, "terrain": tsz}
+    log("average tile bytes:", {k: {z: round(b) for z, b in v.items()} for k, v in avg.items()})
+    dirs = {"contours": cont_dir}
     for t in trails:
         poly = LineString(t["coords"]).buffer(0.004)
         t["download_bytes"] = tiles.estimate_bytes(poly, dirs, range(11, 16), avg, 13)
     for p in park_recs:
         g = shape(p["outline"])
-        if p["area_km2"] > 2500:
-            p["download_bytes"] = None  # too big; use area downloads
+        n14 = sum(1 for _ in tiles.tiles_for_polygon(g, 14))
+        if p["area_km2"] > 1500 or n14 > 2000:
+            p["download_bytes"] = None  # too big for one download; use area downloads
             continue
         p["download_bytes"] = tiles.estimate_bytes(g.buffer(0.002), dirs, range(10, 16), avg, 13)
     return {"base_avg_bytes": {str(k): round(v) for k, v in avg["base"].items()},
             "contour_avg_bytes": {str(k): round(v) for k, v in avg["contours"].items()},
-            "terrain_avg_bytes": {str(k): round(v) for k, v in avg["terrain"].items()},
-            "trail_download_zooms": [11, 15], "park_download_zooms": [10, 15], "area_download_zooms": [10, 15]}
+            "terrain_avg_bytes": {str(k): round(v) for k, v in avg["terrain"].items()}}
 
 
 if __name__ == "__main__":

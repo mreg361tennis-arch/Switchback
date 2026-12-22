@@ -3,7 +3,6 @@ shapely==2.*
 pillow
 osmium==4.*
 requests
-pmtiles==3.*
 mapbox-vector-tile==2.*
 scikit-image
 scipy

@@ -1,4 +1,4 @@
-"""Map tiles for GitHub Pages: base map (Protomaps), contours (from terrain), size estimates."""
+"""Contour tiles for GitHub Pages (from terrain) and download size estimates."""
 from __future__ import annotations
 
 import gzip
@@ -13,37 +13,7 @@ import numpy as np
 
 from .geo import tile_bounds, tile_xy, tiles_for_bbox
 
-PROTOMAPS_BUILDS = "https://build.protomaps.com"
 FT = 0.3048
-
-
-def protomaps_extract(build_url: str, out: str, bbox: Sequence[float], minzoom: int, maxzoom: int,
-                      pmtiles_bin: str = "pmtiles") -> str:
-    b = ",".join(str(v) for v in bbox)
-    subprocess.run([pmtiles_bin, "extract", build_url, out, f"--bbox={b}",
-                    f"--minzoom={minzoom}", f"--maxzoom={maxzoom}"], check=True)
-    return out
-
-
-def pmtiles_to_dir(pm_path: str, out_dir: str, ext: str = "mvt") -> Dict[int, List[int]]:
-    """Write z/x/y files, uncompressed. Returns sizes per zoom."""
-    from pmtiles.reader import MmapSource, Reader, all_tiles
-
-    sizes: Dict[int, List[int]] = defaultdict(list)
-    with open(pm_path, "rb") as f:
-        src = MmapSource(f)
-        for (z, x, y), data in all_tiles(src):
-            if data[:2] == b"\x1f\x8b":
-                data = gzip.decompress(data)
-            d = os.path.join(out_dir, str(z), str(x))
-            os.makedirs(d, exist_ok=True)
-            p = os.path.join(d, f"{y}.{ext}")
-            if os.path.exists(p):  # keep the first (higher-detail extract runs first)
-                continue
-            with open(p, "wb") as w:
-                w.write(data)
-            sizes[z].append(len(data))
-    return sizes
 
 
 # ---------- contours ----------
@@ -155,6 +125,8 @@ def estimate_bytes(poly, tile_dirs: Dict[str, str], zooms: Sequence[int], avg: D
                 p = os.path.join(d, str(z), str(x), f"{y}.mvt")
                 if os.path.exists(p):
                     total += os.path.getsize(p)
+            if z <= 14:
+                total += int(avg["base"].get(z, 40000))  # OpenFreeMap tiles stop at zoom 14
             if z <= terrain_maxzoom:
                 total += int(avg["terrain"].get(z, 60000))
     return total

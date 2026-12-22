@@ -34,10 +34,10 @@ def download(url: str, path: str) -> str:
     return path
 
 
-def osm_extract(cache: str, bbox: Sequence[float]) -> str:
-    """Arizona extract from Geofabrik, cut to the region with osmium-tool."""
-    full = download(GEOFABRIK_AZ, os.path.join(cache, "arizona-latest.osm.pbf"))
-    out = os.path.join(cache, "region.osm.pbf")
+def osm_extract(cache: str, bbox: Sequence[float], url: str = GEOFABRIK_AZ, region_id: str = "region") -> str:
+    """State extract from Geofabrik, cut to the region with osmium-tool."""
+    full = download(url, os.path.join(cache, os.path.basename(url)))
+    out = os.path.join(cache, f"{region_id}.osm.pbf")
     b = ",".join(str(v) for v in bbox)
     subprocess.run(["osmium", "extract", "-b", b, "-s", "smart", "--overwrite", "-o", out, full], check=True)
     return out
