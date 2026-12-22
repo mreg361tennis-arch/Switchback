@@ -116,11 +116,11 @@ final class OfflineManager: NSObject, ObservableObject {
         }
     }
 
-    /// Area downloads must stay within OpenFreeMap's per-download limits.
-    static func areaCheck(bounds: [Double], stats: TileStats?) -> (tiles: Int, bytes: Int, ok: Bool) {
-        var tiles = 0
-        for z in 10...14 { tiles += TileMath.tileCount(bbox: bounds, zoom: z) }  // base map tiles stop at zoom 14
-        let bytes = TileMath.estimateBytes(bbox: bounds, zooms: 10...15, stats: stats) + sharedResourceBytes
-        return (tiles, bytes, tiles <= Config.maxDownloadTiles && bytes <= Config.maxDownloadBytes)
+    /// OpenFreeMap's per-download limits (3,000 tiles and 50 MB) apply to its base-map tiles.
+    /// Terrain shading and contours come from other hosts and are counted in the total only.
+    static func areaCheck(bounds: [Double], stats: TileStats?) -> (estimate: TileMath.AreaEstimate, totalBytes: Int, ok: Bool) {
+        let e = TileMath.estimate(bbox: bounds, zooms: 10...15, stats: stats)
+        let ok = e.baseTiles <= Config.maxDownloadTiles && e.baseBytes <= Config.maxDownloadBytes
+        return (e, e.totalBytes + sharedResourceBytes, ok)
     }
 }

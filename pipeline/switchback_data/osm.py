@@ -10,6 +10,7 @@ import shapely.wkb
 
 from .geo import Coord
 
+PLACE_KINDS = {"city", "town", "village", "hamlet", "suburb", "locality"}
 TRAIL_HIGHWAYS = {"path", "footway", "track", "bridleway", "steps", "cycleway"}
 PARK_TAGS = {
     ("boundary", "national_park"),
@@ -26,6 +27,7 @@ class OsmData:
     trailheads: List[Tuple[Coord, Optional[str]]] = field(default_factory=list)
     parking: List[Coord] = field(default_factory=list)
     parks: List[dict] = field(default_factory=list)  # {name, kind, geom(shapely), osm_id, protect_class}
+    places: List[Tuple[Coord, str, str]] = field(default_factory=list)  # (coord, name, kind)
 
 
 def _usable_trail(tags) -> bool:
@@ -72,6 +74,8 @@ class _Main(osmium.SimpleHandler):
             self.data.trailheads.append(((n.location.lon, n.location.lat), t.get("name")))
         elif t.get("amenity") == "parking":
             self.data.parking.append((n.location.lon, n.location.lat))
+        if t.get("place") in PLACE_KINDS and t.get("name"):
+            self.data.places.append(((n.location.lon, n.location.lat), t.get("name"), t.get("place")))
 
     def way(self, w):
         t = w.tags

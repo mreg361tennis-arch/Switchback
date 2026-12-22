@@ -71,6 +71,7 @@ struct ActivityView: View {
                     if store.hikes.isEmpty { Text("Hikes you finish in Navigate show up here.").foregroundStyle(.secondary) }
                     ForEach(store.hikes) { h in
                         VStack(alignment: .leading, spacing: 4) {
+                            // (accessibility label below lets the UI test read the whole row)
                             Text(h.name).font(.headline)
                             Text(h.start.formatted(date: .abbreviated, time: .shortened)).font(.caption).foregroundStyle(.secondary)
                             HStack {
@@ -78,7 +79,12 @@ struct ActivityView: View {
                                 Text("· \(Units.feet(h.gainM)) gain")
                                 Text("· \(Units.clock(seconds: h.movingSeconds)) moving")
                             }.font(.caption)
+                            if let n = h.offRouteAlerts, n > 0 {
+                                Text("\(n) off-route alert\(n == 1 ? "" : "s")").font(.caption).foregroundStyle(.orange)
+                            }
                         }
+                        .accessibilityElement(children: .combine)
+                        .accessibilityIdentifier("hikeRow")
                     }
                     .onDelete { idx in for i in idx { store.deleteHike(store.hikes[i]) } }
                 }

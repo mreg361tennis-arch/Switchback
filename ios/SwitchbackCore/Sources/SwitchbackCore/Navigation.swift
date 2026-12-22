@@ -102,17 +102,11 @@ public struct NavigationEngine: Sendable {
     public var progress: Double { route.length > 0 ? along / route.length : 0 }
 
     /// Climb and descent left from the current point, from the trail's elevation profile.
+    /// Uses the same 4 m noise threshold as the trail's listed gain, so the numbers agree at the start.
     public var climbLeft: (gain: Double, loss: Double) {
-        var g = 0.0, l = 0.0
-        var prev: Double?
-        for p in fullProfile where p.distance >= along {
-            if let pr = prev {
-                let d = p.elevation - pr
-                if d > 0 { g += d } else { l -= d }
-            }
-            prev = p.elevation
-        }
-        return (g, l)
+        var t = ElevationTracker(threshold: 4)
+        for p in fullProfile where p.distance >= along { t.add(p.elevation) }
+        return (t.gain, t.loss)
     }
 
     /// Elevation from the trail profile at the current spot.

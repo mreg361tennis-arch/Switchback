@@ -11,7 +11,7 @@ final class CoreTests: XCTestCase {
         let len = Geo.length(coords)
         let prof = stride(from: 0.0, through: len, by: max(1, len / 20)).map { ProfilePoint(distance: $0, elevation: 1000 + $0 * 0.1) }
         return Trail(id: "t", name: "Test Trail", subtitle: nil, source: "osm", parkId: nil, parkName: "Park",
-                     areas: [], start: coords[0], routeKind: type.rawValue,
+                     areas: [], locality: nil, start: coords[0], routeKind: type.rawValue,
                      lengthM: type == .outAndBack ? 2 * len : len, oneWayM: len, gainM: 100, lossM: 0,
                      difficulty: .easy, minutes: 30, routeType: type, maxEleM: 1100, minEleM: 1000, startEleM: 1000,
                      coords: coords, display: display ?? [coords], profile: prof, bbox: [0, 0, 0, 0], downloadBytes: nil)
@@ -105,6 +105,16 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(nav.status, .onRoute)
     }
 
+    func testClimbLeftMatchesListedGainForOutAndBack() {
+        // up 60 m with small 1 m wiggles, one way; listed round-trip gain = up + back up = 60 + 0
+        let line = [P(0, 0), P(1000, 0)]
+        var t = makeTrail(line, type: .outAndBack)
+        t.profile = (0...100).map { i in ProfilePoint(distance: Double(i) * 10, elevation: 1000 + Double(i) * 0.6 + (i % 2 == 0 ? 0 : 1)) }
+        let nav = NavigationEngine(trail: t)
+        XCTAssertEqual(nav.climbLeft.gain, 60, accuracy: 4)   // wiggles ignored
+        XCTAssertEqual(nav.climbLeft.loss, 60, accuracy: 4)
+    }
+
     func testClimbLeft() {
         let trail = makeTrail([P(0, 0), P(1000, 0)], type: .loop)
         let nav = NavigationEngine(trail: trail)
@@ -137,6 +147,22 @@ final class CoreTests: XCTestCase {
         func t(_ n: String) -> Trail { var x = makeTrail([P(0, 0), P(100, 0)], type: .loop); x.name = n; x.id = n; return x }
         let r = Search.trails("Soldier Pass", in: [t("Soldier Pass Cave Trail"), t("Soldier Pass Road"), t("Soldier Pass Trail")])
         XCTAssertEqual(r.first?.name, "Soldier Pass Trail")
+    }
+
+    func testAreaEstimateSkipsMissingZoom15AndSplitsSources() throws {
+        // average tile sizes from the Dec 22, 2026 data build
+        let json = """
+        {"base_avg_bytes":{"8":105448,"9":56573,"10":32928,"11":14874,"12":7671,"13":6116,"14":5726},
+         "contour_avg_bytes":{"11":13759,"12":10078,"13":7369,"14":2555},
+         "terrain_avg_bytes":{"8":82278,"9":71828,"10":57870,"11":129964,"12":115134,"13":100127}}
+        """
+        let stats = try JSONDecoder().decode(TileStats.self, from: Data(json.utf8))
+        let e = TileMath.estimate(bbox: [-113.1, 33.35, -110.3, 35.95], zooms: 10...15, stats: stats)
+        XCTAssertEqual(e.baseTiles, 25084)                       // zooms 10-14 only
+        XCTAssertLessThan(e.totalBytes, 1_000_000_000)           // was 2.55 GB before the fix
+        XCTAssertGreaterThan(e.terrainBytes, e.baseBytes)        // shading is most of it
+        let small = TileMath.estimate(bbox: [-111.53, 35.15, -111.49, 35.19], zooms: 10...15, stats: stats)
+        XCTAssertLessThan(small.baseTiles, 3000)
     }
 
     func testFormats() {

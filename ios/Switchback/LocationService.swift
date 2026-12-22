@@ -23,6 +23,7 @@ final class HikeSession: NSObject, ObservableObject, CLLocationManagerDelegate {
         didSet { UserDefaults.standard.set(voiceEnabled, forKey: "voiceEnabled") }
     }
     @Published private(set) var authorization: CLAuthorizationStatus = .notDetermined
+    @Published private(set) var offRouteAlerts = 0
 
     private let manager = CLLocationManager()
     private let altimeter = CMAltimeter()
@@ -58,6 +59,7 @@ final class HikeSession: NSObject, ObservableObject, CLLocationManagerDelegate {
         gpsElevation = ElevationTracker(threshold: 6)
         baroBase = nil
         nextMileAnnounce = 1
+        offRouteAlerts = 0
         startDate = Date()
         state = .running
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
@@ -101,7 +103,7 @@ final class HikeSession: NSObject, ObservableObject, CLLocationManagerDelegate {
         let e = usingBarometer ? elevation : gpsElevation
         return RecordedHike(id: UUID(), trailId: trail?.id, name: trail?.name ?? "Hike", start: s, end: Date(),
                             distanceM: recorder.distance, movingSeconds: recorder.movingSeconds,
-                            gainM: e.gain, lossM: e.loss, path: recorder.path)
+                            gainM: e.gain, lossM: e.loss, path: recorder.path, offRouteAlerts: offRouteAlerts)
     }
 
     var gain: Double { usingBarometer ? elevation.gain : gpsElevation.gain }
@@ -141,6 +143,7 @@ final class HikeSession: NSObject, ObservableObject, CLLocationManagerDelegate {
     }
 
     private func alertOffRoute(distance: Double) {
+        offRouteAlerts += 1
         UINotificationFeedbackGenerator().notificationOccurred(.warning)
         let text = "You're off the trail, about \(Int(distance * Units.feetPerMeter)) feet away."
         if voiceEnabled { say(text) }

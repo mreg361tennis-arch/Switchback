@@ -53,6 +53,7 @@ public struct Trail: Codable, Identifiable, Hashable, Sendable {
     public var parkId: String?
     public var parkName: String?
     public var areas: [String]
+    public var locality: String?
     public var start: LonLat
     public var routeKind: String
     public var lengthM: Double
@@ -72,7 +73,7 @@ public struct Trail: Codable, Identifiable, Hashable, Sendable {
     public var downloadBytes: Int?
 
     enum CodingKeys: String, CodingKey {
-        case id, name, subtitle, source, areas, start, coords, display, profile, bbox, difficulty, minutes
+        case id, name, subtitle, source, areas, locality, start, coords, display, profile, bbox, difficulty, minutes
         case parkId = "park_id", parkName = "park_name", routeKind = "route_kind"
         case lengthM = "length_m", oneWayM = "one_way_m", gainM = "gain_m", lossM = "loss_m"
         case routeType = "route_type", maxEleM = "max_ele_m", minEleM = "min_ele_m", startEleM = "start_ele_m"
@@ -80,7 +81,10 @@ public struct Trail: Codable, Identifiable, Hashable, Sendable {
     }
 
     /// Where the trail sits, for list rows: park name or nothing.
-    public var place: String { subtitle ?? parkName ?? areas.first ?? "" }
+    public var place: String {
+        if let s = subtitle, !s.isEmpty { return s }
+        return parkName ?? areas.first ?? locality ?? ""
+    }
 }
 
 public struct Park: Codable, Identifiable, Hashable, Sendable {

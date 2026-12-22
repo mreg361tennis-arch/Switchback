@@ -1,13 +1,26 @@
 import Charts
 import SwiftUI
+import UIKit
 import SwitchbackCore
+
+extension Color {
+    /// Readable in light and dark mode.
+    static func adaptive(light: UIColor, dark: UIColor) -> Color {
+        Color(UIColor { $0.userInterfaceStyle == .dark ? dark : light })
+    }
+    static let brand = adaptive(light: UIColor(red: 0.17, green: 0.50, blue: 0.24, alpha: 1),
+                                dark: UIColor(red: 0.45, green: 0.82, blue: 0.52, alpha: 1))
+}
 
 extension Difficulty {
     var color: Color {
         switch self {
-        case .easy: return Color(red: 0.20, green: 0.60, blue: 0.30)
-        case .moderate: return Color(red: 0.15, green: 0.40, blue: 0.75)
-        case .hard: return Color(red: 0.15, green: 0.15, blue: 0.15)
+        case .easy: return .adaptive(light: UIColor(red: 0.16, green: 0.55, blue: 0.27, alpha: 1),
+                                     dark: UIColor(red: 0.45, green: 0.85, blue: 0.52, alpha: 1))
+        case .moderate: return .adaptive(light: UIColor(red: 0.13, green: 0.38, blue: 0.75, alpha: 1),
+                                         dark: UIColor(red: 0.50, green: 0.70, blue: 1.00, alpha: 1))
+        case .hard: return .adaptive(light: UIColor(red: 0.75, green: 0.18, blue: 0.15, alpha: 1),
+                                     dark: UIColor(red: 1.00, green: 0.50, blue: 0.45, alpha: 1))
         }
     }
 }
@@ -18,7 +31,7 @@ struct DifficultyBadge: View {
         Text(difficulty.label)
             .font(.caption.weight(.semibold))
             .padding(.horizontal, 8).padding(.vertical, 3)
-            .background(difficulty.color.opacity(0.15), in: Capsule())
+            .background(difficulty.color.opacity(0.18), in: Capsule())
             .foregroundStyle(difficulty.color)
     }
 }
@@ -32,6 +45,8 @@ struct StatTile: View {
             Text(value).font(.headline).monospacedDigit()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("stat-\(title)")
     }
 }
 
@@ -77,7 +92,7 @@ struct ElevationChart: View {
                                                     startPoint: .top, endPoint: .bottom))
                 LineMark(x: .value("Distance", p.distance / Units.metersPerMile),
                          y: .value("Elevation", p.elevation * Units.feetPerMeter))
-                    .foregroundStyle(Color(red: 0.17, green: 0.5, blue: 0.24))
+                    .foregroundStyle(Color.brand)
             }
             if let m = marker {
                 RuleMark(x: .value("You", m / Units.metersPerMile))

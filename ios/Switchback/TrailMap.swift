@@ -58,10 +58,8 @@ struct TrailMap: UIViewRepresentable {
             map.userTrackingMode = mode == .navigate ? .followWithHeading : .follow
         }
         if let b = cameraBounds, b != c.fittedBounds, b.count == 4 {
-            c.fittedBounds = b
-            let bounds = MLNCoordinateBounds(sw: CLLocationCoordinate2D(latitude: b[1], longitude: b[0]),
-                                             ne: CLLocationCoordinate2D(latitude: b[3], longitude: b[2]))
-            map.setVisibleCoordinateBounds(bounds, edgePadding: UIEdgeInsets(top: 50, left: 40, bottom: 50, right: 40), animated: false)
+            c.pendingBounds = b
+            c.applyFit()
         }
     }
 
@@ -71,6 +69,24 @@ struct TrailMap: UIViewRepresentable {
         var styleLoaded = false
         var lastLocateToken = 0
         var fittedBounds: [Double]?
+        var pendingBounds: [Double]?
+
+        /// Fit the camera once the map has a size; before layout the fit is ignored.
+        func applyFit() {
+            guard let map, let b = pendingBounds else { return }
+            guard map.bounds.width > 10, map.bounds.height > 10 else {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in self?.applyFit() }
+                return
+            }
+            pendingBounds = nil
+            fittedBounds = b
+            // pad very small trails so the map doesn't zoom past street level
+            let padLon = max(0, 0.004 - (b[2] - b[0])) / 2, padLat = max(0, 0.003 - (b[3] - b[1])) / 2
+            let bounds = MLNCoordinateBounds(sw: CLLocationCoordinate2D(latitude: b[1] - padLat, longitude: b[0] - padLon),
+                                             ne: CLLocationCoordinate2D(latitude: b[3] + padLat, longitude: b[2] + padLon))
+            let inset = min(40, map.bounds.width / 8)
+            map.setVisibleCoordinateBounds(bounds, edgePadding: UIEdgeInsets(top: inset, left: inset, bottom: inset, right: inset), animated: false)
+        }
         private var shownTrailIds: [String] = []
         private var shownWalkedCount = -1
         private var shownFocus: String?
@@ -82,6 +98,8 @@ struct TrailMap: UIViewRepresentable {
             addLayers(style)
             shownTrailIds = []; shownWalkedCount = -1; shownFocus = nil
             refreshData()
+            if pendingBounds == nil, let b = fittedBounds, parent.mode != .explore { pendingBounds = b }
+            applyFit()
         }
 
         func mapView(_ mapView: MLNMapView, regionDidChangeAnimated animated: Bool) {

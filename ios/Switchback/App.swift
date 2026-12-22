@@ -58,7 +58,7 @@ struct RootView: View {
                 .tabItem { Label("Activity", systemImage: "chart.line.uptrend.xyaxis") }
                 .tag(AppState.Tab.activity)
         }
-        .tint(Color(red: 0.17, green: 0.5, blue: 0.24))
+        .tint(Color.brand)
         .onAppear { if !Config.isUITest { hike.requestPermission() } }
     }
 }

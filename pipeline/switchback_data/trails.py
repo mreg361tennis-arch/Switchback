@@ -90,9 +90,9 @@ def collect_candidates(osm_named: Dict[str, List], osm_routes: Dict[str, List],
                 uniq.append(s)
         out += _pieces(k, name, "osm", uniq, {})
 
-    groups: Dict[Tuple[str, str], List] = defaultdict(list)
-    names: Dict[Tuple[str, str], str] = {}
-    metas: Dict[Tuple[str, str], dict] = {}
+    groups: Dict[tuple, List] = defaultdict(list)
+    names: Dict[tuple, str] = {}
+    metas: Dict[tuple, dict] = {}
     for f in nps:
         p = f.get("properties", {})
         if str(p.get("PUBLICDISPLAY", "")).lower().startswith("no"):
@@ -104,9 +104,10 @@ def collect_candidates(osm_named: Dict[str, List], osm_routes: Dict[str, List],
         if not nm:
             continue
         k = name_key(nm)
-        groups[("nps", k)] += lines_from_feature(f)
-        names[("nps", k)] = nm
-        metas[("nps", k)] = {"unit": p.get("UNITCODE"), "unit_name": p.get("UNITNAME")}
+        g = ("nps", k, str(p.get("UNITCODE") or ""))
+        groups[g] += lines_from_feature(f)
+        names[g] = nm
+        metas[g] = {"unit": p.get("UNITCODE"), "unit_name": p.get("UNITNAME")}
     for f in usfs:
         p = f.get("properties", {})
         nm = p.get("trail_name")
@@ -116,12 +117,14 @@ def collect_candidates(osm_named: Dict[str, List], osm_routes: Dict[str, List],
         if ttype and ttype not in ("TERRA", "TERRA TRAIL"):
             continue
         k = name_key(nm)
-        groups[("usfs", k)] += lines_from_feature(f)
-        names[("usfs", k)] = nm
-        metas[("usfs", k)] = {"trail_no": p.get("trail_no"), "admin_org": p.get("admin_org")}
-    for (src, k), segs in groups.items():
+        g = ("usfs", k, str(p.get("trail_no") or ""))
+        groups[g] += lines_from_feature(f)
+        names[g] = nm
+        metas[g] = {"trail_no": p.get("trail_no"), "admin_org": p.get("admin_org")}
+    for g, segs in groups.items():
+        src, k = g[0], g[1]
         if k:
-            out += _pieces(k, display_name(names[(src, k)]), src, segs, metas[(src, k)])
+            out += _pieces(k, display_name(names[g]), src, segs, metas[g])
     return out
 
 
@@ -211,8 +214,28 @@ def assign_park_by_route(parks: Sequence[dict], pts: Sequence[Coord]):
     return good[0][0], [c[0] for c in counts]
 
 
+_DIRS = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"]
+
+
+def locality(pt: Coord, places: Sequence[Tuple[Coord, str, str]]) -> str:
+    """'near Sedona' or '7 mi NE of Flagstaff', from the nearest town, village, hamlet or locality."""
+    if not places:
+        return ""
+    weight = {"city": 0.5, "town": 0.7, "village": 0.9, "suburb": 1.0, "hamlet": 1.0, "locality": 1.2}
+    best = min(places, key=lambda p: haversine_m(pt, p[0]) * weight.get(p[2], 1.0))
+    d = haversine_m(pt, best[0])
+    if d < 3000:
+        return f"near {best[1]}"
+    lat0 = math.radians(best[0][1])
+    dx = (pt[0] - best[0][0]) * math.cos(lat0)
+    dy = pt[1] - best[0][1]
+    ang = (math.degrees(math.atan2(dx, dy)) + 360) % 360
+    return f"{d / 1609.344:.0f} mi {_DIRS[int((ang + 22.5) // 45) % 8]} of {best[1]}"
+
+
 def build_trails(chosen: Sequence[Candidate], sampler: TerrainSampler,
-                 hints: Sequence[Coord], parks: Sequence[dict], hint_radius_m: float = 800.0) -> List[dict]:
+                 hints: Sequence[Coord], parks: Sequence[dict], hint_radius_m: float = 800.0,
+                 places: Sequence[Tuple[Coord, str, str]] = ()) -> List[dict]:
     out = []
     for c in chosen:
         if c.length < MIN_ONE_WAY_M:
@@ -225,10 +248,12 @@ def build_trails(chosen: Sequence[Candidate], sampler: TerrainSampler,
         if one_way < MIN_ONE_WAY_M:
             continue
         pts, dists = resample(route.coords, 10.0)
-        ele = smooth(median_filter(sampler.profile(pts), 7), 5)
-        gain, loss = gain_loss(ele, 3.0)
+        # 150 m median then 150 m mean: removes cliff-edge spikes in the 10 m elevation model.
+        # Checked Dec 22, 2026: Island Trail comes out at 202 ft (AllTrails lists 206 ft).
+        ele = smooth(median_filter(sampler.profile(pts), 15), 15)
+        gain, loss = gain_loss(ele, 4.0)
         rtype = "loop" if route.closed else "out_and_back"
-        st = summarize(one_way, gain, loss, rtype)
+        st = summarize(one_way, gain, loss, rtype, dists, ele)
         # compact profile, at most ~300 points
         step = max(1, len(pts) // 300)
         profile = [[round(dists[i], 1), round(ele[i], 1)] for i in range(0, len(pts), step)]
@@ -247,6 +272,7 @@ def build_trails(chosen: Sequence[Candidate], sampler: TerrainSampler,
             "park_id": park["id"] if park else None,
             "park_name": park["name"] if park else None,
             "areas": [p["name"] for p in all_parks],
+            "locality": locality(pts[len(pts) // 2], places),
             "start": [round(start[0], 6), round(start[1], 6)],
             "route_kind": route.kind,
             **st,
@@ -266,6 +292,8 @@ def build_trails(chosen: Sequence[Candidate], sampler: TerrainSampler,
         by_name[t["name"]].append(t)
     for name, ts in by_name.items():
         if len(ts) > 1:
+            parks_seen = [t["park_name"] for t in ts]
             for t in ts:
-                t["subtitle"] = t["park_name"] or ""
+                same_park = t["park_name"] and parks_seen.count(t["park_name"]) > 1
+                t["subtitle"] = t["locality"] if (same_park or not t["park_name"]) else t["park_name"]
     return out

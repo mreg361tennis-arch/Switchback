@@ -30,6 +30,7 @@ struct RecordedHike: Codable, Identifiable, Hashable {
     var gainM: Double
     var lossM: Double
     var path: [LonLat]
+    var offRouteAlerts: Int? = nil
 }
 
 @MainActor

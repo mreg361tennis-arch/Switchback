@@ -91,16 +91,33 @@ public enum TileMath {
         return (Int(b.x) - Int(a.x) + 1) * (Int(b.y) - Int(a.y) + 1)
     }
 
-    /// Rough download size for an area: tiles per zoom times average tile size per zoom.
-    public static func estimateBytes(bbox: [Double], zooms: ClosedRange<Int>, stats: TileStats?) -> Int {
-        var total = 0.0
-        for z in zooms {
-            let n = Double(tileCount(bbox: bbox, zoom: z))
-            let k = String(z)
-            total += n * (stats?.baseAvgBytes?[k] ?? 20_000)
-            if z >= 11 && z <= 14 { total += n * (stats?.contourAvgBytes?[k] ?? 5_000) }
-            if z <= 13 { total += n * (stats?.terrainAvgBytes?[k] ?? 60_000) }
-        }
-        return Int(total)
+    /// What a download of an area holds, by source. OpenFreeMap's base map stops at zoom 14,
+    /// terrain shading at 13, and contours cover zooms 11 to 14.
+    public struct AreaEstimate: Equatable, Sendable {
+        public var baseTiles: Int
+        public var baseBytes: Int
+        public var terrainBytes: Int
+        public var contourBytes: Int
+        public var totalBytes: Int { baseBytes + terrainBytes + contourBytes }
     }
+
+    public static func estimate(bbox: [Double], zooms: ClosedRange<Int>, stats: TileStats?) -> AreaEstimate {
+        var e = AreaEstimate(baseTiles: 0, baseBytes: 0, terrainBytes: 0, contourBytes: 0)
+        for z in zooms {
+            let n = tileCount(bbox: bbox, zoom: z)
+            let k = String(z)
+            if z <= 14 {
+                e.baseTiles += n
+                e.baseBytes += Int(Double(n) * (stats?.baseAvgBytes?[k] ?? 20_000))
+            }
+            if z >= 11 && z <= 14 { e.contourBytes += Int(Double(n) * (stats?.contourAvgBytes?[k] ?? 5_000)) }
+            if z <= 13 { e.terrainBytes += Int(Double(n) * (stats?.terrainAvgBytes?[k] ?? 60_000)) }
+        }
+        return e
+    }
+
+    public static func estimateBytes(bbox: [Double], zooms: ClosedRange<Int>, stats: TileStats?) -> Int {
+        estimate(bbox: bbox, zooms: zooms, stats: stats).totalBytes
+    }
+}
 }

@@ -97,11 +97,11 @@ struct ExploreView: View {
     private func prepareAreaDownload() {
         let c = OfflineManager.areaCheck(bounds: visible, stats: store.tileStats)
         if c.ok {
-            areaNote = "About \(Units.bytes(c.bytes)) for the map on screen, zoom levels 10 to 15."
+            areaNote = "About \(Units.bytes(c.totalBytes)) for the map on screen, zoom levels 10 to 15, including terrain shading and contours."
             areaTooBig = false
             confirmArea = true
         } else {
-            areaNote = "This view needs about \(c.tiles) map tiles and \(Units.bytes(c.bytes)). One download can hold up to 3,000 tiles and 50 MB, so zoom in and download it in parts."
+            areaNote = "The base map for this view is about \(c.estimate.baseTiles.formatted()) tiles and \(Units.bytes(c.estimate.baseBytes)). OpenFreeMap allows 3,000 tiles and 50 MB per download, so zoom in and download it in parts. The whole view would be about \(Units.bytes(c.totalBytes)) with terrain shading."
             areaTooBig = true
         }
     }
@@ -129,10 +129,11 @@ struct ExploreView: View {
                     .accessibilityIdentifier("searchField")
                 if !query.isEmpty {
                     Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
+                        .buttonStyle(.plain)
                 }
             }
             .padding(10)
-            .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
+            .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 12))
             .onChange(of: searchFocused) { _, f in if f { withAnimation { expanded = true } } }
 
             FilterChips(filter: $filter)
@@ -171,18 +172,21 @@ struct ExploreView: View {
                                     Text("\(p.designation) · \(p.trailIds.count) trails").font(.caption).foregroundStyle(.secondary)
                                 }
                             }
+                            .listRowBackground(Color.clear)
                         }
                     }
                 }
                 Section("Trails") {
                     ForEach(Search.trails(query, in: filtered).prefix(60)) { t in
                         NavigationLink(value: t.id) { TrailRow(trail: t, saved: store.isSaved(t)) }
+                            .listRowBackground(Color.clear)
                     }
                 }
             } else {
                 Section("\(inView.count) trails in this area") {
                     ForEach(inView.sorted { $0.name < $1.name }.prefix(200)) { t in
                         NavigationLink(value: t.id) { TrailRow(trail: t, saved: store.isSaved(t)) }
+                            .listRowBackground(Color.clear)
                     }
                 }
             }
@@ -216,6 +220,8 @@ struct FilterChips: View {
                 }
             }
         }
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
         .accessibilityIdentifier("filterChips")
     }
 
@@ -237,8 +243,8 @@ struct FilterChips: View {
         }
         .font(.subheadline.weight(.medium))
         .padding(.horizontal, 12).padding(.vertical, 7)
-        .background(active ? Color.accentColor.opacity(0.18) : Color(.secondarySystemBackground), in: Capsule())
-        .foregroundStyle(active ? Color.accentColor : Color.primary)
+        .background(active ? Color.brand.opacity(0.22) : Color(.tertiarySystemFill), in: Capsule())
+        .foregroundStyle(active ? Color.brand : Color.primary)
     }
 
     private func chip(_ text: String, active: Bool, systemImage: String, action: @escaping () -> Void) -> some View {
@@ -246,7 +252,7 @@ struct FilterChips: View {
             Label(text, systemImage: systemImage)
                 .font(.subheadline.weight(.medium))
                 .padding(.horizontal, 12).padding(.vertical, 7)
-                .background(Color(.secondarySystemBackground), in: Capsule())
+                .background(Color(.tertiarySystemFill), in: Capsule())
         }
         .buttonStyle(.plain)
     }

@@ -168,3 +168,24 @@ def test_t_junction_spur():
 def test_median_filter_removes_spike():
     from switchback_data.elevation import median_filter
     assert median_filter([10, 10, 50, 10, 10], 3) == [10, 10, 10, 10, 10]
+
+
+def test_locality():
+    from switchback_data.trails import locality
+    places = [(P(0, 0), "Sedona", "town"), (P(30000, 30000), "Flagstaff", "city")]
+    assert locality(P(1000, 500), places) == "near Sedona"
+    s = locality(P(0, 16000), places)
+    assert s == "10 mi N of Sedona", s
+
+
+def test_steep_short_trail_is_not_easy_and_tobler_time():
+    from switchback_data.stats import summarize, tobler_minutes
+    # Island-like: down 56 m over 250 m, flat 800 m loop, back up 56 m over 250 m
+    d = [i * 10.0 for i in range(131)]
+    e = [2040 - min(i, 25) * 56 / 25 + max(0, i - 105) * 56 / 25 for i in range(131)]
+    s = summarize(1300, 56, 56, "loop", d, e)
+    assert s["difficulty"] == "moderate", s
+    assert s["max_grade"] > 0.2
+    assert 20 < s["minutes"] < 40, s
+    # flat 5 km at Tobler's ~5 km/h on the flat
+    assert abs(tobler_minutes([0, 5000], [100, 100]) - 59.6) < 1

@@ -120,7 +120,7 @@ def main(argv=None):
 
     parks = build_parks(od.parks, [], bbox)
     hints = [t[0] for t in od.trailheads] + od.parking
-    trails = trails_mod.build_trails(chosen, sampler, hints, parks)
+    trails = trails_mod.build_trails(chosen, sampler, hints, parks, places=od.places)
     # keep only trails that start inside the region
     trails = [t for t in trails if bbox[0] <= t["start"][0] <= bbox[2] and bbox[1] <= t["start"][1] <= bbox[3]]
     trails.sort(key=lambda t: t["name"])

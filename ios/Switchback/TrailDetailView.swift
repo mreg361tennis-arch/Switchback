@@ -24,7 +24,7 @@ struct TrailDetailView: View {
                             Text(trail.place).font(.subheadline).foregroundStyle(.secondary)
                         }
                     }
-                    HStack { DifficultyBadge(difficulty: trail.difficulty); Text("Difficulty is our estimate").font(.caption).foregroundStyle(.secondary) }
+                    HStack { DifficultyBadge(difficulty: trail.difficulty); Text("Difficulty, time and gain are estimates from map data").font(.caption).foregroundStyle(.secondary) }
                 }
 
                 Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 12) {
