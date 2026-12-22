@@ -284,7 +284,10 @@ struct ReviewsSection: View {
                         .padding(8)
                         .accessibilityLabel("Expand reviews page")
                     }
-                if let s = page.loadSeconds { Text(String(format: "Page loaded in %.1f s", s)).font(.caption).foregroundStyle(.secondary) }
+                if let s = page.loadSeconds {
+                    Text(String(format: "Page loaded in %.1f s", s)).font(.caption).foregroundStyle(.secondary)
+                        .accessibilityIdentifier("inlineLoadTime")
+                }
             } else {
                 Button { start() } label: { Label("Load \(source.rawValue) reviews", systemImage: "star.bubble") }
                     .accessibilityIdentifier("loadReviews")
@@ -299,7 +302,6 @@ struct ReviewsSection: View {
                 if loadingMode == ReviewLoading.automatic.rawValue, !started, y < UIScreen.main.bounds.height { start() }
             }
         })
-        .accessibilityIdentifier("reviewsSection")
         .sheet(isPresented: $expanded) {
             NavigationStack {
                 WebBox(handle: page).ignoresSafeArea(edges: .bottom)

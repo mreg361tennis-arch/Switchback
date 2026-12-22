@@ -37,16 +37,21 @@ final class ReviewsTests: XCTestCase {
         guard open(query) else { return }
         let compare = app.buttons["compareReviews"]
         scrollTo(compare)
-        sleep(9)
+        let inline = app.staticTexts["inlineLoadTime"]
+        _ = inline.waitForExistence(timeout: 30)
+        sleep(2)
+        print("TEST reviews \(tag) inline: \(inline.exists ? inline.label : "not loaded in 30 s")")
         shot("60-\(tag)-inline")
-        guard compare.exists else { return }
+        guard compare.waitForExistence(timeout: 5) else { print("TEST reviews \(tag): compare link missing"); return }
         compare.tap()
         if trailhead {
             let seg = app.buttons["Google (trailhead)"]
             if seg.waitForExistence(timeout: 5) { seg.tap() }
         }
-        sleep(12)
         let load = app.staticTexts["pageLoadTime"]
+        let done = expectation(for: NSPredicate(format: "label BEGINSWITH 'Page loaded'"), evaluatedWith: load)
+        _ = XCTWaiter.wait(for: [done], timeout: 30)
+        sleep(2)
         print("TEST reviews \(tag): \(load.exists ? load.label : "?")")
         shot("61-\(tag)-page")
         let run = app.buttons["runComparison"]
