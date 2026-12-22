@@ -96,9 +96,12 @@ final class ExploreTests: XCTestCase {
             let dl = app.buttons["downloadTrailButton"]
             XCTAssertTrue(dl.waitForExistence(timeout: 10))
             dl.tap()
+            let opt = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Map, terrain'")).firstMatch
+            if opt.waitForExistence(timeout: 5) { opt.tap() }
         }
         XCTAssertTrue(done.waitForExistence(timeout: 240), "trail download did not finish")
         print("TEST offline pack:", done.label)
+        sleep(8)   // the small style pack that lets the map open offline
 
         app.terminate()
         app.launchArguments = ["-UITest", "-OfflineTest"]
@@ -122,6 +125,8 @@ final class ExploreTests: XCTestCase {
         shot("41-offline-navigate")
         XCTAssertTrue(app.descendants(matching: .any)["navStats"].exists, "navigation did not start offline")
         let finish = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Finish'")).firstMatch
+        let pause = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Pause'")).firstMatch
+        if pause.waitForExistence(timeout: 5) { pause.tap() }
         if finish.waitForExistence(timeout: 5) {
             finish.tap()
             if app.buttons["Discard"].waitForExistence(timeout: 5) { app.buttons["Discard"].tap() }
@@ -130,5 +135,13 @@ final class ExploreTests: XCTestCase {
         app.buttons["savedTab-Downloads"].tap()
         sleep(1)
         shot("42-saved-downloads")
+        let opts = app.buttons["downloadOptions-Soldier Pass Trail"]
+        if opts.waitForExistence(timeout: 5) {
+            opts.tap()
+            sleep(1)
+            shot("43-download-options")
+            let rm = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Remove terrain'")).firstMatch
+            if rm.waitForExistence(timeout: 3) { rm.tap(); sleep(2); shot("44-terrain-removed") }
+        }
     }
 }

@@ -217,6 +217,23 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(Units.shortDistance(1000), "0.6 mi")
     }
 
+    func testSunsetSedonaAndFinish() throws {
+        let tz = TimeZone(identifier: "America/Phoenix")!
+        var cal = Calendar(identifier: .gregorian); cal.timeZone = tz
+        let day = cal.date(from: DateComponents(year: 2026, month: 12, day: 22, hour: 9))!
+        let set = try XCTUnwrap(Sun.sunset(on: day, lat: 34.87, lon: -111.76, timeZone: tz))
+        let c = cal.dateComponents([.day, .hour, .minute], from: set)
+        XCTAssertEqual(c.day, 22)
+        let minutes = (c.hour ?? 0) * 60 + (c.minute ?? 0)
+        XCTAssertTrue((17 * 60 + 15)...(17 * 60 + 40) ~= minutes, "sunset \(c)")
+        // 2 km left at 1 m/s plus 100 m climb: 2000 s + 600 s
+        XCTAssertEqual(FinishEstimate.secondsLeft(distanceLeft: 2000, climbLeft: 100, distanceSoFar: 1200, movingSeconds: 1200), 2600, accuracy: 1)
+        let prof = [ProfilePoint(distance: 0, elevation: 1000), ProfilePoint(distance: 200, elevation: 1000),
+                    ProfilePoint(distance: 400, elevation: 1060), ProfilePoint(distance: 600, elevation: 1060)]
+        XCTAssertEqual(ProfileMath.grade(prof, at: 300), 0.30, accuracy: 0.01)
+        XCTAssertEqual(ProfileMath.steepStretches(prof, threshold: 0.15).count, 1)
+    }
+
     func testDecodeBundle() throws {
         let json = """
         {"schema":1,"region":{"id":"r","name":"R","bbox":[0,0,1,1]},"built_at":"2026-12-22T00:00:00Z",

@@ -80,11 +80,11 @@ private struct LockScreenView: View {
                 if state.paused { Text("Paused").font(.caption.weight(.semibold)).foregroundStyle(.orange) }
             }
             HStack(alignment: .firstTextBaseline) {
-                stat { Clock(attributes: attributes, state: state) } label: "Time"
+                stat(label: "Time") { Clock(attributes: attributes, state: state) }
                 Spacer()
-                stat { Text(miles(state.distanceM)) + Text(" mi").font(.headline) } label: "Distance"
+                stat(label: "Distance") { Text(miles(state.distanceM)) + Text(" mi").font(.headline) }
                 Spacer()
-                stat { Text(feet(state.gainM)) + Text(" ft").font(.headline) } label: "Elev. gain"
+                stat(label: "Elev. gain") { Text(feet(state.gainM)) + Text(" ft").font(.headline) }
             }
             if let cue = state.cueText {
                 Label(cue, systemImage: state.cueSymbol ?? "arrow.up").font(.subheadline.weight(.medium)).lineLimit(1)
@@ -97,7 +97,7 @@ private struct LockScreenView: View {
         .padding(16)
     }
 
-    private func stat<V: View>(@ViewBuilder _ value: () -> V, label: String) -> some View {
+    private func stat<V: View>(label: String, @ViewBuilder _ value: () -> V) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             value().font(.system(size: 30, weight: .bold)).monospacedDigit()
             Text(label).font(.subheadline).foregroundStyle(.white.opacity(0.8))

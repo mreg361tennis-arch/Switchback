@@ -38,6 +38,7 @@ struct ExploreView: View {
     @EnvironmentObject var offline: OfflineManager
     @AppStorage("layerHillshade") private var hillshade = true
     @AppStorage("layerContours") private var contours = true
+    @AppStorage("layer3DBuildings") private var buildings3D = false
     @State private var filter = TrailFilter()
     @State private var query = ""
     @State private var sort = TrailSort.closest
@@ -96,19 +97,23 @@ struct ExploreView: View {
             }
             .toolbar(.hidden, for: .navigationBar)
             .sheet(item: $plan, onDismiss: { plan = nil }) { p in
-                AreaPartsSheet(plan: p).environmentObject(offline)
+                AreaPartsSheet(plan: p).environmentObject(offline).environmentObject(store)
                     .presentationDetents([.fraction(0.45), .large])
                     .presentationBackgroundInteraction(.enabled(upThrough: .fraction(0.45)))
             }
             .confirmationDialog("Download this area?", isPresented: Binding(get: { singlePlan != nil }, set: { if !$0 { singlePlan = nil } }),
                                 titleVisibility: .visible, presenting: singlePlan) { p in
-                Button("Download") {
-                    offline.download(bounds: p.parts[0], name: p.name)
+                Button("Map, terrain shading and contours") {
+                    offline.download(.area(p.parts[0]), name: p.name, layers: Set(DownloadInfo.Layer.allCases))
+                    selecting = false
+                }
+                Button("Map only (about \(Units.bytes(TileMath.estimate(bbox: p.parts[0], zooms: 10...15, stats: store.tileStats).baseBytes + sharedBytes)))") {
+                    offline.download(.area(p.parts[0]), name: p.name, layers: [.base])
                     selecting = false
                 }
                 Button("Cancel", role: .cancel) {}
             } message: { p in
-                Text("About \(Units.bytes(p.total + sharedBytes)) for this map area, with terrain shading and contour lines.")
+                Text("About \(Units.bytes(p.total + sharedBytes)) for this map area with terrain shading and contour lines. You can add or remove those later on the Downloads page.")
             }
             .alert("Area too large", isPresented: $tooBig) {
                 Button("OK") {}
@@ -118,7 +123,7 @@ struct ExploreView: View {
         }
     }
 
-    private var sharedBytes: Int { offline.items.isEmpty ? OfflineManager.sharedResourceBytes : 0 }
+    private var sharedBytes: Int { offline.groups.isEmpty ? OfflineManager.sharedResourceBytes : 0 }
 
     // MARK: layout
 
@@ -142,7 +147,7 @@ struct ExploreView: View {
                      areaParts: plan?.parts ?? [], hillshade: hillshade, contours: contours,
                      onSelectTrail: { id in selectedId = id; withAnimation(.snappy) { detent = .peek } },
                      onRegionChange: { b, z in visible = b; zoom = z },
-                     onMapReady: { handle.map = $0 })
+                     onMapReady: { handle.map = $0 }, pins: store.pins, buildings3D: buildings3D)
                 .ignoresSafeArea(edges: .top)
                 .accessibilityIdentifier("exploreMap")
 
@@ -169,6 +174,7 @@ struct ExploreView: View {
                     Menu {
                         Toggle("Terrain shading", isOn: $hillshade)
                         Toggle("Contour lines", isOn: $contours)
+                        Toggle("3D buildings", isOn: $buildings3D)
                     } label: { circleIcon("square.3.layers.3d") }
                     .accessibilityLabel("Map layers")
                     Divider().frame(width: 30)
@@ -544,8 +550,8 @@ struct AreaPartsSheet: View {
                                 .background(Color.brand.opacity(0.18), in: Circle())
                             VStack(alignment: .leading, spacing: 4) {
                                 Text("Part \(i + 1) of \(plan.parts.count)")
-                                DownloadButton(kind: .area, id: OfflineManager.areaId(b), estimate: plan.bytes[i], includeShared: false) {
-                                    offline.download(bounds: b, name: "\(plan.name), part \(i + 1) of \(plan.parts.count)")
+                                DownloadButton(kind: .area, id: OfflineManager.areaId(b), estimate: plan.bytes[i], bbox: b, includeShared: false) {
+                                    offline.download(.area(b), name: "\(plan.name), part \(i + 1) of \(plan.parts.count)", layers: $0)
                                 }
                                 .font(.subheadline)
                             }
@@ -650,8 +656,8 @@ struct TrailCard: View {
     }
 
     private var downloadIcon: String {
-        guard let item = offline.item(kind: .trail, id: trail.id) else { return "arrow.down.circle" }
-        return item.isComplete ? "checkmark.circle.fill" : "arrow.down.circle.dotted"
+        guard let g = offline.group(kind: .trail, id: trail.id) else { return "arrow.down.circle" }
+        return g.isComplete ? "checkmark.circle.fill" : "arrow.down.circle.dotted"
     }
 
     private func roundIcon(_ name: String, tint: Color = .primary) -> some View {

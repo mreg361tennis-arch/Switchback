@@ -106,28 +106,50 @@ struct ElevationChart: View {
     }
 }
 
+/// Download button for a trail, park or area part. Asks whether to include terrain shading and contours.
 struct DownloadButton: View {
     @EnvironmentObject var offline: OfflineManager
+    @EnvironmentObject var store: DataStore
     var kind: DownloadInfo.Kind
     var id: String
     var estimate: Int?
+    var bbox: [Double]? = nil       // for splitting the estimate into base map and extras
     var includeShared = true
-    var start: () -> Void
+    var start: (Set<DownloadInfo.Layer>) -> Void
+    @State private var asking = false
+
+    private var split: (base: Int, extras: Int)? {
+        guard let total = estimate else { return nil }
+        var ratio = 0.5
+        if let b = bbox {
+            let e = TileMath.estimate(bbox: b, zooms: 11...15, stats: store.tileStats)
+            if e.totalBytes > 0 { ratio = Double(e.baseBytes) / Double(e.totalBytes) }
+        }
+        let base = Int(Double(total) * ratio)
+        return (base + (includeShared ? OfflineManager.sharedResourceBytes : 0), total - base)
+    }
 
     var body: some View {
-        if let item = offline.item(kind: kind, id: id) {
-            if item.isComplete {
-                Label("Downloaded · \(Units.bytes(Int(item.bytes)))", systemImage: "checkmark.circle.fill")
+        if let g = offline.group(kind: kind, id: id) {
+            if g.isComplete {
+                Label("Downloaded · \(Units.bytes(Int(g.bytes)))", systemImage: "checkmark.circle.fill")
                     .foregroundStyle(.green)
             } else {
-                VStack(alignment: .leading) {
-                    ProgressView(value: item.fraction) { Text("Downloading… \(Units.bytes(Int(item.bytes)))").font(.caption) }
-                }
+                ProgressView(value: g.fraction) { Text("Downloading… \(Units.bytes(Int(g.bytes)))").font(.caption) }
             }
         } else {
-            Button(action: start) {
+            Button { asking = true } label: {
                 Label(estimate.map { "Download (about \(Units.bytes($0 + (includeShared ? OfflineManager.sharedResourceBytes : 0))))" } ?? "Download",
                       systemImage: "arrow.down.circle")
+            }
+            .confirmationDialog("What to download", isPresented: $asking, titleVisibility: .visible) {
+                Button(split.map { "Map, terrain shading and contours (about \(Units.bytes($0.base + $0.extras)))" } ?? "Map, terrain shading and contours") {
+                    start(Set(DownloadInfo.Layer.allCases))
+                }
+                Button(split.map { "Map only (about \(Units.bytes($0.base)))" } ?? "Map only") { start([.base]) }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("You can add or remove terrain shading and contour lines later on the Downloads page.")
             }
         }
     }
@@ -143,5 +165,92 @@ extension View {
     func measureHeight(_ height: Binding<CGFloat>) -> some View {
         background(GeometryReader { g in Color.clear.preference(key: HeightKey.self, value: g.size.height) })
             .onPreferenceChange(HeightKey.self) { height.wrappedValue = $0 }
+    }
+}
+
+/// A large number with its unit and a small label under it, as on the navigation sheet.
+struct BigStat: View {
+    var title: String
+    var value: String
+    var unit: String
+    var body: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            HStack(alignment: .firstTextBaseline, spacing: 2) {
+                Text(value).font(.system(size: 24, weight: .semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
+                if !unit.isEmpty { Text(unit).font(.caption.weight(.medium)) }
+            }
+            Text(title).font(.caption).foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("stat-\(title)")
+    }
+}
+
+/// Elevation chart with steep stretches shaded and only the lowest and highest elevations labelled.
+/// With `onScrub`, dragging across it reports the distance under the finger.
+struct NavElevationChart: View {
+    var profile: [ProfilePoint]
+    var marker: Double? = nil
+    var onScrub: ((Double?) -> Void)? = nil
+
+    private var minE: Double { (profile.map(\.elevation).min() ?? 0) * Units.feetPerMeter }
+    private var maxE: Double { (profile.map(\.elevation).max() ?? 0) * Units.feetPerMeter }
+    private var totalMi: Double { (profile.last?.distance ?? 0) / Units.metersPerMile }
+
+    var body: some View {
+        let pad = max(40, (maxE - minE) * 0.12)
+        let steep = ProfileMath.steepStretches(profile, threshold: 0.15)
+        let verySteep = ProfileMath.steepStretches(profile, threshold: 0.25)
+        Chart {
+            ForEach(Array(steep.enumerated()), id: \.offset) { _, r in
+                RectangleMark(xStart: .value("s", r.lowerBound / Units.metersPerMile), xEnd: .value("e", r.upperBound / Units.metersPerMile),
+                              yStart: .value("lo", minE - pad), yEnd: .value("hi", maxE + pad))
+                    .foregroundStyle(Color.orange.opacity(0.18))
+            }
+            ForEach(Array(verySteep.enumerated()), id: \.offset) { _, r in
+                RectangleMark(xStart: .value("s", r.lowerBound / Units.metersPerMile), xEnd: .value("e", r.upperBound / Units.metersPerMile),
+                              yStart: .value("lo", minE - pad), yEnd: .value("hi", maxE + pad))
+                    .foregroundStyle(Color.red.opacity(0.18))
+            }
+            ForEach(Array(profile.enumerated()), id: \.offset) { _, p in
+                AreaMark(x: .value("Distance", p.distance / Units.metersPerMile),
+                         yStart: .value("Base", minE - pad), yEnd: .value("Elevation", p.elevation * Units.feetPerMeter))
+                    .foregroundStyle(LinearGradient(colors: [Color.green.opacity(0.4), Color.green.opacity(0.06)], startPoint: .top, endPoint: .bottom))
+                LineMark(x: .value("Distance", p.distance / Units.metersPerMile), y: .value("Elevation", p.elevation * Units.feetPerMeter))
+                    .foregroundStyle(Color.brand)
+            }
+            if let m = marker, let e = ProfileMath.elevation(profile, at: m) {
+                PointMark(x: .value("You", m / Units.metersPerMile), y: .value("Elevation", e * Units.feetPerMeter))
+                    .symbolSize(110).foregroundStyle(Color.blue)
+            }
+        }
+        .chartYScale(domain: (minE - pad)...(maxE + pad))
+        .chartXAxis {
+            AxisMarks(values: [0, totalMi / 2, totalMi]) { v in
+                AxisValueLabel { if let d = v.as(Double.self) { Text(String(format: d == 0 ? "0 mi" : "%.1f mi", d)) } }
+            }
+        }
+        .chartYAxis {
+            AxisMarks(position: .trailing, values: [minE, maxE]) { v in
+                AxisGridLine()
+                AxisValueLabel { if let f = v.as(Double.self) { Text("\(Int(f.rounded()).formatted()) ft") } }
+            }
+        }
+        .chartOverlay { proxy in
+            if let onScrub {
+                GeometryReader { g in
+                    Rectangle().fill(Color.clear).contentShape(Rectangle())
+                        .gesture(DragGesture(minimumDistance: 0)
+                            .onChanged { v in
+                                let origin = g[proxy.plotAreaFrame].origin
+                                if let mi: Double = proxy.value(atX: v.location.x - origin.x) {
+                                    onScrub(min(max(0, mi), totalMi) * Units.metersPerMile)
+                                }
+                            }
+                            .onEnded { _ in onScrub(nil) })
+                }
+            }
+        }
     }
 }

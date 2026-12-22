@@ -7,8 +7,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.10"
-    MARKETING_VERSION: "0.4.0"
-    CURRENT_PROJECT_VERSION: "6"
+    MARKETING_VERSION: "0.4.1"
+    CURRENT_PROJECT_VERSION: "7"
     DEVELOPMENT_TEAM: ""
     CODE_SIGN_STYLE: Manual
 packages:
@@ -23,9 +23,11 @@ targets:
     platform: iOS
     sources:
       - path: Switchback
+      - path: Shared
     dependencies:
       - package: MapLibre
       - package: SwitchbackCore
+      - target: SwitchbackWidgets
     info:
       path: Switchback/Info.plist
       properties:
@@ -37,11 +39,30 @@ targets:
         NSLocationAlwaysAndWhenInUseUsageDescription: Keeps tracking your hike and warns you when you leave the trail, even with the screen off.
         NSMotionUsageDescription: Uses the barometer for more accurate elevation gain.
         ITSAppUsesNonExemptEncryption: false
+        NSSupportsLiveActivities: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.github.mreg361tennis-arch.switchback
         TARGETED_DEVICE_FAMILY: "1"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ENABLE_PREVIEWS: NO
+  SwitchbackWidgets:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Widgets
+      - path: Shared
+    info:
+      path: Widgets/Info.plist
+      properties:
+        CFBundleDisplayName: Switchback
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.mreg361tennis-arch.switchback.widgets
+        TARGETED_DEVICE_FAMILY: "1"
+        APPLICATION_EXTENSION_API_ONLY: YES
         ENABLE_PREVIEWS: NO
   SwitchbackUITests:
     type: bundle.ui-testing

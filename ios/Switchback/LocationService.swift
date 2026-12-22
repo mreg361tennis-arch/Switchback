@@ -1,4 +1,5 @@
 import AVFoundation
+import AudioToolbox
 import CoreLocation
 import CoreMotion
 import Foundation
@@ -29,6 +30,13 @@ final class HikeSession: NSObject, ObservableObject, CLLocationManagerDelegate {
     @Published private(set) var liveActivityOn = false
     private let live = LiveActivityController()
     private var spokenCues: Set<String> = []
+    /// Off-trail alerts: off for good until turned back on, or muted for the current detour only.
+    @Published private(set) var offRouteAlertsOn = UserDefaults.standard.object(forKey: "offRouteAlerts") as? Bool ?? true
+    @Published private(set) var detourMuted = false
+    @Published private(set) var sunsetWarning: String?
+    private var sunsetNotified = false
+    private var lastSunsetCheck = Date.distantPast
+    var pinSink: ((UserPin) -> Void)?
 
     private let manager = CLLocationManager()
     private let altimeter = CMAltimeter()
@@ -67,6 +75,9 @@ final class HikeSession: NSObject, ObservableObject, CLLocationManagerDelegate {
         offRouteAlerts = 0
         cues = trail.map { TurnCues.build(for: $0) } ?? []
         spokenCues = []
+        detourMuted = false
+        sunsetWarning = nil
+        sunsetNotified = false
         startDate = Date()
         state = .running
         live.start(trailName: trail?.name ?? "Hike", startDate: startDate!, state: activityState())
@@ -84,6 +95,54 @@ final class HikeSession: NSObject, ObservableObject, CLLocationManagerDelegate {
     }
 
     func resume() { state = .running; baroBase = nil; resumeUpdates(); live.update(activityState()) }
+
+    // MARK: off-trail alerts, pins, sunset
+
+    var offRouteBannerVisible: Bool { engine?.status == .offRoute && offRouteAlertsOn && !detourMuted }
+
+    func muteDetour() { detourMuted = true }
+
+    func setOffRouteAlerts(on: Bool) {
+        offRouteAlertsOn = on
+        UserDefaults.standard.set(on, forKey: "offRouteAlerts")
+        if on { detourMuted = false }
+    }
+
+    func dropPin(kind: PinKind, note: String = "") {
+        guard let f = lastFix else { return }
+        pinSink?(UserPin(kind: kind, note: note, coord: f.coord, created: Date(), trailId: trail?.id))
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+    }
+
+    /// Where the next prompt is, for the arrow drawn on the map.
+    var nextCueCoordinate: LonLat? {
+        guard let c = nextCue, let e = engine else { return nil }
+        return e.route.point(at: c.along)
+    }
+
+    /// Warns once when the pace so far would finish the hike after sunset.
+    private func checkSunset() {
+        guard Date().timeIntervalSince(lastSunsetCheck) > 60, let e = engine, let f = lastFix else { return }
+        lastSunsetCheck = Date()
+        guard let set = Sun.sunset(on: Date(), lat: f.coord.lat, lon: f.coord.lon, timeZone: .current) else { return }
+        let secs = FinishEstimate.secondsLeft(distanceLeft: e.distanceLeft, climbLeft: e.climbLeft.gain,
+                                              distanceSoFar: recorder.distance, movingSeconds: recorder.movingSeconds)
+        let finish = Date().addingTimeInterval(secs)
+        guard finish > set, Date() < set.addingTimeInterval(3600) else { sunsetWarning = nil; return }
+        let t = DateFormatter.localizedString(from: finish, dateStyle: .none, timeStyle: .short)
+        let st = DateFormatter.localizedString(from: set, dateStyle: .none, timeStyle: .short)
+        sunsetWarning = "At this pace you'll finish about \(t), after sunset at \(st). Bring a light."
+        if !sunsetNotified {
+            sunsetNotified = true
+            UINotificationFeedbackGenerator().notificationOccurred(.warning)
+            let content = UNMutableNotificationContent()
+            content.title = "Finishing after sunset"
+            content.body = sunsetWarning ?? ""
+            content.sound = .default
+            UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "sunset-\(Date().timeIntervalSince1970)", content: content, trigger: nil))
+            if voiceEnabled { say("At this pace you'll finish after sunset.") }
+        }
+    }
 
     // MARK: turn prompts and status
 
@@ -189,8 +248,10 @@ final class HikeSession: NSObject, ObservableObject, CLLocationManagerDelegate {
         if var e = engine {
             let wentOff = e.update(f)
             engine = e
-            if wentOff { alertOffRoute(distance: e.distanceFromTrail) }
+            if e.status == .onRoute { detourMuted = false }   // back on the trail: the next detour alerts again
+            if wentOff, offRouteAlertsOn, !detourMuted { alertOffRoute(distance: e.distanceFromTrail) }
             announceCue()
+            checkSunset()
         }
         live.update(activityState())
         let miles = recorder.distance / Units.metersPerMile
@@ -202,7 +263,8 @@ final class HikeSession: NSObject, ObservableObject, CLLocationManagerDelegate {
 
     private func alertOffRoute(distance: Double) {
         offRouteAlerts += 1
-        UINotificationFeedbackGenerator().notificationOccurred(.warning)
+        UINotificationFeedbackGenerator().notificationOccurred(.error)
+        AudioServicesPlaySystemSound(kSystemSoundID_Vibrate)
         let text = "You're off the trail, about \(Int(distance * Units.feetPerMeter)) feet away."
         if voiceEnabled { say(text) }
         let content = UNMutableNotificationContent()

@@ -30,6 +30,10 @@ struct TrailMap: UIViewRepresentable {
     var northLock = false                     // navigate: false turns the map with the phone, true keeps north up
     var routeReversed = false                 // navigate: arrows point back to the start on the way back
     var onFollowChange: (Bool) -> Void = { _ in }  // navigate: false once the map is panned away from you
+    var pins: [UserPin] = []                  // the user's own pins
+    var cueMarker: LonLat? = nil              // navigate: where the next turn is
+    var marker: LonLat? = nil                 // detail: the spot picked on the elevation chart
+    var buildings3D = false
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -79,6 +83,7 @@ struct TrailMap: UIViewRepresentable {
             }
         }
         c.refreshData()
+        c.refreshOverlays()
         c.applyLayerVisibility()
         if mode == .navigate, northLock != c.appliedLock {
             c.appliedLock = northLock
@@ -131,15 +136,94 @@ struct TrailMap: UIViewRepresentable {
         }
         private var shownTrailIds: [String] = []
         private var shownParts: [[Double]] = []
-        private var shownLayers: (Bool, Bool)?
+        private var shownLayers: (Bool, Bool, Bool)?
+        private var shownPins: [UserPin] = []
+        private var shownCue: LonLat?
+        private var shownMarker: LonLat?
+
+        private func symbolImage(_ name: String, fill: UIColor, size: CGFloat = 30) -> UIImage {
+            UIGraphicsImageRenderer(size: CGSize(width: size, height: size)).image { _ in
+                let r = CGRect(x: 1, y: 1, width: size - 2, height: size - 2)
+                fill.setFill(); UIBezierPath(ovalIn: r).fill()
+                UIColor.white.setStroke(); let ring = UIBezierPath(ovalIn: r.insetBy(dx: 1, dy: 1)); ring.lineWidth = 2; ring.stroke()
+                let cfg = UIImage.SymbolConfiguration(pointSize: size * 0.42, weight: .bold)
+                if let img = UIImage(systemName: name, withConfiguration: cfg)?.withTintColor(.white, renderingMode: .alwaysOriginal) {
+                    img.draw(in: CGRect(x: (size - img.size.width) / 2, y: (size - img.size.height) / 2, width: img.size.width, height: img.size.height))
+                }
+            }
+        }
+
+        /// Pins, the next-turn marker and the chart marker, drawn on every kind of map.
+        func addOverlayLayers(_ style: MLNStyle) {
+            let pins = MLNShapeSource(identifier: "sb-user-pins", shape: nil, options: nil)
+            style.addSource(pins)
+            for k in PinKind.allCases {
+                style.setImage(symbolImage(k.symbol, fill: UIColor(red: 0.85, green: 0.35, blue: 0.10, alpha: 1)), forName: "sb-pin-\(k.rawValue)")
+            }
+            let pinLayer = MLNSymbolStyleLayer(identifier: "sb-user-pins", source: pins)
+            pinLayer.iconImageName = NSExpression(format: "mgl_join({'sb-pin-', kind})")
+            pinLayer.iconAllowsOverlap = NSExpression(forConstantValue: true)
+            pinLayer.text = NSExpression(forKeyPath: "note")
+            pinLayer.textFontNames = NSExpression(forConstantValue: ["Noto Sans Regular"])
+            pinLayer.textFontSize = NSExpression(forConstantValue: 11)
+            pinLayer.textOffset = NSExpression(forConstantValue: NSValue(cgVector: CGVector(dx: 0, dy: 1.8)))
+            pinLayer.textHaloColor = NSExpression(forConstantValue: UIColor.white)
+            pinLayer.textHaloWidth = NSExpression(forConstantValue: 1.2)
+            pinLayer.textOptional = NSExpression(forConstantValue: true)
+            style.addLayer(pinLayer)
+
+            let cue = MLNShapeSource(identifier: "sb-cue", shape: nil, options: nil)
+            style.addSource(cue)
+            style.setImage(symbolImage("arrow.triangle.turn.up.right.diamond.fill", fill: UIColor(red: 0.10, green: 0.33, blue: 0.17, alpha: 1), size: 34), forName: "sb-cue")
+            let cueLayer = MLNSymbolStyleLayer(identifier: "sb-cue", source: cue)
+            cueLayer.iconImageName = NSExpression(forConstantValue: "sb-cue")
+            cueLayer.iconAllowsOverlap = NSExpression(forConstantValue: true)
+            style.addLayer(cueLayer)
+
+            let mark = MLNShapeSource(identifier: "sb-marker", shape: nil, options: nil)
+            style.addSource(mark)
+            let m = MLNCircleStyleLayer(identifier: "sb-marker", source: mark)
+            m.circleColor = NSExpression(forConstantValue: UIColor.systemOrange)
+            m.circleRadius = NSExpression(forConstantValue: 8)
+            m.circleStrokeColor = NSExpression(forConstantValue: UIColor.white)
+            m.circleStrokeWidth = NSExpression(forConstantValue: 3)
+            style.addLayer(m)
+        }
+
+        func refreshOverlays() {
+            guard styleLoaded, let style = map?.style else { return }
+            if parent.pins != shownPins, let src = style.source(withIdentifier: "sb-user-pins") as? MLNShapeSource {
+                shownPins = parent.pins
+                let feats: [MLNShape & MLNFeature] = parent.pins.map { p in
+                    let f = MLNPointFeature()
+                    f.coordinate = CLLocationCoordinate2D(latitude: p.coord.lat, longitude: p.coord.lon)
+                    f.attributes = ["kind": p.kind.rawValue, "note": p.note]
+                    return f
+                }
+                src.shape = feats.isEmpty ? nil : MLNShapeCollectionFeature(shapes: feats)
+            }
+            if parent.cueMarker != shownCue, let src = style.source(withIdentifier: "sb-cue") as? MLNShapeSource {
+                shownCue = parent.cueMarker
+                src.shape = parent.cueMarker.map { c in
+                    let f = MLNPointFeature(); f.coordinate = CLLocationCoordinate2D(latitude: c.lat, longitude: c.lon); return f
+                }
+            }
+            if parent.marker != shownMarker, let src = style.source(withIdentifier: "sb-marker") as? MLNShapeSource {
+                shownMarker = parent.marker
+                src.shape = parent.marker.map { c in
+                    let f = MLNPointFeature(); f.coordinate = CLLocationCoordinate2D(latitude: c.lat, longitude: c.lon); return f
+                }
+            }
+        }
 
         func applyLayerVisibility() {
             guard styleLoaded, let style = map?.style else { return }
-            let want = (parent.hillshade, parent.contours)
+            let want = (parent.hillshade, parent.contours, parent.buildings3D)
             if let s = shownLayers, s == want { return }
             shownLayers = want
             style.layer(withIdentifier: "sb-hillshade")?.isVisible = want.0
             for id in ["sb-contours", "sb-contour-labels"] { style.layer(withIdentifier: id)?.isVisible = want.1 }
+            for l in style.layers where l is MLNFillExtrusionStyleLayer { l.isVisible = want.2 }
         }
         private var shownWalkedCount = -1
         private var shownFocus: String?
@@ -150,7 +234,10 @@ struct TrailMap: UIViewRepresentable {
             styleLoaded = true
             addLayers(style)
             shownTrailIds = []; shownWalkedCount = -1; shownFocus = nil; shownParts = []; shownLayers = nil; shownRoute = nil
+            shownPins = []; shownCue = nil; shownMarker = nil
+            addOverlayLayers(style)
             refreshData()
+            refreshOverlays()
             applyLayerVisibility()
             if pendingBounds == nil, let b = fittedBounds, parent.mode != .explore { pendingBounds = b }
             applyFit()

@@ -12,6 +12,7 @@ struct NavigateView: View {
 
     @AppStorage("layerHillshade") private var hillshade = true
     @AppStorage("layerContours") private var contours = true
+    @AppStorage("layer3DBuildings") private var buildings3D = false
     @State private var barHeight: CGFloat = 0
 
     var body: some View {
@@ -30,7 +31,8 @@ struct NavigateView: View {
     private var idle: some View {
         ZStack(alignment: .bottom) {
             TrailMap(mode: picked == nil ? .navigate : .detail, focus: picked, locateToken: locateToken,
-                     cameraBounds: picked?.bbox, bottomInset: barHeight, hillshade: hillshade, contours: contours)
+                     cameraBounds: picked?.bbox, bottomInset: barHeight, hillshade: hillshade, contours: contours,
+                     pins: store.pins, buildings3D: buildings3D)
                 .id(picked?.id ?? "free")
                 .ignoresSafeArea(edges: .top)
                 .accessibilityIdentifier("navigateMap")
@@ -57,6 +59,7 @@ struct NavigateView: View {
                         Menu {
                             Toggle("Terrain shading", isOn: $hillshade)
                             Toggle("Contour lines", isOn: $contours)
+                            Toggle("3D buildings", isOn: $buildings3D)
                         } label: { icon("square.3.layers.3d") }
                         .accessibilityLabel("Map layers")
                         Divider().frame(width: 30)
@@ -139,59 +142,62 @@ struct NavigateView: View {
         return e.along > t.oneWayM
     }
 
+    @State private var showPinMenu = false
+    @State private var pinNote = ""
+    @State private var askNote = false
+
     private var live: some View {
         ZStack(alignment: .bottom) {
             TrailMap(mode: .navigate, focus: hike.trail, walked: hike.recorder.path, locateToken: locateToken,
                      bottomInset: panelHeight + 8, hillshade: hillshade, contours: contours,
-                     northLock: northLock, routeReversed: returning, onFollowChange: { following = $0 })
+                     northLock: northLock, routeReversed: returning, onFollowChange: { following = $0 },
+                     pins: store.pins, cueMarker: hike.nextCueCoordinate, buildings3D: buildings3D)
                 .ignoresSafeArea(edges: .top)
-            VStack(spacing: 10) {
+            VStack(spacing: 8) {
                 if let cue = hike.nextCue, let d = hike.distanceToCue { turnPanel(cue, distance: d) }
-                if hike.engine?.status == .offRoute {
-                    Label("Off route · \(Units.feet(hike.engine?.distanceFromTrail ?? 0)) from the trail", systemImage: "exclamationmark.triangle.fill")
-                        .font(.headline)
-                        .padding(10)
-                        .frame(maxWidth: .infinity)
-                        .background(Color.orange, in: RoundedRectangle(cornerRadius: 12))
-                        .foregroundStyle(.white)
-                        .accessibilityIdentifier("offRouteBanner")
-                }
+                if hike.offRouteBannerVisible { offTrailBanner }
+                if let warn = hike.sunsetWarning { sunsetBanner(warn) }
                 HStack(alignment: .top) {
                     gpsBadge
+                    if !hike.offRouteAlertsOn {
+                        Button { hike.setOffRouteAlerts(on: true) } label: {
+                            Image(systemName: "bell.slash.fill").font(.subheadline).foregroundStyle(.white)
+                                .padding(7).background(Color.gray, in: Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("alertsOffBell")
+                        .accessibilityLabel("Off-trail alerts are off. Tap to turn them on")
+                    }
                     Spacer()
-                    VStack(spacing: 0) {
+                }
+                Spacer()
+                HStack(alignment: .bottom) {
+                    compassButton
+                    Spacer()
+                    VStack(spacing: 10) {
+                        if !following {
+                            Button { locateToken += 1 } label: { roundIcon("location.fill") }
+                                .buttonStyle(.plain)
+                                .accessibilityIdentifier("recenterButton")
+                                .accessibilityLabel("Recenter on my position")
+                        }
+                        Menu {
+                            Button { hike.dropPin(kind: .car) } label: { Label("Car parked here", systemImage: PinKind.car.symbol) }
+                            Button { hike.dropPin(kind: .water) } label: { Label("Water source", systemImage: PinKind.water.symbol) }
+                            Button { hike.dropPin(kind: .steep) } label: { Label("Steep or tricky spot", systemImage: PinKind.steep.symbol) }
+                            Button { hike.dropPin(kind: .photo) } label: { Label("Photo spot", systemImage: PinKind.photo.symbol) }
+                            Button { askNote = true } label: { Label("Note…", systemImage: PinKind.note.symbol) }
+                        } label: { roundIcon("mappin.and.ellipse") }
+                        .accessibilityIdentifier("dropPinMenu")
+                        .accessibilityLabel("Drop a pin here")
                         Menu {
                             Toggle("Terrain shading", isOn: $hillshade)
                             Toggle("Contour lines", isOn: $contours)
+                            Toggle("3D buildings", isOn: $buildings3D)
                             Toggle("Spoken turns and alerts", isOn: $hike.voiceEnabled)
-                        } label: { icon("square.3.layers.3d") }
+                        } label: { roundIcon("square.3.layers.3d") }
                         .accessibilityLabel("Map layers and voice")
-                        Divider().frame(width: 30)
-                        Button { northLock.toggle() } label: {
-                            Image(systemName: northLock ? "location.north.circle.fill" : "safari")
-                                .font(.system(size: 21, weight: .medium))
-                                .foregroundStyle(northLock ? Color.red : Color.primary)
-                                .frame(width: 48, height: 48).contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("compassLock")
-                        .accessibilityLabel(northLock ? "North up, locked. Tap to turn with the phone" : "Turns with the phone. Tap to lock north up")
                     }
-                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 24))
-                }
-                Spacer()
-                HStack {
-                    if !following {
-                        Button { locateToken += 1 } label: {
-                            Label("Recenter", systemImage: "location.fill")
-                                .font(.subheadline.weight(.semibold))
-                                .padding(.horizontal, 14).padding(.vertical, 11)
-                                .background(.regularMaterial, in: Capsule())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("recenterButton")
-                    }
-                    Spacer()
                 }
             }
             .padding(.horizontal, 12).padding(.top, 6)
@@ -203,6 +209,72 @@ struct NavigateView: View {
             Button("Discard", role: .destructive) { _ = hike.finish() }
             Button("Keep going", role: .cancel) {}
         }
+        .alert("Note for this spot", isPresented: $askNote) {
+            TextField("What's here?", text: $pinNote)
+            Button("Drop pin") { hike.dropPin(kind: .note, note: pinNote); pinNote = "" }
+            Button("Cancel", role: .cancel) { pinNote = "" }
+        }
+        .onAppear { hike.pinSink = { store.addPin($0) } }
+    }
+
+    private func roundIcon(_ name: String) -> some View {
+        Image(systemName: name).font(.system(size: 19, weight: .medium)).foregroundStyle(Color.primary)
+            .frame(width: 48, height: 48)
+            .background(Color(.systemBackground), in: Circle())
+            .shadow(color: .black.opacity(0.18), radius: 3)
+    }
+
+    /// Bottom-left compass: shows north; tap to lock the map north-up, tap again to turn with the phone.
+    private var compassButton: some View {
+        Button { northLock.toggle() } label: {
+            VStack(spacing: 0) {
+                Image(systemName: "arrowtriangle.up.fill").font(.system(size: 10)).foregroundStyle(Color.red)
+                Text("N").font(.system(size: 15, weight: .bold)).foregroundStyle(Color.primary)
+            }
+            .frame(width: 48, height: 48)
+            .background(northLock ? Color.brand.opacity(0.25) : Color(.systemBackground), in: Circle())
+            .overlay(Circle().stroke(northLock ? Color.brand : Color.clear, lineWidth: 2))
+            .shadow(color: .black.opacity(0.18), radius: 3)
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("compassLock")
+        .accessibilityLabel(northLock ? "North up, locked. Tap to turn with the phone" : "Map turns with the phone. Tap to lock north up")
+    }
+
+    @State private var showOffMenu = false
+    private var offTrailBanner: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "exclamationmark.triangle.fill").font(.title3)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Off trail").font(.headline)
+                Text("\(Units.feet(hike.engine?.distanceFromTrail ?? 0)) from \(hike.trail?.name ?? "the trail")").font(.subheadline)
+            }
+            Spacer()
+            Menu {
+                Button("This detour only") { hike.muteDetour() }
+                Button("Turn off alerts", role: .destructive) { hike.setOffRouteAlerts(on: false) }
+            } label: {
+                Image(systemName: "xmark").font(.headline).frame(width: 36, height: 36).background(.white.opacity(0.2), in: Circle())
+            }
+            .accessibilityIdentifier("offTrailClose")
+            .accessibilityLabel("Dismiss off-trail alert")
+        }
+        .foregroundStyle(.white)
+        .padding(12)
+        .background(Color.red, in: RoundedRectangle(cornerRadius: 16))
+        .shadow(radius: 4)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("offRouteBanner")
+    }
+
+    private func sunsetBanner(_ text: String) -> some View {
+        Label(text, systemImage: "sunset.fill")
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(.black)
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.orange.opacity(0.9), in: RoundedRectangle(cornerRadius: 12))
+            .accessibilityIdentifier("sunsetBanner")
     }
 
     private func turnPanel(_ cue: TurnCue, distance d: Double) -> some View {
