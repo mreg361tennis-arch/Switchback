@@ -24,6 +24,11 @@ final class HikeSession: NSObject, ObservableObject, CLLocationManagerDelegate {
     }
     @Published private(set) var authorization: CLAuthorizationStatus = .notDetermined
     @Published private(set) var offRouteAlerts = 0
+    /// Turn prompts for the whole hike, in walking order.
+    @Published private(set) var cues: [TurnCue] = []
+    @Published private(set) var liveActivityOn = false
+    private let live = LiveActivityController()
+    private var spokenCues: Set<String> = []
 
     private let manager = CLLocationManager()
     private let altimeter = CMAltimeter()
@@ -60,8 +65,12 @@ final class HikeSession: NSObject, ObservableObject, CLLocationManagerDelegate {
         baroBase = nil
         nextMileAnnounce = 1
         offRouteAlerts = 0
+        cues = trail.map { TurnCues.build(for: $0) } ?? []
+        spokenCues = []
         startDate = Date()
         state = .running
+        live.start(trailName: trail?.name ?? "Hike", startDate: startDate!, state: activityState())
+        liveActivityOn = live.isRunning
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
         if manager.authorizationStatus == .notDetermined { manager.requestWhenInUseAuthorization() }
         if manager.authorizationStatus == .authorizedWhenInUse { manager.requestAlwaysAuthorization() }
@@ -69,9 +78,55 @@ final class HikeSession: NSObject, ObservableObject, CLLocationManagerDelegate {
         try? AVAudioSession.sharedInstance().setCategory(.playback, options: [.mixWithOthers, .duckOthers])
     }
 
-    func pause() { state = .paused; manager.stopUpdatingLocation(); altimeter.stopRelativeAltitudeUpdates() }
+    func pause() {
+        state = .paused; manager.stopUpdatingLocation(); altimeter.stopRelativeAltitudeUpdates()
+        live.update(activityState())
+    }
 
-    func resume() { state = .running; baroBase = nil; resumeUpdates() }
+    func resume() { state = .running; baroBase = nil; resumeUpdates(); live.update(activityState()) }
+
+    // MARK: turn prompts and status
+
+    /// The next junction ahead, or the turnaround or finish.
+    var nextCue: TurnCue? {
+        guard let e = engine, e.status != .notStarted else { return nil }
+        return TurnCues.next(cues, after: e.along)
+    }
+    var distanceToCue: Double? {
+        guard let c = nextCue, let e = engine else { return nil }
+        return max(0, c.along - e.along)
+    }
+    /// Average moving speed, metres per second.
+    var speed: Double { recorder.movingSeconds > 30 ? recorder.distance / recorder.movingSeconds : 0 }
+
+    enum GPSLevel: String { case strong = "Strong GPS", good = "Good GPS", weak = "Weak GPS", none = "No GPS" }
+    var gpsLevel: GPSLevel {
+        guard let f = lastFix, f.horizontalAccuracy >= 0, Date().timeIntervalSince(f.timestamp) < 30 else { return .none }
+        return f.horizontalAccuracy <= 10 ? .strong : f.horizontalAccuracy <= 25 ? .good : .weak
+    }
+
+    private func activityState() -> HikeActivityAttributes.ContentState {
+        var progress: Double?
+        if let e = engine, let t = trail, t.lengthM > 0 { progress = min(1, max(0, e.along / t.lengthM)) }
+        let cue = nextCue
+        return .init(distanceM: recorder.distance, gainM: gain, progress: progress,
+                     cueText: cue.map { $0.spoken(distance: distanceToCue ?? 0) }, cueSymbol: cue?.symbol,
+                     paused: state == .paused, pausedElapsed: state == .paused ? elapsed : nil)
+    }
+
+    /// Speaks a prompt about 500 ft before a junction and again as you reach it.
+    private func announceCue() {
+        guard let c = nextCue, let d = distanceToCue else { return }
+        let key = "\(Int(c.along))"
+        if d <= 35, !spokenCues.contains(key + "-now") {
+            spokenCues.insert(key + "-now"); spokenCues.insert(key + "-soon")
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            if voiceEnabled { say(c.instruction) }
+        } else if d <= 160, d > 70, !spokenCues.contains(key + "-soon") {
+            spokenCues.insert(key + "-soon")
+            if voiceEnabled { say(c.spoken(distance: d)) }
+        }
+    }
 
     private func resumeUpdates() {
         manager.allowsBackgroundLocationUpdates = true
@@ -98,7 +153,8 @@ final class HikeSession: NSObject, ObservableObject, CLLocationManagerDelegate {
         manager.stopUpdatingLocation()
         manager.allowsBackgroundLocationUpdates = false
         altimeter.stopRelativeAltitudeUpdates()
-        defer { state = .idle; trail = nil; engine = nil; startDate = nil }
+        live.end(); liveActivityOn = false
+        defer { state = .idle; trail = nil; engine = nil; startDate = nil; cues = [] }
         guard let s = startDate, recorder.path.count > 1 else { return nil }
         let e = usingBarometer ? elevation : gpsElevation
         return RecordedHike(id: UUID(), trailId: trail?.id, name: trail?.name ?? "Hike", start: s, end: Date(),
@@ -134,7 +190,9 @@ final class HikeSession: NSObject, ObservableObject, CLLocationManagerDelegate {
             let wentOff = e.update(f)
             engine = e
             if wentOff { alertOffRoute(distance: e.distanceFromTrail) }
+            announceCue()
         }
+        live.update(activityState())
         let miles = recorder.distance / Units.metersPerMile
         if voiceEnabled, miles >= nextMileAnnounce {
             say("\(Int(nextMileAnnounce)) mile\(nextMileAnnounce == 1 ? "" : "s"). \(Units.feet(gain).replacingOccurrences(of: " ft", with: " feet")) climbed.")

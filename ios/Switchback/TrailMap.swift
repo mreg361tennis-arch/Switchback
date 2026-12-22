@@ -27,6 +27,9 @@ struct TrailMap: UIViewRepresentable {
     var onSelectTrail: (String) -> Void = { _ in }
     var onRegionChange: ([Double], Double) -> Void = { _, _ in }
     var onMapReady: (MLNMapView) -> Void = { _ in }
+    var northLock = false                     // navigate: false turns the map with the phone, true keeps north up
+    var routeReversed = false                 // navigate: arrows point back to the start on the way back
+    var onFollowChange: (Bool) -> Void = { _ in }  // navigate: false once the map is panned away from you
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -35,8 +38,10 @@ struct TrailMap: UIViewRepresentable {
         map.delegate = context.coordinator
         map.logoView.isHidden = true
         map.compassViewPosition = .topLeft
-        map.showsScale = mode != .detail
+        map.compassViewMargins = CGPoint(x: 10, y: 44)   // below the scale bar, not on top of it
+        map.showsScale = mode == .explore
         map.scaleBarPosition = .topLeft
+        if mode == .navigate { map.compassView.compassVisibility = .hidden }  // the screen has its own compass button
         map.minimumZoomLevel = 2
         map.maximumZoomLevel = 17
         map.showsUserLocation = showsUser
@@ -47,7 +52,8 @@ struct TrailMap: UIViewRepresentable {
             map.addGestureRecognizer(tap)
         }
         if mode == .navigate {
-            map.userTrackingMode = .followWithHeading
+            map.userTrackingMode = northLock ? .follow : .followWithHeading
+            context.coordinator.appliedLock = northLock
             // 30 frames a second is smooth enough for walking and saves battery on long hikes
             map.preferredFramesPerSecond = MLNMapViewPreferredFramesPerSecond(rawValue: 30)
         }
@@ -74,12 +80,22 @@ struct TrailMap: UIViewRepresentable {
         }
         c.refreshData()
         c.applyLayerVisibility()
+        if mode == .navigate, northLock != c.appliedLock {
+            c.appliedLock = northLock
+            if northLock {
+                map.userTrackingMode = .follow
+                map.setDirection(0, animated: true)
+            } else {
+                map.userTrackingMode = .followWithHeading
+            }
+        }
         if locateToken != c.lastLocateToken {
             c.lastLocateToken = locateToken
             if let loc = map.userLocation?.location {
                 map.setCenter(loc.coordinate, zoomLevel: max(map.zoomLevel, 13), animated: true)
             }
-            map.userTrackingMode = mode == .navigate ? .followWithHeading : .follow
+            map.userTrackingMode = mode == .navigate ? (northLock ? .follow : .followWithHeading) : .follow
+            if mode == .navigate && northLock { map.setDirection(0, animated: true) }
         }
         if let b = cameraBounds, b != c.fittedBounds, b.count == 4 {
             c.pendingBounds = b
@@ -92,6 +108,8 @@ struct TrailMap: UIViewRepresentable {
         weak var map: MLNMapView?
         var styleLoaded = false
         var lastLocateToken = 0
+        var appliedLock = false
+        private var shownRoute: String?
         var fittedBounds: [Double]?
         var pendingBounds: [Double]?
 
@@ -131,11 +149,26 @@ struct TrailMap: UIViewRepresentable {
         func mapView(_ mapView: MLNMapView, didFinishLoading style: MLNStyle) {
             styleLoaded = true
             addLayers(style)
-            shownTrailIds = []; shownWalkedCount = -1; shownFocus = nil; shownParts = []; shownLayers = nil
+            shownTrailIds = []; shownWalkedCount = -1; shownFocus = nil; shownParts = []; shownLayers = nil; shownRoute = nil
             refreshData()
             applyLayerVisibility()
             if pendingBounds == nil, let b = fittedBounds, parent.mode != .explore { pendingBounds = b }
             applyFit()
+        }
+
+        func mapView(_ mapView: MLNMapView, didChange mode: MLNUserTrackingMode, animated: Bool) {
+            let following = mode != .none, report = parent.onFollowChange
+            DispatchQueue.main.async { report(following) }
+        }
+
+        private func arrowImage() -> UIImage {
+            let size = CGSize(width: 14, height: 14)
+            return UIGraphicsImageRenderer(size: size).image { _ in
+                let p = UIBezierPath()
+                p.move(to: CGPoint(x: 4, y: 3)); p.addLine(to: CGPoint(x: 10, y: 7)); p.addLine(to: CGPoint(x: 4, y: 11))
+                p.lineWidth = 2.6; p.lineCapStyle = .round; p.lineJoinStyle = .round
+                UIColor.white.setStroke(); p.stroke()
+            }
         }
 
         func mapView(_ mapView: MLNMapView, regionDidChangeAnimated animated: Bool) {
@@ -242,6 +275,19 @@ struct TrailMap: UIViewRepresentable {
                 label.textAllowsOverlap = NSExpression(forConstantValue: true)
                 style.addLayer(label)
             } else {
+                if parent.mode == .navigate {
+                    let route = MLNShapeSource(identifier: "sb-route", shape: nil, options: nil)
+                    style.addSource(route)
+                    style.setImage(arrowImage(), forName: "sb-arrow")
+                    let arrows = MLNSymbolStyleLayer(identifier: "sb-route-arrows", source: route)
+                    arrows.symbolPlacement = NSExpression(forConstantValue: "line")
+                    arrows.symbolSpacing = NSExpression(forConstantValue: 70)
+                    arrows.iconImageName = NSExpression(forConstantValue: "sb-arrow")
+                    arrows.iconAllowsOverlap = NSExpression(forConstantValue: true)
+                    arrows.iconRotationAlignment = NSExpression(forConstantValue: "map")
+                    arrows.minimumZoomLevel = 13
+                    style.addLayer(arrows)
+                }
                 let start = MLNShapeSource(identifier: "sb-start", shape: nil, options: nil)
                 style.addSource(start)
                 let s = MLNCircleStyleLayer(identifier: "sb-start-dot", source: start)
@@ -311,6 +357,14 @@ struct TrailMap: UIViewRepresentable {
                                                      ne: CLLocationCoordinate2D(latitude: all.map { $0[3] }.max()!, longitude: all.map { $0[2] }.max()!))
                     map.setVisibleCoordinateBounds(bounds, edgePadding: UIEdgeInsets(top: 50, left: 20, bottom: map.bounds.height * 0.45 + 20, right: 20), animated: true)
                 }
+            }
+            let routeKey = parent.focus.map { "\($0.id)-\(parent.routeReversed)" }
+            if parent.mode == .navigate, routeKey != shownRoute, let src = style.source(withIdentifier: "sb-route") as? MLNShapeSource {
+                shownRoute = routeKey
+                if let t = parent.focus, t.coords.count > 1 {
+                    var c = (parent.routeReversed ? Array(t.coords.reversed()) : t.coords).map { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon) }
+                    src.shape = MLNPolylineFeature(coordinates: &c, count: UInt(c.count))
+                } else { src.shape = nil }
             }
             if parent.walked.count != shownWalkedCount, let src = style.source(withIdentifier: "sb-walked") as? MLNShapeSource {
                 shownWalkedCount = parent.walked.count
