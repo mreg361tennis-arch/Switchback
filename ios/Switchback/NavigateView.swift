@@ -100,16 +100,18 @@ struct NavigateView: View {
 
     private var startBar: some View {
         HStack(spacing: 14) {
-            Text("0:00").font(.system(size: 30, weight: .semibold)).monospacedDigit()
+            Text("0:00").font(.system(size: 28, weight: .semibold)).monospacedDigit().lineLimit(1)
             Divider().frame(height: 34)
             HStack(alignment: .firstTextBaseline, spacing: 3) {
-                Text("0.00").font(.system(size: 30, weight: .semibold)).monospacedDigit()
+                Text("0.00").font(.system(size: 28, weight: .semibold)).monospacedDigit().lineLimit(1)
                 Text("mi").font(.headline)
             }
             Spacer()
             Button { hike.start(trail: picked) } label: {
                 Label("Start", systemImage: "location.north.fill")
                     .font(.title3.weight(.semibold))
+                    .lineLimit(1)
+                    .fixedSize()
                     .padding(.horizontal, 22).padding(.vertical, 14)
                     .background(Color.brand, in: Capsule())
                     .foregroundStyle(.white)
