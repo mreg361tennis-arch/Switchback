@@ -239,14 +239,14 @@ def build_tiles(args, region, sampler, trails, park_recs):
     dirs = {"contours": cont_dir}
     for t in trails:
         poly = LineString(t["coords"]).buffer(0.004)
-        t["download_bytes"] = tiles.estimate_bytes(poly, dirs, range(11, 16), avg, 13)
+        t["download_bytes"] = tiles.estimate_bytes(poly, dirs, range(11, 16), avg, 12)
     for p in park_recs:
         g = shape(p["outline"])
         n14 = sum(1 for _ in tiles.tiles_for_polygon(g, 14))
         if p["area_km2"] > 1500 or n14 > 2000:
             p["download_bytes"] = None  # too big for one download; use area downloads
             continue
-        p["download_bytes"] = tiles.estimate_bytes(g.buffer(0.002), dirs, range(10, 16), avg, 13)
+        p["download_bytes"] = tiles.estimate_bytes(g.buffer(0.002), dirs, range(10, 16), avg, 12)
     return {"base_avg_bytes": {str(k): round(v) for k, v in avg["base"].items()},
             "contour_avg_bytes": {str(k): round(v) for k, v in avg["contours"].items()},
             "terrain_avg_bytes": {str(k): round(v) for k, v in avg["terrain"].items()}}

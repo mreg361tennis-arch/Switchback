@@ -80,7 +80,7 @@ struct TrailDetailView: View {
         }
         .navigationTitle(trail.name)
         .navigationBarTitleDisplayMode(.inline)
-        .task { gpxURL = writeGPX() }
+        .task { gpxURL = writeGPX(); store.viewed(trail) }
     }
 
     private var sourceName: String {
@@ -120,7 +120,7 @@ struct ParkView: View {
                 if park.downloadBytes != nil {
                     DownloadButton(kind: .park, id: park.id, estimate: park.downloadBytes) { offline.download(park: park) }
                 } else {
-                    Text("This area is too large for one download. Download trails, or zoom in on Explore and download the area on screen.")
+                    Text("This park is too large for one download. On Explore, draw a box around it and the app splits it into parts.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 if let u = URL(string: park.website), u.scheme?.hasPrefix("http") == true {

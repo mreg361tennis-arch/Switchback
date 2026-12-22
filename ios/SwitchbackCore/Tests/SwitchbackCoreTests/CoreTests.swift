@@ -180,6 +180,27 @@ final class CoreTests: XCTestCase {
         XCTAssertGreaterThan(TileMath.estimateBytes(bbox: [-111.6, 35.1, -111.5, 35.2], zooms: 10...15, stats: nil), 0)
     }
 
+    func testSplitAreaIntoDownloadParts() throws {
+        let view = [-111.95, 34.75, -111.55, 35.25]   // about 36 x 55 km around Sedona
+        let whole = TileMath.estimate(bbox: view, zooms: 10...15, stats: nil)
+        XCTAssertGreaterThan(whole.baseTiles, 3000)
+        let parts = try XCTUnwrap(TileMath.split(bbox: view, zooms: 10...15, stats: nil, maxTiles: 3000, maxBytes: 50_000_000))
+        XCTAssertGreaterThan(parts.count, 1)
+        for p in parts {
+            let e = TileMath.estimate(bbox: p, zooms: 10...15, stats: nil)
+            XCTAssertLessThanOrEqual(e.baseTiles, 3000)
+            XCTAssertLessThanOrEqual(e.baseBytes, 50_000_000)
+        }
+        // the parts cover the whole view with no gaps
+        let area = parts.reduce(0) { $0 + ($1[2] - $1[0]) * ($1[3] - $1[1]) }
+        XCTAssertEqual(area, (view[2] - view[0]) * (view[3] - view[1]), accuracy: 1e-9)
+        XCTAssertEqual(parts.map { $0[0] }.min()!, view[0], accuracy: 1e-12)
+        XCTAssertEqual(parts.map { $0[3] }.max()!, view[3], accuracy: 1e-12)
+        // a small view is one part
+        XCTAssertEqual(TileMath.split(bbox: [-111.80, 34.85, -111.75, 34.90], zooms: 10...15, stats: nil,
+                                      maxTiles: 3000, maxBytes: 50_000_000)?.count, 1)
+    }
+
     func testDecodeBundle() throws {
         let json = """
         {"schema":1,"region":{"id":"r","name":"R","bbox":[0,0,1,1]},"built_at":"2026-12-22T00:00:00Z",

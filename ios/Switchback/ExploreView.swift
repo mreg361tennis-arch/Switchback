@@ -2,19 +2,60 @@ import MapLibre
 import SwiftUI
 import SwitchbackCore
 
+/// Lets SwiftUI views ask the map to convert screen rectangles to map coordinates.
+final class MapHandle {
+    weak var map: MLNMapView?
+
+    /// Map bounds [west, south, east, north] of a rectangle given in window coordinates.
+    func bounds(ofGlobal r: CGRect) -> [Double]? {
+        guard let map, r.width > 4, r.height > 4 else { return nil }
+        let sw = map.convert(CGPoint(x: r.minX, y: r.maxY), toCoordinateFrom: nil)
+        let ne = map.convert(CGPoint(x: r.maxX, y: r.minY), toCoordinateFrom: nil)
+        guard sw.longitude < ne.longitude, sw.latitude < ne.latitude else { return nil }
+        return [sw.longitude, sw.latitude, ne.longitude, ne.latitude]
+    }
+}
+
+enum SheetDetent { case peek, half, full }
+
+enum TrailSort: String, CaseIterable, Identifiable {
+    case closest = "Closest to map center", shortest = "Shortest", longest = "Longest",
+         leastGain = "Least climbing", mostGain = "Most climbing", name = "A to Z"
+    var id: String { rawValue }
+}
+
+/// What a planned area download looks like: one or more parts, each within OpenFreeMap's limits.
+struct AreaPlan: Identifiable {
+    let id = UUID()
+    var name: String
+    var parts: [[Double]]
+    var bytes: [Int]
+    var total: Int { bytes.reduce(0, +) }
+}
+
 struct ExploreView: View {
     @EnvironmentObject var store: DataStore
     @EnvironmentObject var offline: OfflineManager
+    @AppStorage("layerHillshade") private var hillshade = true
+    @AppStorage("layerContours") private var contours = true
     @State private var filter = TrailFilter()
     @State private var query = ""
+    @State private var sort = TrailSort.closest
     @State private var visible: [Double] = [-112.1, 34.6, -111.35, 35.45]
     @State private var zoom: Double = 10
     @State private var selectedId: String?
-    @State private var expanded = false
+    @State private var detent = SheetDetent.peek
+    @GestureState private var drag: CGFloat = 0
+    @State private var headerHeight: CGFloat = 150
     @State private var locateToken = 0
     @State private var path = NavigationPath()
-    @State private var confirmArea = false
-    @State private var areaNote = ""
+    @State private var handle = MapHandle()
+    // area downloads
+    @State private var selecting = false
+    @State private var box: CGRect = .zero
+    @State private var plan: AreaPlan?
+    @State private var singlePlan: AreaPlan?
+    @State private var tooBig = false
     @FocusState private var searchFocused: Bool
 
     private var filtered: [Trail] { store.trails.filter { filter.matches($0) } }
@@ -23,181 +64,624 @@ struct ExploreView: View {
             t.start.lon >= visible[0] && t.start.lon <= visible[2] && t.start.lat >= visible[1] && t.start.lat <= visible[3]
         }
     }
+    private var center: LonLat { LonLat((visible[0] + visible[2]) / 2, (visible[1] + visible[3]) / 2) }
+    private var sorted: [Trail] {
+        let c = center
+        switch sort {
+        case .closest: return inView.sorted { Geo.distance($0.start, c) < Geo.distance($1.start, c) }
+        case .shortest: return inView.sorted { $0.lengthM < $1.lengthM }
+        case .longest: return inView.sorted { $0.lengthM > $1.lengthM }
+        case .leastGain: return inView.sorted { $0.gainM < $1.gainM }
+        case .mostGain: return inView.sorted { $0.gainM > $1.gainM }
+        case .name: return inView.sorted { $0.name < $1.name }
+        }
+    }
+    private var parksInView: [Park] {
+        store.parks.filter { p in
+            let cx = (p.bbox[0] + p.bbox[2]) / 2, cy = (p.bbox[1] + p.bbox[3]) / 2
+            return cx >= visible[0] && cx <= visible[2] && cy >= visible[1] && cy <= visible[3] && !p.trailIds.isEmpty
+        }
+        .sorted { $0.trailIds.count > $1.trailIds.count }
+    }
     private var selected: Trail? { selectedId.flatMap { store.trail($0) } }
 
     var body: some View {
         NavigationStack(path: $path) {
-            ZStack(alignment: .bottom) {
-                TrailMap(mode: .explore, trails: filtered, focus: selected, locateToken: locateToken,
-                         cameraBounds: store.regionInfos.first?.bbox, bottomInset: sheetHeight,
-                         onSelectTrail: { id in selectedId = id; expanded = false },
-                         onRegionChange: { b, z in visible = b; zoom = z })
-                    .ignoresSafeArea(edges: .top)
-                    .accessibilityIdentifier("exploreMap")
-
-                VStack {
-                    HStack {
-                        Spacer()
-                        VStack(spacing: 10) {
-                            mapButton("arrow.down.circle") { prepareAreaDownload() }
-                                .accessibilityIdentifier("downloadAreaButton")
-                        }
-                    }
-                    Spacer()
-                    HStack {
-                        mapButton("location.fill") { locateToken += 1 }
-                        Spacer()
-                    }
-                }
-                .padding(.horizontal, 14)
-                .padding(.top, 60)
-                .padding(.bottom, expanded ? 470 : (selected == nil ? 170 : 290))
-
-                VStack(spacing: 8) {
-                    if let t = selected, !expanded {
-                        Button { path.append(t.id) } label: {
-                            TrailRow(trail: t, saved: store.isSaved(t))
-                                .padding(12)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
-                        }
-                        .buttonStyle(.plain)
-                        .padding(.horizontal, 12)
-                        .accessibilityIdentifier("selectedTrailCard")
-                    }
-                    sheet
-                }
-                .measureHeight($sheetHeight)
+            GeometryReader { geo in
+                content(geo)
             }
             .navigationDestination(for: String.self) { id in
                 if let t = store.trail(id) { TrailDetailView(trail: t) }
                 else if let p = store.park(id) { ParkView(park: p) }
             }
-            .confirmationDialog("Download this area?", isPresented: $confirmArea, titleVisibility: .visible) {
+            .toolbar(.hidden, for: .navigationBar)
+            .sheet(item: $plan, onDismiss: { plan = nil }) { p in
+                AreaPartsSheet(plan: p).environmentObject(offline)
+                    .presentationDetents([.fraction(0.45), .large])
+                    .presentationBackgroundInteraction(.enabled(upThrough: .fraction(0.45)))
+            }
+            .confirmationDialog("Download this area?", isPresented: Binding(get: { singlePlan != nil }, set: { if !$0 { singlePlan = nil } }),
+                                titleVisibility: .visible, presenting: singlePlan) { p in
                 Button("Download") {
-                    let b = MLNCoordinateBounds(sw: CLLocationCoordinate2D(latitude: visible[1], longitude: visible[0]),
-                                                ne: CLLocationCoordinate2D(latitude: visible[3], longitude: visible[2]))
-                    offline.download(bounds: b, name: areaName())
+                    offline.download(bounds: p.parts[0], name: p.name)
+                    selecting = false
                 }
                 Button("Cancel", role: .cancel) {}
-            } message: { Text(areaNote) }
-            .alert("Area too large", isPresented: $areaTooBig) {
-                Button("OK") {}
-            } message: { Text(areaNote) }
-            .toolbar(.hidden, for: .navigationBar)
-        }
-    }
-
-    @State private var areaTooBig = false
-    @State private var sheetHeight: CGFloat = 0
-
-    private func areaName() -> String {
-        let near = inView.first?.parkName ?? inView.first?.name
-        return near.map { "Area near \($0)" } ?? String(format: "Area %.3f, %.3f", (visible[1] + visible[3]) / 2, (visible[0] + visible[2]) / 2)
-    }
-
-    private func prepareAreaDownload() {
-        let c = OfflineManager.areaCheck(bounds: visible, stats: store.tileStats)
-        if c.ok {
-            areaNote = "About \(Units.bytes(c.totalBytes)) for the map on screen, zoom levels 10 to 15, including terrain shading and contours."
-            areaTooBig = false
-            confirmArea = true
-        } else {
-            areaNote = "The base map for this view is about \(c.estimate.baseTiles.formatted()) tiles and \(Units.bytes(c.estimate.baseBytes)). OpenFreeMap allows 3,000 tiles and 50 MB per download, so zoom in and download it in parts. The whole view would be about \(Units.bytes(c.totalBytes)) with terrain shading."
-            areaTooBig = true
-        }
-    }
-
-    private func mapButton(_ icon: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: icon).font(.system(size: 18, weight: .semibold))
-                .frame(width: 46, height: 46)
-                .background(.regularMaterial, in: Circle())
-                .shadow(radius: 2)
-        }
-        .buttonStyle(.plain)
-    }
-
-    private var sheet: some View {
-        VStack(spacing: 10) {
-            Capsule().fill(Color.secondary.opacity(0.4)).frame(width: 40, height: 5).padding(.top, 6)
-                .onTapGesture { withAnimation { expanded.toggle() } }
-            HStack {
-                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                TextField("Search trails and parks", text: $query)
-                    .focused($searchFocused)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .accessibilityIdentifier("searchField")
-                if !query.isEmpty {
-                    Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
-                        .buttonStyle(.plain)
-                }
+            } message: { p in
+                Text("About \(Units.bytes(p.total + sharedBytes)) for this map area, with terrain shading and contour lines.")
             }
-            .padding(10)
-            .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 12))
-            .onChange(of: searchFocused) { _, f in if f { withAnimation { expanded = true } } }
+            .alert("Area too large", isPresented: $tooBig) {
+                Button("OK") {}
+            } message: {
+                Text("This area would take more than 30 separate downloads. Zoom in or draw a smaller box.")
+            }
+        }
+    }
 
-            FilterChips(filter: $filter)
+    private var sharedBytes: Int { offline.items.isEmpty ? OfflineManager.sharedResourceBytes : 0 }
 
-            if expanded {
-                list
+    // MARK: layout
+
+    private func heights(_ H: CGFloat) -> (peek: CGFloat, half: CGFloat, full: CGFloat) {
+        let peek = min(headerHeight, H * 0.4)
+        return (peek, max(peek, H * 0.5), H)
+    }
+
+    private func sheetHeight(_ H: CGFloat) -> CGFloat {
+        let h = heights(H)
+        let base: CGFloat = detent == .peek ? h.peek : detent == .half ? h.half : h.full
+        return min(h.full, max(h.peek, base - drag))
+    }
+
+    @ViewBuilder private func content(_ geo: GeometryProxy) -> some View {
+        let H = geo.size.height
+        let sh = selecting ? 0 : sheetHeight(H)
+        ZStack(alignment: .bottom) {
+            TrailMap(mode: .explore, trails: filtered, focus: selected, locateToken: locateToken,
+                     cameraBounds: store.regionInfos.first?.bbox, bottomInset: selecting ? 170 : min(sh, H * 0.6),
+                     areaParts: plan?.parts ?? [], hillshade: hillshade, contours: contours,
+                     onSelectTrail: { id in selectedId = id; withAnimation(.snappy) { detent = .peek } },
+                     onRegionChange: { b, z in visible = b; zoom = z },
+                     onMapReady: { handle.map = $0 })
+                .ignoresSafeArea(edges: .top)
+                .accessibilityIdentifier("exploreMap")
+
+            if selecting {
+                AreaSelector(box: $box, estimate: boxEstimate(geo), onCancel: { selecting = false },
+                             onDownload: { downloadBox(geo) })
             } else {
-                Text(summary).font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
+                if sh < H * 0.62 { mapControls(geo, sheet: sh) }
+                VStack(spacing: 8) {
+                    if let t = selected, detent == .peek { selectedCard(t) }
+                    sheetView(H)
+                }
+                if detent == .full { mapButton }
+            }
+        }
+        .coordinateSpace(name: "explore")
+    }
+
+    private func mapControls(_ geo: GeometryProxy, sheet sh: CGFloat) -> some View {
+        VStack {
+            HStack {
+                Spacer()
+                VStack(spacing: 0) {
+                    Menu {
+                        Toggle("Terrain shading", isOn: $hillshade)
+                        Toggle("Contour lines", isOn: $contours)
+                    } label: { circleIcon("square.3.layers.3d") }
+                    .accessibilityLabel("Map layers")
+                    Divider().frame(width: 30)
+                    Button { prepareViewDownload(geo, sheet: sh) } label: { circleIcon("arrow.down.circle") }
+                        .accessibilityIdentifier("downloadAreaButton")
+                        .accessibilityLabel("Download the map you can see")
+                    Divider().frame(width: 30)
+                    Button { startSelecting(geo) } label: { circleIcon("square.dashed") }
+                        .accessibilityIdentifier("selectAreaButton")
+                        .accessibilityLabel("Draw a box to download")
+                }
+                .buttonStyle(.plain)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 24))
+                .shadow(color: .black.opacity(0.15), radius: 3)
+            }
+            Spacer()
+            HStack {
+                Button { locateToken += 1 } label: {
+                    circleIcon("location").background(.regularMaterial, in: Circle()).shadow(color: .black.opacity(0.15), radius: 3)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Show my location")
+                Spacer()
             }
         }
         .padding(.horizontal, 14)
-        .padding(.bottom, 8)
-        .frame(height: expanded ? 460 : nil)
-        .background(.regularMaterial, in: UnevenRoundedRectangle(topLeadingRadius: 20, topTrailingRadius: 20))
-        .gesture(DragGesture(minimumDistance: 20).onEnded { v in
-            withAnimation { if v.translation.height < -30 { expanded = true } else if v.translation.height > 30 { expanded = false; searchFocused = false } }
-        })
+        .padding(.top, 8)
+        .padding(.bottom, sh + (selected != nil && detent == .peek ? 110 : 12))
     }
 
-    private var summary: String {
-        if store.trails.isEmpty { return store.status }
-        if zoom < 9 { return "Zoom in to see trails. \(filtered.count) trails loaded." }
-        return "\(inView.count) trails in this area"
+    private func circleIcon(_ name: String) -> some View {
+        Image(systemName: name).font(.system(size: 19, weight: .medium))
+            .frame(width: 48, height: 48)
+            .contentShape(Rectangle())
     }
 
-    @ViewBuilder private var list: some View {
-        List {
+    private var mapButton: some View {
+        Button {
+            searchFocused = false
+            withAnimation(.snappy) { detent = .peek }
+        } label: {
+            Label("Map", systemImage: "map.fill")
+                .font(.headline)
+                .padding(.horizontal, 22).padding(.vertical, 12)
+                .background(Color.brand, in: Capsule())
+                .foregroundStyle(.white)
+                .shadow(radius: 4)
+        }
+        .padding(.bottom, 18)
+        .accessibilityIdentifier("showMapButton")
+    }
+
+    private func selectedCard(_ t: Trail) -> some View {
+        Button { path.append(t.id) } label: {
+            HStack(spacing: 12) {
+                TrailShape(coords: t.coords).frame(width: 72, height: 72)
+                    .background(TrailShape.background, in: RoundedRectangle(cornerRadius: 10))
+                TrailRow(trail: t, saved: store.isSaved(t))
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 12)
+        .accessibilityIdentifier("selectedTrailCard")
+    }
+
+    // MARK: sheet
+
+    private var dragGesture: some Gesture {
+        DragGesture(minimumDistance: 6, coordinateSpace: .global)
+            .updating($drag) { v, s, _ in s = v.translation.height }
+            .onEnded { v in
+                let h = heights(availableHeight)
+                let base: CGFloat = detent == .peek ? h.peek : detent == .half ? h.half : h.full
+                let target = base - v.predictedEndTranslation.height
+                let options: [(SheetDetent, CGFloat)] = [(.peek, h.peek), (.half, h.half), (.full, h.full)]
+                let next = options.min { abs($0.1 - target) < abs($1.1 - target) }!.0
+                if next != .full { searchFocused = false }
+                withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) { detent = next }
+            }
+    }
+    @State private var availableHeight: CGFloat = 700
+
+    private func sheetView(_ H: CGFloat) -> some View {
+        VStack(spacing: 0) {
+            VStack(spacing: 0) {
+                VStack(spacing: 10) {
+                    Capsule().fill(Color.secondary.opacity(0.45)).frame(width: 40, height: 5).padding(.top, 7)
+                    searchField
+                }
+                .contentShape(Rectangle())
+                .gesture(dragGesture)
+                FilterChips(filter: $filter).padding(.top, 10)
+                countRow.contentShape(Rectangle()).gesture(dragGesture).padding(.top, 4)
+            }
+            .padding(.bottom, 8)
+            .measureHeight($headerHeight)
+            resultList
+        }
+        .padding(.horizontal, 16)
+        .frame(height: sheetHeight(H), alignment: .top)
+        .frame(maxWidth: .infinity)
+        .clipped()
+        .background(alignment: .top) {
+            UnevenRoundedRectangle(topLeadingRadius: detent == .full ? 0 : 22, topTrailingRadius: detent == .full ? 0 : 22)
+                .fill(Color(.systemBackground))
+                .shadow(color: .black.opacity(0.12), radius: 6, y: -2)
+                .ignoresSafeArea(edges: detent == .full ? [.top, .bottom] : [.bottom])
+        }
+        .onAppear { availableHeight = H }
+        .onChange(of: H) { _, v in availableHeight = v }
+    }
+
+    private var searchField: some View {
+        HStack {
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+            TextField("Search trails and parks", text: $query)
+                .focused($searchFocused)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .submitLabel(.search)
+                .accessibilityIdentifier("searchField")
             if !query.isEmpty {
-                let parks = Search.parks(query, in: store.parks)
-                if !parks.isEmpty {
-                    Section("Parks") {
-                        ForEach(parks.prefix(5)) { p in
-                            NavigationLink(value: p.id) {
-                                VStack(alignment: .leading) {
-                                    Text(p.name).font(.headline)
-                                    Text("\(p.designation) · \(p.trailIds.count) trails").font(.caption).foregroundStyle(.secondary)
-                                }
-                            }
-                            .listRowBackground(Color.clear)
-                        }
-                    }
-                }
-                Section("Trails") {
-                    ForEach(Search.trails(query, in: filtered).prefix(60)) { t in
-                        NavigationLink(value: t.id) { TrailRow(trail: t, saved: store.isSaved(t)) }
-                            .listRowBackground(Color.clear)
-                    }
-                }
-            } else {
-                Section("\(inView.count) trails in this area") {
-                    ForEach(inView.sorted { $0.name < $1.name }.prefix(200)) { t in
-                        NavigationLink(value: t.id) { TrailRow(trail: t, saved: store.isSaved(t)) }
-                            .listRowBackground(Color.clear)
+                Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
+                    .buttonStyle(.plain)
+            }
+        }
+        .padding(11)
+        .background(Color(.tertiarySystemFill), in: Capsule())
+        .onChange(of: searchFocused) { _, f in if f { withAnimation(.snappy) { detent = .full } } }
+    }
+
+    private var countRow: some View {
+        HStack {
+            Text(countText).font(.headline).accessibilityIdentifier("trailCount")
+            Spacer()
+            Menu {
+                Picker("Sort", selection: $sort) { ForEach(TrailSort.allCases) { Text($0.rawValue).tag($0) } }
+            } label: {
+                HStack(spacing: 4) { Text(sort.rawValue); Image(systemName: "chevron.down").font(.caption) }
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(Color.primary)
+            }
+            .accessibilityLabel("Sort trails")
+        }
+        .padding(.vertical, 6)
+    }
+
+    private var countText: String {
+        if store.trails.isEmpty { return store.status }
+        if !query.isEmpty { return "Search results" }
+        let n = inView.count
+        return n == 1 ? "1 trail" : "\(n.formatted()) trails"
+    }
+
+    private var resultList: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 22) {
+                if query.isEmpty { areaResults } else { searchResults }
+            }
+            .padding(.top, 6)
+            .padding(.bottom, 90)
+        }
+        .scrollDismissesKeyboard(.immediately)
+        .accessibilityIdentifier("trailList")
+    }
+
+    @ViewBuilder private var areaResults: some View {
+        let parks = parksInView
+        if !parks.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Parks in this area").font(.headline)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 12) {
+                        ForEach(parks.prefix(12)) { p in ParkCard(park: p, trailCount: store.trails(in: p).count) }
                     }
                 }
             }
         }
-        .listStyle(.plain)
-        .scrollContentBackground(.hidden)
-        .accessibilityIdentifier("trailList")
+        let list = sorted
+        ForEach(list.prefix(150)) { t in TrailCard(trail: t) }
+        if list.count > 150 {
+            Text("Showing 150 of \(list.count.formatted()). Zoom in or add a filter to see the rest.")
+                .font(.footnote).foregroundStyle(.secondary)
+        }
+        if list.isEmpty && !store.trails.isEmpty {
+            Text("No trails here yet. Move the map or clear the filters.").foregroundStyle(.secondary)
+        }
+    }
+
+    @ViewBuilder private var searchResults: some View {
+        let parks = Search.parks(query, in: store.parks)
+        if !parks.isEmpty {
+            Text("Parks").font(.headline)
+            ForEach(parks.prefix(5)) { p in
+                NavigationLink(value: p.id) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(p.name).font(.headline)
+                        Text("\(p.designation) · \(p.trailIds.count) trails").font(.caption).foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        Text("Trails").font(.headline)
+        ForEach(Search.trails(query, in: filtered).prefix(60)) { t in
+            NavigationLink(value: t.id) {
+                TrailRow(trail: t, saved: store.isSaved(t)).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            Divider()
+        }
+    }
+
+    // MARK: downloads
+
+    private func areaName(_ b: [Double]) -> String {
+        let c = LonLat((b[0] + b[2]) / 2, (b[1] + b[3]) / 2)
+        let near = store.trails.min { Geo.distance($0.start, c) < Geo.distance($1.start, c) }
+        if let n = near, Geo.distance(n.start, c) < 15_000 { return "Area near \(n.parkName ?? n.locality ?? n.name)" }
+        return String(format: "Area at %.3f, %.3f", c.lat, c.lon)
+    }
+
+    private func makePlan(_ b: [Double]) -> AreaPlan? {
+        guard let parts = TileMath.split(bbox: b, zooms: 10...15, stats: store.tileStats,
+                                         maxTiles: Config.planTiles, maxBytes: Config.planBytes) else { return nil }
+        let bytes = parts.map { TileMath.estimate(bbox: $0, zooms: 10...15, stats: store.tileStats).totalBytes }
+        return AreaPlan(name: areaName(b), parts: parts, bytes: bytes)
+    }
+
+    private func present(_ b: [Double]?) {
+        guard let b, let p = makePlan(b) else { tooBig = true; return }
+        if p.parts.count == 1 { singlePlan = p } else { selecting = false; plan = p }
+    }
+
+    /// The part of the map not covered by the sheet.
+    private func prepareViewDownload(_ geo: GeometryProxy, sheet sh: CGFloat) {
+        let g = geo.frame(in: .global)
+        let r = CGRect(x: g.minX, y: g.minY, width: g.width, height: max(40, g.height - sh))
+        present(handle.bounds(ofGlobal: r) ?? visible)
+    }
+
+    private func startSelecting(_ geo: GeometryProxy) {
+        let w = geo.size.width, h = geo.size.height - 170
+        box = CGRect(x: w * 0.14, y: max(70, h * 0.18), width: w * 0.72, height: h * 0.55)
+        selectedId = nil
+        withAnimation(.snappy) { selecting = true; detent = .peek }
+    }
+
+    private func globalBox(_ geo: GeometryProxy) -> CGRect {
+        let g = geo.frame(in: .global)
+        return box.offsetBy(dx: g.minX, dy: g.minY)
+    }
+
+    private func boxEstimate(_ geo: GeometryProxy) -> String {
+        _ = visible  // recompute when the map moves under the box
+        guard let b = handle.bounds(ofGlobal: globalBox(geo)) else { return "Move the corners to choose an area." }
+        guard let p = makePlan(b) else { return "Too large: more than 30 downloads. Make the box smaller." }
+        let n = p.parts.count
+        return "About \(Units.bytes(p.total + sharedBytes)) · " + (n == 1 ? "one download" : "\(n) downloads")
+    }
+
+    private func downloadBox(_ geo: GeometryProxy) {
+        present(handle.bounds(ofGlobal: globalBox(geo)))
     }
 }
+
+// MARK: - box selection
+
+/// A box over the map with four corner handles. Pan and zoom the map under it, or drag a corner to resize.
+struct AreaSelector: View {
+    @Binding var box: CGRect
+    var estimate: String
+    var onCancel: () -> Void
+    var onDownload: () -> Void
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            // dim everything outside the box; touches pass through to the map
+            Path { p in
+                p.addRect(CGRect(x: -2000, y: -2000, width: 6000, height: 6000))
+                p.addRect(box)
+            }
+            .fill(Color.black.opacity(0.28), style: FillStyle(eoFill: true))
+            .allowsHitTesting(false)
+            Rectangle()
+                .stroke(Color.white, style: StrokeStyle(lineWidth: 3, dash: [10, 6]))
+                .frame(width: box.width, height: box.height)
+                .offset(x: box.minX, y: box.minY)
+                .allowsHitTesting(false)
+            ForEach(0..<4, id: \.self) { i in corner(i) }
+            VStack { Spacer(); panel }
+        }
+        .ignoresSafeArea(.keyboard)
+    }
+
+    private func point(_ i: Int) -> CGPoint {
+        switch i {
+        case 0: return CGPoint(x: box.minX, y: box.minY)
+        case 1: return CGPoint(x: box.maxX, y: box.minY)
+        case 2: return CGPoint(x: box.minX, y: box.maxY)
+        default: return CGPoint(x: box.maxX, y: box.maxY)
+        }
+    }
+
+    private func corner(_ i: Int) -> some View {
+        Circle()
+            .fill(Color.white)
+            .overlay(Circle().stroke(Color.brand, lineWidth: 3))
+            .frame(width: 26, height: 26)
+            .frame(width: 48, height: 48)
+            .contentShape(Rectangle())
+            .position(point(i))
+            .gesture(DragGesture(coordinateSpace: .named("explore")).onChanged { v in
+                var r = box
+                let p = v.location, minSide: CGFloat = 60
+                switch i {
+                case 0: r = CGRect(x: min(p.x, box.maxX - minSide), y: min(p.y, box.maxY - minSide),
+                                   width: box.maxX - min(p.x, box.maxX - minSide), height: box.maxY - min(p.y, box.maxY - minSide))
+                case 1: r = CGRect(x: box.minX, y: min(p.y, box.maxY - minSide),
+                                   width: max(minSide, p.x - box.minX), height: box.maxY - min(p.y, box.maxY - minSide))
+                case 2: r = CGRect(x: min(p.x, box.maxX - minSide), y: box.minY,
+                                   width: box.maxX - min(p.x, box.maxX - minSide), height: max(minSide, p.y - box.minY))
+                default: r = CGRect(x: box.minX, y: box.minY, width: max(minSide, p.x - box.minX), height: max(minSide, p.y - box.minY))
+                }
+                box = r
+            })
+            .accessibilityLabel("Box corner \(i + 1)")
+    }
+
+    private var panel: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Download a region").font(.headline)
+            Text(estimate).font(.subheadline).foregroundStyle(.secondary).accessibilityIdentifier("boxEstimate")
+            Text("Drag the corners, or move and zoom the map under the box.").font(.caption).foregroundStyle(.secondary)
+            HStack {
+                Button("Cancel", action: onCancel).buttonStyle(.bordered).frame(maxWidth: .infinity)
+                Button(action: onDownload) { Text("Download").frame(maxWidth: .infinity) }
+                    .buttonStyle(.borderedProminent)
+                    .accessibilityIdentifier("downloadBoxButton")
+            }
+        }
+        .padding(16)
+        .background(Color(.systemBackground), in: RoundedRectangle(cornerRadius: 20))
+        .shadow(radius: 6)
+        .padding(.horizontal, 10)
+        .padding(.bottom, 8)
+    }
+}
+
+/// The parts of a large area. OpenFreeMap's terms (Dec 19, 2026) allow larger areas as several downloads,
+/// each started by the user, so every part has its own button.
+struct AreaPartsSheet: View {
+    @EnvironmentObject var offline: OfflineManager
+    var plan: AreaPlan
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    Text("About \(Units.bytes(plan.total)) in all. The free map server allows up to 3,000 map tiles and 50 MB per download, and asks that you start each one, so tap each part. The numbers match the boxes on the map.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+                Section {
+                    ForEach(Array(plan.parts.enumerated()), id: \.offset) { i, b in
+                        HStack {
+                            Text("\(i + 1)").font(.headline).frame(width: 28, height: 28)
+                                .background(Color.brand.opacity(0.18), in: Circle())
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("Part \(i + 1) of \(plan.parts.count)")
+                                DownloadButton(kind: .area, id: OfflineManager.areaId(b), estimate: plan.bytes[i], includeShared: false) {
+                                    offline.download(bounds: b, name: "\(plan.name), part \(i + 1) of \(plan.parts.count)")
+                                }
+                                .font(.subheadline)
+                            }
+                        }
+                        .accessibilityIdentifier("areaPart-\(i + 1)")
+                    }
+                }
+            }
+            .navigationTitle("\(plan.parts.count) downloads")
+            .navigationBarTitleDisplayMode(.inline)
+        }
+    }
+}
+
+// MARK: - cards
+
+/// The trail's shape drawn from its own line, so cards need no map tiles or photos.
+struct TrailShape: View {
+    var coords: [LonLat]
+    var color: Color = .brand
+
+    static let background = LinearGradient(
+        colors: [Color.adaptive(light: UIColor(red: 0.87, green: 0.92, blue: 0.84, alpha: 1), dark: UIColor(red: 0.16, green: 0.21, blue: 0.16, alpha: 1)),
+                 Color.adaptive(light: UIColor(red: 0.95, green: 0.92, blue: 0.86, alpha: 1), dark: UIColor(red: 0.22, green: 0.20, blue: 0.16, alpha: 1))],
+        startPoint: .topLeading, endPoint: .bottomTrailing)
+
+    var body: some View {
+        Canvas { ctx, size in
+            let step = max(1, coords.count / 240)
+            let pts = Swift.stride(from: 0, to: coords.count, by: step).map { coords[$0] } + (coords.last.map { [$0] } ?? [])
+            guard pts.count > 1 else { return }
+            let k = cos(pts[0].lat * .pi / 180)
+            let xs: [CGFloat] = pts.map { CGFloat($0.lon * k) }
+            let ys: [CGFloat] = pts.map { CGFloat($0.lat) }
+            let minX = xs.min()!, maxX = xs.max()!, minY = ys.min()!, maxY = ys.max()!
+            let pad: CGFloat = min(size.width, size.height) * 0.16
+            let sx: CGFloat = max(maxX - minX, 1e-7), sy: CGFloat = max(maxY - minY, 1e-7)
+            let scale: CGFloat = min((size.width - 2 * pad) / sx, (size.height - 2 * pad) / sy)
+            let ox: CGFloat = (size.width - sx * scale) / 2, oy: CGFloat = (size.height - sy * scale) / 2
+            func pt(_ i: Int) -> CGPoint {
+                CGPoint(x: ox + (xs[i] - minX) * scale, y: size.height - (oy + (ys[i] - minY) * scale))
+            }
+            var path = Path()
+            path.move(to: pt(0))
+            for i in 1..<pts.count { path.addLine(to: pt(i)) }
+            let w: CGFloat = max(2.5, min(size.width, size.height) / 40)
+            ctx.stroke(path, with: .color(.white), style: StrokeStyle(lineWidth: w * 2.2, lineCap: .round, lineJoin: .round))
+            ctx.stroke(path, with: .color(color), style: StrokeStyle(lineWidth: w, lineCap: .round, lineJoin: .round))
+            let s = pt(0), r: CGFloat = w * 1.6
+            ctx.fill(Path(ellipseIn: CGRect(x: s.x - r, y: s.y - r, width: 2 * r, height: 2 * r)), with: .color(.white))
+            ctx.fill(Path(ellipseIn: CGRect(x: s.x - r * 0.6, y: s.y - r * 0.6, width: 1.2 * r, height: 1.2 * r)), with: .color(.black))
+        }
+    }
+}
+
+struct TrailCard: View {
+    @EnvironmentObject var store: DataStore
+    @EnvironmentObject var offline: OfflineManager
+    var trail: Trail
+
+    var body: some View {
+        NavigationLink(value: trail.id) {
+            VStack(alignment: .leading, spacing: 5) {
+                TrailShape(coords: trail.coords)
+                    .frame(height: 160)
+                    .frame(maxWidth: .infinity)
+                    .background(TrailShape.background)
+                    .clipShape(RoundedRectangle(cornerRadius: 18))
+                    .padding(.bottom, 4)
+                Text(trail.name).font(.title3.weight(.semibold)).lineLimit(2)
+                if !trail.place.isEmpty { Text(trail.place).foregroundStyle(.secondary).lineLimit(1) }
+                HStack(spacing: 6) {
+                    RoundedRectangle(cornerRadius: 3).fill(trail.difficulty.color).frame(width: 11, height: 11)
+                    Text(trail.difficulty.label)
+                    Text("·"); Text(Units.miles(trail.lengthM))
+                    Text("·"); Text("Est. \(Units.duration(minutes: trail.minutes))")
+                }
+                .font(.subheadline)
+                Text("\(Units.feet(trail.gainM)) gain · \(trail.routeType.label)").font(.subheadline).foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(trail.name), \(trail.place), \(trail.difficulty.label), \(Units.miles(trail.lengthM))")
+        .accessibilityAddTraits(.isButton)
+        .overlay(alignment: .topTrailing) {
+            HStack(spacing: 10) {
+                Button { if offline.item(kind: .trail, id: trail.id) == nil { offline.download(trail: trail) } } label: {
+                    roundIcon(downloadIcon)
+                }
+                .accessibilityLabel("Offline download for \(trail.name)")
+                Button { store.toggleSaved(trail) } label: {
+                    roundIcon(store.isSaved(trail) ? "heart.fill" : "heart", tint: store.isSaved(trail) ? .pink : .primary)
+                }
+                .accessibilityLabel(store.isSaved(trail) ? "Remove \(trail.name) from favorites" : "Add \(trail.name) to favorites")
+            }
+            .buttonStyle(.plain)
+            .padding(10)
+        }
+    }
+
+    private var downloadIcon: String {
+        guard let item = offline.item(kind: .trail, id: trail.id) else { return "arrow.down.circle" }
+        return item.isComplete ? "checkmark.circle.fill" : "arrow.down.circle.dotted"
+    }
+
+    private func roundIcon(_ name: String, tint: Color = .primary) -> some View {
+        Image(systemName: name).font(.system(size: 19, weight: .medium)).foregroundStyle(tint)
+            .frame(width: 42, height: 42)
+            .background(Color(.systemBackground).opacity(0.92), in: Circle())
+            .shadow(color: .black.opacity(0.12), radius: 2)
+    }
+}
+
+struct ParkCard: View {
+    var park: Park
+    var trailCount: Int
+
+    var body: some View {
+        NavigationLink(value: park.id) {
+            VStack(alignment: .leading, spacing: 4) {
+                TrailShape(coords: park.outline.polygons.first?.first ?? [], color: .brand.opacity(0.8))
+                    .frame(width: 200, height: 110)
+                    .background(TrailShape.background)
+                    .clipShape(RoundedRectangle(cornerRadius: 14))
+                Text(park.name).font(.subheadline.weight(.semibold)).lineLimit(1)
+                Text("\(trailCount) trails · \(park.designation)").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+            .frame(width: 200, alignment: .leading)
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+// MARK: - filters
 
 struct FilterChips: View {
     @Binding var filter: TrailFilter
@@ -206,7 +690,7 @@ struct FilterChips: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 if filter.isActive {
-                    chip("Clear", active: false, systemImage: "xmark") { filter = TrailFilter() }
+                    chip("Clear", systemImage: "xmark") { filter = TrailFilter() }
                 }
                 Menu { multi(Difficulty.allCases, set: $filter.difficulties, label: \.label) } label: {
                     chipLabel("Difficulty", active: !filter.difficulties.isEmpty)
@@ -244,17 +728,17 @@ struct FilterChips: View {
             Image(systemName: "chevron.down").font(.caption2)
         }
         .font(.subheadline.weight(.medium))
-        .padding(.horizontal, 12).padding(.vertical, 7)
-        .background(active ? Color.brand.opacity(0.22) : Color(.tertiarySystemFill), in: Capsule())
+        .padding(.horizontal, 14).padding(.vertical, 9)
+        .background(active ? Color.brand.opacity(0.22) : Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 10))
         .foregroundStyle(active ? Color.brand : Color.primary)
     }
 
-    private func chip(_ text: String, active: Bool, systemImage: String, action: @escaping () -> Void) -> some View {
+    private func chip(_ text: String, systemImage: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Label(text, systemImage: systemImage)
                 .font(.subheadline.weight(.medium))
-                .padding(.horizontal, 12).padding(.vertical, 7)
-                .background(Color(.tertiarySystemFill), in: Capsule())
+                .padding(.horizontal, 14).padding(.vertical, 9)
+                .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 10))
         }
         .buttonStyle(.plain)
     }

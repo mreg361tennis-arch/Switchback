@@ -94,10 +94,13 @@ final class OfflineManager: NSObject, ObservableObject {
         start(region, info: DownloadInfo(kind: .park, id: p.id, name: p.name, created: Date()))
     }
 
-    func download(bounds: MLNCoordinateBounds, name: String) {
+    static func areaId(_ b: [Double]) -> String { String(format: "%.4f,%.4f,%.4f,%.4f", b[0], b[1], b[2], b[3]) }
+
+    func download(bounds b: [Double], name: String) {
+        let bounds = MLNCoordinateBounds(sw: CLLocationCoordinate2D(latitude: b[1], longitude: b[0]),
+                                         ne: CLLocationCoordinate2D(latitude: b[3], longitude: b[2]))
         let region = MLNTilePyramidOfflineRegion(styleURL: Config.styleURL, bounds: bounds, fromZoomLevel: 10, toZoomLevel: 15)
-        let id = String(format: "%.4f,%.4f,%.4f,%.4f", bounds.sw.longitude, bounds.sw.latitude, bounds.ne.longitude, bounds.ne.latitude)
-        start(region, info: DownloadInfo(kind: .area, id: id, name: name, created: Date()))
+        start(region, info: DownloadInfo(kind: .area, id: Self.areaId(b), name: name, created: Date()))
     }
 
     private func start(_ region: MLNOfflineRegion, info: DownloadInfo) {
@@ -114,13 +117,5 @@ final class OfflineManager: NSObject, ObservableObject {
         MLNOfflineStorage.shared.removePack(item.pack) { [weak self] _ in
             Task { @MainActor in self?.reload() }
         }
-    }
-
-    /// OpenFreeMap's per-download limits (3,000 tiles and 50 MB) apply to its base-map tiles.
-    /// Terrain shading and contours come from other hosts and are counted in the total only.
-    static func areaCheck(bounds: [Double], stats: TileStats?) -> (estimate: TileMath.AreaEstimate, totalBytes: Int, ok: Bool) {
-        let e = TileMath.estimate(bbox: bounds, zooms: 10...15, stats: stats)
-        let ok = e.baseTiles <= Config.maxDownloadTiles && e.baseBytes <= Config.maxDownloadBytes
-        return (e, e.totalBytes + sharedResourceBytes, ok)
     }
 }

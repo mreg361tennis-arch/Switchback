@@ -61,6 +61,7 @@ final class SmokeTests: XCTestCase {
         app.tabBars.buttons["Saved"].tap()
         sleep(2)
         shot("06-saved")
+        if app.buttons["savedTab-Downloads"].exists { app.buttons["savedTab-Downloads"].tap(); sleep(1); shot("06b-saved-downloads") }
     }
 
     func testIslandTrailExists() throws {
@@ -85,6 +86,9 @@ final class SmokeTests: XCTestCase {
                 shot("08-walnut-canyon-download")
                 app.tabBars.buttons["Saved"].tap()
                 sleep(2)
+                if app.buttons["savedTab-Downloads"].exists { app.buttons["savedTab-Downloads"].tap() }
+                if app.buttons["downloadKind-Parks"].exists { app.buttons["downloadKind-Parks"].tap() }
+                sleep(1)
                 shot("09-saved-with-downloads")
             }
         }

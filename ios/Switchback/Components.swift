@@ -111,6 +111,7 @@ struct DownloadButton: View {
     var kind: DownloadInfo.Kind
     var id: String
     var estimate: Int?
+    var includeShared = true
     var start: () -> Void
 
     var body: some View {
@@ -125,7 +126,7 @@ struct DownloadButton: View {
             }
         } else {
             Button(action: start) {
-                Label(estimate.map { "Download (about \(Units.bytes($0 + OfflineManager.sharedResourceBytes)))" } ?? "Download",
+                Label(estimate.map { "Download (about \(Units.bytes($0 + (includeShared ? OfflineManager.sharedResourceBytes : 0))))" } ?? "Download",
                       systemImage: "arrow.down.circle")
             }
         }

@@ -91,8 +91,12 @@ public enum TileMath {
         return (Int(b.x) - Int(a.x) + 1) * (Int(b.y) - Int(a.y) + 1)
     }
 
+    /// Highest zoom of the terrain-shading tiles (raster-dem, 256 px). Zoom 12 is about 31 m per
+    /// pixel at Sedona's latitude, plenty for soft shading, and a quarter of zoom 13's download.
+    public static let terrainMaxZoom = 12
+
     /// What a download of an area holds, by source. OpenFreeMap's base map stops at zoom 14,
-    /// terrain shading at 13, and contours cover zooms 11 to 14.
+    /// terrain shading at `terrainMaxZoom`, and contours cover zooms 11 to 14.
     public struct AreaEstimate: Equatable, Sendable {
         public var baseTiles: Int
         public var baseBytes: Int
@@ -111,12 +115,46 @@ public enum TileMath {
                 e.baseBytes += Int(Double(n) * (stats?.baseAvgBytes?[k] ?? 20_000))
             }
             if z >= 11 && z <= 14 { e.contourBytes += Int(Double(n) * (stats?.contourAvgBytes?[k] ?? 5_000)) }
-            if z <= 13 { e.terrainBytes += Int(Double(n) * (stats?.terrainAvgBytes?[k] ?? 60_000)) }
+            if z <= terrainMaxZoom { e.terrainBytes += Int(Double(n) * (stats?.terrainAvgBytes?[k] ?? 60_000)) }
         }
         return e
     }
 
     public static func estimateBytes(bbox: [Double], zooms: ClosedRange<Int>, stats: TileStats?) -> Int {
         estimate(bbox: bbox, zooms: zooms, stats: stats).totalBytes
+    }
+
+    /// Splits an area into a grid of parts that each stay within a per-download limit on base-map
+    /// tiles and bytes. Returns nil when it would take more than `maxParts` parts.
+    public static func split(bbox: [Double], zooms: ClosedRange<Int>, stats: TileStats?,
+                             maxTiles: Int, maxBytes: Int, maxParts: Int = 30) -> [[Double]]? {
+        func fits(_ b: [Double]) -> Bool {
+            let e = estimate(bbox: b, zooms: zooms, stats: stats)
+            return e.baseTiles <= maxTiles && e.baseBytes <= maxBytes
+        }
+        if fits(bbox) { return [bbox] }
+        let midLat = (bbox[1] + bbox[3]) / 2 * .pi / 180
+        let widthM = (bbox[2] - bbox[0]) * cos(midLat), heightM = bbox[3] - bbox[1]
+        var options: [(cols: Int, rows: Int)] = []
+        for c in 1...maxParts { for r in 1...maxParts where c * r <= maxParts && c * r > 1 { options.append((c, r)) } }
+        // fewest parts first; among equal counts, cells closest to square
+        options.sort { a, b in
+            if a.cols * a.rows != b.cols * b.rows { return a.cols * a.rows < b.cols * b.rows }
+            let sa = abs(log((widthM / Double(a.cols)) / (heightM / Double(a.rows))))
+            let sb = abs(log((widthM / Double(b.cols)) / (heightM / Double(b.rows))))
+            return sa < sb
+        }
+        for o in options {
+            let dx = (bbox[2] - bbox[0]) / Double(o.cols), dy = (bbox[3] - bbox[1]) / Double(o.rows)
+            var parts: [[Double]] = []
+            for r in 0..<o.rows {      // north row first, west to east, like reading a page
+                for c in 0..<o.cols {
+                    let top = bbox[3] - Double(r) * dy
+                    parts.append([bbox[0] + Double(c) * dx, top - dy, bbox[0] + Double(c + 1) * dx, top])
+                }
+            }
+            if parts.allSatisfy(fits) { return parts }
+        }
+        return nil
     }
 }

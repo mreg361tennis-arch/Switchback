@@ -113,9 +113,12 @@ jobs:
           xcodebuild test-without-building -project Switchback.xcodeproj -scheme Switchback -derivedDataPath build-sim \
             -destination "id=$DEV" -resultBundlePath "$RUNNER_TEMP/dark.xcresult" \
             -only-testing:SwitchbackUITests/WalkTests/testDarkScreens 2>&1 | grep -E "Test Case|error:" | tail -10
+          xcrun simctl ui "$DEV" appearance light
+          xcrun simctl privacy "$SMALL" grant location io.github.mreg361tennis-arch.switchback || true
           xcodebuild test-without-building -project Switchback.xcodeproj -scheme Switchback -derivedDataPath build-sim \
             -destination "id=$SMALL" -resultBundlePath "$RUNNER_TEMP/small.xcresult" \
-            -only-testing:SwitchbackUITests/WalkTests/testNavigationShowsPosition 2>&1 | grep -E "Test Case|error:" | tail -10
+            -only-testing:SwitchbackUITests/WalkTests/testNavigationShowsPosition \
+            -only-testing:SwitchbackUITests/ExploreTests/testSheetAndAreaDownloads 2>&1 | grep -E "Test Case|error:|TEST" | tail -12
           SMALLRC=${PIPESTATUS[0]}
           [ "$LIGHT" = "0" ] && [ "$SMALLRC" = "0" ]
 

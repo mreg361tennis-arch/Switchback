@@ -43,6 +43,8 @@ final class DataStore: ObservableObject {
     @Published private(set) var status: String = "Loading trails…"
     @Published var savedIds: Set<String> = [] { didSet { saveSaved() } }
     @Published private(set) var hikes: [RecordedHike] = []
+    /// Trails opened most recently, newest first (at most 30).
+    @Published private(set) var recentIds: [String] = []
 
     private(set) var trailById: [String: Trail] = [:]
     private(set) var parkById: [String: Park] = [:]
@@ -56,6 +58,7 @@ final class DataStore: ObservableObject {
 
     init() {
         savedIds = Set(UserDefaults.standard.stringArray(forKey: "savedTrailIds") ?? [])
+        recentIds = UserDefaults.standard.stringArray(forKey: "recentTrailIds") ?? []
         loadHikes()
     }
 
@@ -64,6 +67,15 @@ final class DataStore: ObservableObject {
     func trail(_ id: String) -> Trail? { trailById[id] }
     func park(_ id: String) -> Park? { parkById[id] }
     func trails(in park: Park) -> [Trail] { park.trailIds.compactMap { trailById[$0] } }
+    func viewed(_ t: Trail) {
+        recentIds.removeAll { $0 == t.id }
+        recentIds.insert(t.id, at: 0)
+        if recentIds.count > 30 { recentIds.removeLast(recentIds.count - 30) }
+        UserDefaults.standard.set(recentIds, forKey: "recentTrailIds")
+    }
+    var recentTrails: [Trail] { recentIds.compactMap { trailById[$0] } }
+    var savedTrails: [Trail] { trails.filter { savedIds.contains($0.id) } }
+
     func isSaved(_ t: Trail) -> Bool { savedIds.contains(t.id) }
     func toggleSaved(_ t: Trail) { if savedIds.contains(t.id) { savedIds.remove(t.id) } else { savedIds.insert(t.id) } }
 
@@ -102,6 +114,7 @@ final class DataStore: ObservableObject {
 
     /// Fetch the region list and any bundle that changed.
     func refresh() async {
+        if Config.isOfflineTest { return }
         var req = URLRequest(url: Config.regionsIndexURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
         req.setValue(Config.userAgent, forHTTPHeaderField: "User-Agent")
         guard let (data, resp) = try? await URLSession.shared.data(for: req),

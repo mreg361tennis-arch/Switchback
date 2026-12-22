@@ -10,48 +10,122 @@ struct NavigateView: View {
     @State private var picked: Trail?
     @State private var panelHeight: CGFloat = 0
 
+    @AppStorage("layerHillshade") private var hillshade = true
+    @AppStorage("layerContours") private var contours = true
+    @State private var barHeight: CGFloat = 0
+
     var body: some View {
         NavigationStack {
             Group {
-                if hike.state == .idle { chooser } else { live }
+                if hike.state == .idle { idle } else { live }
             }
-            .navigationTitle(hike.state == .idle ? "Navigate" : (hike.trail?.name ?? "Recording"))
+            .navigationTitle(hike.state == .idle ? "" : (hike.trail?.name ?? "Recording"))
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar(hike.state == .idle ? .hidden : .visible, for: .navigationBar)
         }
         .onAppear { if let t = app.pendingNavigationTrail { picked = t; app.pendingNavigationTrail = nil } }
         .onChange(of: app.pendingNavigationTrail) { _, t in if let t { picked = t; app.pendingNavigationTrail = nil } }
     }
 
-    // MARK: before starting
+    // MARK: before starting: a full map with Start, like AllTrails
 
-    private var chooser: some View {
-        List {
-            if let t = picked {
-                Section {
-                    TrailRow(trail: t)
-                    TrailMap(mode: .detail, focus: t, cameraBounds: t.bbox).frame(height: 200)
-                        .listRowInsets(EdgeInsets())
-                    Button { hike.start(trail: t) } label: {
-                        Label("Start navigation", systemImage: "play.fill").frame(maxWidth: .infinity)
+    private var idle: some View {
+        ZStack(alignment: .bottom) {
+            TrailMap(mode: picked == nil ? .navigate : .detail, focus: picked, locateToken: locateToken,
+                     cameraBounds: picked?.bbox, bottomInset: barHeight, hillshade: hillshade, contours: contours)
+                .id(picked?.id ?? "free")
+                .ignoresSafeArea(edges: .top)
+                .accessibilityIdentifier("navigateMap")
+            VStack(spacing: 10) {
+                HStack(alignment: .top) {
+                    if let t = picked {
+                        HStack(spacing: 8) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(t.name).font(.headline).lineLimit(1)
+                                Text("\(Units.miles(t.lengthM)) · \(Units.feet(t.gainM)) gain · \(t.difficulty.label)")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                            Button { picked = nil } label: { Image(systemName: "xmark.circle.fill").font(.title3).foregroundStyle(.secondary) }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("Clear trail")
+                        }
+                        .padding(.horizontal, 14).padding(.vertical, 10)
+                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+                    } else {
+                        trailMenu
                     }
-                    .buttonStyle(.borderedProminent)
-                    .accessibilityIdentifier("startNavigation")
+                    Spacer()
+                    VStack(spacing: 0) {
+                        Menu {
+                            Toggle("Terrain shading", isOn: $hillshade)
+                            Toggle("Contour lines", isOn: $contours)
+                        } label: { icon("square.3.layers.3d") }
+                        .accessibilityLabel("Map layers")
+                        Divider().frame(width: 30)
+                        Menu {
+                            Toggle("Spoken alerts and mile splits", isOn: $hike.voiceEnabled)
+                        } label: { icon("speaker.wave.2") }
+                        .accessibilityLabel("Voice settings")
+                    }
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 24))
+                }
+                Spacer()
+                HStack {
+                    Button { locateToken += 1 } label: { icon("location").background(.regularMaterial, in: Circle()) }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Show my location")
+                    Spacer()
                 }
             }
-            Section {
-                Toggle("Spoken alerts and mile splits", isOn: $hike.voiceEnabled)
-                Button { hike.start(trail: nil) } label: { Label("Record a hike without a trail", systemImage: "record.circle") }
-            }
-            let saved = store.trails.filter { store.savedIds.contains($0.id) }
-            if !saved.isEmpty {
-                Section("Saved trails") {
-                    ForEach(saved) { t in Button { picked = t } label: { TrailRow(trail: t) }.buttonStyle(.plain) }
-                }
-            }
-            if picked == nil && saved.isEmpty {
-                Section { Text("Open a trail in Explore and tap Navigate, or save trails to pick them here.").foregroundStyle(.secondary) }
-            }
+            .padding(.horizontal, 14).padding(.top, 8)
+            .padding(.bottom, barHeight + 10)
+            startBar.measureHeight($barHeight)
         }
+    }
+
+    private var trailMenu: some View {
+        let saved = store.savedTrails, recent = store.recentTrails.filter { !store.isSaved($0) }
+        return Menu {
+            if !saved.isEmpty { Section("Favorites") { ForEach(saved.prefix(15)) { t in Button(t.name) { picked = t } } } }
+            if !recent.isEmpty { Section("Recently viewed") { ForEach(recent.prefix(10)) { t in Button(t.name) { picked = t } } } }
+            if saved.isEmpty && recent.isEmpty { Text("Open a trail on Explore and tap Navigate") }
+        } label: {
+            Label("Choose a trail", systemImage: "point.topleft.down.to.point.bottomright.curvepath")
+                .font(.subheadline.weight(.semibold))
+                .padding(.horizontal, 14).padding(.vertical, 11)
+                .background(.regularMaterial, in: Capsule())
+        }
+        .accessibilityIdentifier("chooseTrail")
+    }
+
+    private var startBar: some View {
+        HStack(spacing: 14) {
+            Text("0:00").font(.system(size: 30, weight: .semibold)).monospacedDigit()
+            Divider().frame(height: 34)
+            HStack(alignment: .firstTextBaseline, spacing: 3) {
+                Text("0.00").font(.system(size: 30, weight: .semibold)).monospacedDigit()
+                Text("mi").font(.headline)
+            }
+            Spacer()
+            Button { hike.start(trail: picked) } label: {
+                Label("Start", systemImage: "location.north.fill")
+                    .font(.title3.weight(.semibold))
+                    .padding(.horizontal, 22).padding(.vertical, 14)
+                    .background(Color.brand, in: Capsule())
+                    .foregroundStyle(.white)
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("startNavigation")
+        }
+        .padding(.horizontal, 20).padding(.vertical, 16)
+        .frame(maxWidth: .infinity)
+        .background(Color(.systemBackground), in: UnevenRoundedRectangle(topLeadingRadius: 22, topTrailingRadius: 22))
+        .shadow(color: .black.opacity(0.12), radius: 6, y: -2)
+    }
+
+    private func icon(_ name: String) -> some View {
+        Image(systemName: name).font(.system(size: 19, weight: .medium))
+            .frame(width: 48, height: 48).contentShape(Rectangle())
     }
 
     // MARK: during a hike
@@ -59,7 +133,7 @@ struct NavigateView: View {
     private var live: some View {
         ZStack(alignment: .bottom) {
             TrailMap(mode: .navigate, focus: hike.trail, walked: hike.recorder.path, locateToken: locateToken,
-                     bottomInset: panelHeight + 12)
+                     bottomInset: panelHeight + 12, hillshade: hillshade, contours: contours)
                 .ignoresSafeArea(edges: .top)
             VStack(spacing: 10) {
                 if hike.engine?.status == .offRoute {

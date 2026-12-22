@@ -21,8 +21,12 @@ struct TrailMap: UIViewRepresentable {
     var locateToken = 0
     var cameraBounds: [Double]? = nil         // fit to this bbox once
     var bottomInset: CGFloat = 0              // height of a panel covering the bottom of the map
+    var areaParts: [[Double]] = []            // numbered boxes for a download split into parts
+    var hillshade = true
+    var contours = true
     var onSelectTrail: (String) -> Void = { _ in }
     var onRegionChange: ([Double], Double) -> Void = { _, _ in }
+    var onMapReady: (MLNMapView) -> Void = { _ in }
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -42,8 +46,14 @@ struct TrailMap: UIViewRepresentable {
             for g in map.gestureRecognizers ?? [] where g is UITapGestureRecognizer { tap.require(toFail: g) }
             map.addGestureRecognizer(tap)
         }
-        if mode == .navigate { map.userTrackingMode = .followWithHeading }
+        if mode == .navigate {
+            map.userTrackingMode = .followWithHeading
+            // 30 frames a second is smooth enough for walking and saves battery on long hikes
+            map.preferredFramesPerSecond = MLNMapViewPreferredFramesPerSecond(rawValue: 30)
+        }
         context.coordinator.map = map
+        let ready = onMapReady
+        DispatchQueue.main.async { ready(map) }
         return map
     }
 
@@ -63,6 +73,7 @@ struct TrailMap: UIViewRepresentable {
             }
         }
         c.refreshData()
+        c.applyLayerVisibility()
         if locateToken != c.lastLocateToken {
             c.lastLocateToken = locateToken
             if let loc = map.userLocation?.location {
@@ -101,6 +112,17 @@ struct TrailMap: UIViewRepresentable {
             map.setVisibleCoordinateBounds(bounds, edgePadding: UIEdgeInsets(top: inset, left: inset, bottom: inset, right: inset), animated: false)
         }
         private var shownTrailIds: [String] = []
+        private var shownParts: [[Double]] = []
+        private var shownLayers: (Bool, Bool)?
+
+        func applyLayerVisibility() {
+            guard styleLoaded, let style = map?.style else { return }
+            let want = (parent.hillshade, parent.contours)
+            if let s = shownLayers, s == want { return }
+            shownLayers = want
+            style.layer(withIdentifier: "sb-hillshade")?.isVisible = want.0
+            for id in ["sb-contours", "sb-contour-labels"] { style.layer(withIdentifier: id)?.isVisible = want.1 }
+        }
         private var shownWalkedCount = -1
         private var shownFocus: String?
 
@@ -109,8 +131,9 @@ struct TrailMap: UIViewRepresentable {
         func mapView(_ mapView: MLNMapView, didFinishLoading style: MLNStyle) {
             styleLoaded = true
             addLayers(style)
-            shownTrailIds = []; shownWalkedCount = -1; shownFocus = nil
+            shownTrailIds = []; shownWalkedCount = -1; shownFocus = nil; shownParts = []; shownLayers = nil
             refreshData()
+            applyLayerVisibility()
             if pendingBounds == nil, let b = fittedBounds, parent.mode != .explore { pendingBounds = b }
             applyFit()
         }
@@ -167,7 +190,7 @@ struct TrailMap: UIViewRepresentable {
 
             if parent.mode == .explore {
                 let heads = MLNShapeSource(identifier: "sb-heads", shape: nil, options: [
-                    .clustered: true, .clusterRadius: 45, .maximumZoomLevelForClustering: 12,
+                    .clustered: true, .clusterRadius: 60, .maximumZoomLevelForClustering: 12,
                 ])
                 style.addSource(heads)
                 style.setImage(pillImage(), forName: "sb-pill")
@@ -175,11 +198,11 @@ struct TrailMap: UIViewRepresentable {
                 bubbles.predicate = NSPredicate(format: "cluster == YES")
                 bubbles.text = NSExpression(format: "mgl_join({CAST(point_count, 'NSString'), ' trails'})")
                 bubbles.textFontNames = NSExpression(forConstantValue: ["Noto Sans Regular"])
-                bubbles.textFontSize = NSExpression(forConstantValue: 14)
+                bubbles.textFontSize = NSExpression(forConstantValue: 12.5)
                 bubbles.textColor = NSExpression(forConstantValue: UIColor(white: 0.1, alpha: 1))
                 bubbles.iconImageName = NSExpression(forConstantValue: "sb-pill")
                 bubbles.iconTextFit = NSExpression(forConstantValue: "both")
-                bubbles.iconTextFitPadding = NSExpression(forConstantValue: NSValue(uiEdgeInsets: UIEdgeInsets(top: 5, left: 10, bottom: 5, right: 10)))
+                bubbles.iconTextFitPadding = NSExpression(forConstantValue: NSValue(uiEdgeInsets: UIEdgeInsets(top: 3, left: 8, bottom: 3, right: 8)))
                 bubbles.iconAllowsOverlap = NSExpression(forConstantValue: true)
                 bubbles.textAllowsOverlap = NSExpression(forConstantValue: true)
                 style.addLayer(bubbles)
@@ -197,6 +220,27 @@ struct TrailMap: UIViewRepresentable {
                 selected.circleStrokeColor = NSExpression(forConstantValue: UIColor.white)
                 selected.circleStrokeWidth = NSExpression(forConstantValue: 3)
                 style.addLayer(selected)
+
+                let parts = MLNShapeSource(identifier: "sb-parts", shape: nil, options: nil)
+                style.addSource(parts)
+                let fill = MLNFillStyleLayer(identifier: "sb-parts-fill", source: parts)
+                fill.fillColor = NSExpression(forConstantValue: MapColors.trail)
+                fill.fillOpacity = NSExpression(forConstantValue: 0.10)
+                style.addLayer(fill)
+                let edge = MLNLineStyleLayer(identifier: "sb-parts-edge", source: parts)
+                edge.lineColor = NSExpression(forConstantValue: MapColors.trail)
+                edge.lineWidth = NSExpression(forConstantValue: 2)
+                edge.lineDashPattern = NSExpression(forConstantValue: [3, 2])
+                style.addLayer(edge)
+                let label = MLNSymbolStyleLayer(identifier: "sb-parts-label", source: parts)
+                label.text = NSExpression(forKeyPath: "n")
+                label.textFontNames = NSExpression(forConstantValue: ["Noto Sans Bold"])
+                label.textFontSize = NSExpression(forConstantValue: 22)
+                label.textColor = NSExpression(forConstantValue: MapColors.trail)
+                label.textHaloColor = NSExpression(forConstantValue: UIColor.white)
+                label.textHaloWidth = NSExpression(forConstantValue: 2)
+                label.textAllowsOverlap = NSExpression(forConstantValue: true)
+                style.addLayer(label)
             } else {
                 let start = MLNShapeSource(identifier: "sb-start", shape: nil, options: nil)
                 style.addSource(start)
@@ -248,6 +292,25 @@ struct TrailMap: UIViewRepresentable {
                let sel = style.layer(withIdentifier: "sb-selected") as? MLNCircleStyleLayer {
                 shownFocus = parent.focus?.id
                 sel.predicate = NSPredicate(format: "id == %@ AND cluster != YES", parent.focus?.id ?? "")
+            }
+            if parent.mode == .explore, parent.areaParts != shownParts, let src = style.source(withIdentifier: "sb-parts") as? MLNShapeSource {
+                shownParts = parent.areaParts
+                var feats: [MLNShape & MLNFeature] = []
+                for (i, b) in parent.areaParts.enumerated() {
+                    var ring = [CLLocationCoordinate2D(latitude: b[1], longitude: b[0]), CLLocationCoordinate2D(latitude: b[1], longitude: b[2]),
+                                CLLocationCoordinate2D(latitude: b[3], longitude: b[2]), CLLocationCoordinate2D(latitude: b[3], longitude: b[0]),
+                                CLLocationCoordinate2D(latitude: b[1], longitude: b[0])]
+                    let f = MLNPolygonFeature(coordinates: &ring, count: UInt(ring.count))
+                    f.attributes = ["n": "\(i + 1)"]
+                    feats.append(f)
+                }
+                src.shape = feats.isEmpty ? nil : MLNShapeCollectionFeature(shapes: feats)
+                if !parent.areaParts.isEmpty, let map {
+                    let all = parent.areaParts
+                    let bounds = MLNCoordinateBounds(sw: CLLocationCoordinate2D(latitude: all.map { $0[1] }.min()!, longitude: all.map { $0[0] }.min()!),
+                                                     ne: CLLocationCoordinate2D(latitude: all.map { $0[3] }.max()!, longitude: all.map { $0[2] }.max()!))
+                    map.setVisibleCoordinateBounds(bounds, edgePadding: UIEdgeInsets(top: 50, left: 20, bottom: map.bounds.height * 0.45 + 20, right: 20), animated: true)
+                }
             }
             if parent.walked.count != shownWalkedCount, let src = style.source(withIdentifier: "sb-walked") as? MLNShapeSource {
                 shownWalkedCount = parent.walked.count

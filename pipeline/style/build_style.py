@@ -38,7 +38,7 @@ def main(out, site, bboxes_json):
     style["sources"]["terrain"] = {
         "type": "raster-dem",
         "tiles": ["https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png"],
-        "encoding": "terrarium", "tileSize": 256, "maxzoom": 13,
+        "encoding": "terrarium", "tileSize": 256, "maxzoom": 12,  # zoom 12 (~31 m) keeps downloads a quarter of zoom 13
         "attribution": "Terrain: USGS 3DEP, SRTM, GMTED2010 (AWS Terrain Tiles)",
     }
     style["sources"]["contours"] = {
