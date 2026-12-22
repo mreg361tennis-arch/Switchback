@@ -1,3 +1,4 @@
+import PhotosUI
 import Security
 import SwiftUI
 import SwitchbackCore
@@ -8,17 +9,18 @@ import WebKit
 /// The OpenRouter key lives only in this phone's Keychain. It is never logged, shown in full or sent
 /// anywhere but openrouter.ai.
 enum KeyStore {
-    private static let service = "io.github.mreg361tennis-arch.switchback.openrouter"
+    static let openRouterService = "io.github.mreg361tennis-arch.switchback.openrouter"
+    static let npsService = "io.github.mreg361tennis-arch.switchback.nps"
 
-    static func save(_ key: String) {
-        delete()
+    static func save(_ key: String, service: String = openRouterService) {
+        delete(service: service)
         let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
                                 kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
                                 kSecValueData as String: Data(key.utf8)]
         SecItemAdd(q as CFDictionary, nil)
     }
 
-    static func load() -> String? {
+    static func load(service: String = openRouterService) -> String? {
         let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
                                 kSecReturnData as String: true, kSecMatchLimit as String: kSecMatchLimitOne]
         var out: AnyObject?
@@ -26,15 +28,16 @@ enum KeyStore {
         return String(data: d, encoding: .utf8)
     }
 
-    static func delete() {
+    static func delete(service: String = openRouterService) {
         SecItemDelete([kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service] as CFDictionary)
     }
 
-    /// "sk-or-…a1b2": enough to recognise, never enough to use.
-    static var masked: String? {
-        guard let k = load(), k.count > 8 else { return nil }
+    /// "sk-or…a1b2": enough to recognise, never enough to use.
+    static func maskedKey(service: String = openRouterService) -> String? {
+        guard let k = load(service: service), k.count > 8 else { return nil }
         return String(k.prefix(5)) + "…" + String(k.suffix(4))
     }
+    static var masked: String? { maskedKey() }
 }
 
 enum ReviewLoading: String, CaseIterable, Identifiable {
@@ -254,64 +257,262 @@ struct ReviewCard: View {
     }
 }
 
-// MARK: - trail page section (layout a: the page itself)
+// MARK: - trail page section: the page itself, a summary on tap, and the user's own reviews
+
+/// A summary card kept on the phone so it shows offline: rating and count read from the page,
+/// a short summary from the user's chosen free model, the page link and the day it was read.
+struct SavedSummary: Codable, Hashable {
+    var source: String
+    var rating: Double?
+    var count: Int?
+    var summary: String
+    var url: String
+    var read: Date
+    var mismatch: Bool
+}
+
+enum SummaryStore {
+    static func key(_ trail: Trail, _ source: String) -> String { "summary-\(trail.id)-\(source)" }
+    static func load(_ trail: Trail, _ source: String) -> SavedSummary? {
+        UserDefaults.standard.data(forKey: key(trail, source)).flatMap { try? JSONDecoder().decode(SavedSummary.self, from: $0) }
+    }
+    static func save(_ s: SavedSummary, _ trail: Trail) {
+        UserDefaults.standard.set(try? JSONEncoder().encode(s), forKey: key(trail, s.source))
+    }
+}
 
 struct ReviewsSection: View {
     var trail: Trail
     @AppStorage("reviewLoading") private var loadingMode = ReviewLoading.automatic.rawValue
+    @AppStorage("summaryModel") private var summaryModel = ""
     @StateObject private var page = PageHandle()
-    @State private var source = ReviewSource.google
+    @State private var tab = ReviewSource.google.rawValue
     @State private var started = false
     @State private var expanded = false
+    @State private var summarizing = false
+    @State private var summary: SavedSummary?
+    @State private var summaryError: String?
+
+    private static let mine = "Mine"
+    private var source: ReviewSource? { ReviewSource(rawValue: tab) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Reviews").font(.headline)
-            Picker("Source", selection: $source) {
-                ForEach(ReviewSource.allCases) { Text($0.rawValue).tag($0) }
+            Picker("Source", selection: $tab) {
+                Text("Google").tag(ReviewSource.google.rawValue)
+                Text("Trailhead").tag(ReviewSource.googleTrailhead.rawValue)
+                Text("AllTrails").tag(ReviewSource.alltrails.rawValue)
+                Text(Self.mine).tag(Self.mine)
             }
             .pickerStyle(.segmented)
-            .onChange(of: source) { _, s in if started { page.load(s.url(for: trail)) } }
-            if started {
-                WebBox(handle: page)
-                    .frame(height: 440)
-                    .clipShape(RoundedRectangle(cornerRadius: 12))
-                    .overlay(alignment: .topTrailing) {
-                        Button { expanded = true } label: {
-                            Image(systemName: "arrow.up.left.and.arrow.down.right").padding(8)
-                                .background(.regularMaterial, in: Circle())
+            .accessibilityIdentifier("reviewTabs")
+            .onChange(of: tab) { _, _ in
+                summary = source.flatMap { SummaryStore.load(trail, $0.rawValue) }
+                summaryError = nil
+                if started, let s = source { page.load(s.url(for: trail)) }
+            }
+            if let source {
+                if let summary { summaryCard(summary) }
+                if started {
+                    WebBox(handle: page)
+                        .frame(height: 440)
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                        .overlay(alignment: .topTrailing) {
+                            Button { expanded = true } label: {
+                                Image(systemName: "arrow.up.left.and.arrow.down.right").padding(8)
+                                    .background(.regularMaterial, in: Circle())
+                            }
+                            .padding(8)
+                            .accessibilityLabel("Expand reviews page")
                         }
-                        .padding(8)
-                        .accessibilityLabel("Expand reviews page")
-                    }
-                if let s = page.loadSeconds { Text(String(format: "Page loaded in %.1f s", s)).font(.caption).foregroundStyle(.secondary) }
+                    if let s = page.loadSeconds { Text(String(format: "Page loaded in %.1f s", s)).font(.caption).foregroundStyle(.secondary) }
+                    summarizeButton(source)
+                } else {
+                    Button { start() } label: { Label("Load \(source.rawValue) reviews", systemImage: "star.bubble") }
+                        .accessibilityIdentifier("loadReviews")
+                }
             } else {
-                Button { start() } label: { Label("Load \(source.rawValue) reviews", systemImage: "star.bubble") }
-                    .accessibilityIdentifier("loadReviews")
+                MyReviewsView(trail: trail)
             }
             NavigationLink { CompareReviewsView(trail: trail) } label: {
                 Label("Compare review options (test)", systemImage: "stopwatch")
             }
             .accessibilityIdentifier("compareReviews")
         }
+        .onAppear { summary = source.flatMap { SummaryStore.load(trail, $0.rawValue) } }
         .background(GeometryReader { g in
             Color.clear.onChange(of: g.frame(in: .global).minY, initial: true) { _, y in
-                if loadingMode == ReviewLoading.automatic.rawValue, !started, y < UIScreen.main.bounds.height { start() }
+                if loadingMode == ReviewLoading.automatic.rawValue, !started, source != nil, y < UIScreen.main.bounds.height { start() }
             }
         })
         .accessibilityIdentifier("reviewsSection")
         .sheet(isPresented: $expanded) {
             NavigationStack {
                 WebBox(handle: page).ignoresSafeArea(edges: .bottom)
-                    .navigationTitle("\(source.rawValue) reviews").navigationBarTitleDisplayMode(.inline)
+                    .navigationTitle("\(tab) reviews").navigationBarTitleDisplayMode(.inline)
                     .toolbar { Button("Done") { expanded = false } }
             }
         }
     }
 
+    private func summaryCard(_ s: SavedSummary) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            ReviewCard(source: s.source, rating: s.rating, count: s.count, summary: s.summary,
+                       note: s.mismatch ? "May be another place" : nil)
+            HStack {
+                Text("Read \(s.read.formatted(date: .abbreviated, time: .omitted))")
+                if let u = URL(string: s.url) { Link("Open page", destination: u) }
+            }
+            .font(.caption).foregroundStyle(.secondary)
+        }
+        .accessibilityIdentifier("summaryCard")
+    }
+
+    @ViewBuilder private func summarizeButton(_ source: ReviewSource) -> some View {
+        if KeyStore.load() != nil {
+            Button { Task { await summarize(source) } } label: {
+                if summarizing { HStack { ProgressView(); Text("Summarizing…") } } else { Label("Summarize reviews", systemImage: "text.badge.star") }
+            }
+            .disabled(summarizing || page.loading)
+            .accessibilityIdentifier("summarizeReviews")
+        } else {
+            Text("Add your OpenRouter key in Settings to get a short summary of this page.").font(.caption).foregroundStyle(.secondary)
+        }
+        if let e = summaryError { Text(e).font(.caption).foregroundStyle(.orange) }
+    }
+
+    /// Reads the open page once, on this tap only. The rating comes from the page text where it can;
+    /// the model writes the summary. Nothing is fetched for other trails and the page text isn't kept.
+    private func summarize(_ source: ReviewSource) async {
+        guard let key = KeyStore.load() else { return }
+        summarizing = true; summaryError = nil
+        defer { summarizing = false }
+        let text = await page.pageText()
+        var model = summaryModel
+        if model.isEmpty {
+            model = (try? await OpenRouter.freeModels())?.first?.id ?? ""
+            if model.isEmpty { summaryError = "Couldn't get OpenRouter's list of free models."; return }
+        }
+        let r = await OpenRouter.summarize(model: model, key: key, trail: trail.name, page: text)
+        if let e = r.error { summaryError = e; return }
+        let fromPage = RatingReader.read(text)
+        let words = NameMatch.words(trail.name)
+        let mismatch = !words.isEmpty && words.isDisjoint(with: NameMatch.words(String(text.prefix(4000))))
+        let s = SavedSummary(source: source.rawValue, rating: fromPage?.rating ?? r.rating, count: fromPage?.count ?? r.count,
+                             summary: r.summary, url: page.web.url?.absoluteString ?? source.url(for: trail).absoluteString,
+                             read: Date(), mismatch: mismatch)
+        SummaryStore.save(s, trail)
+        summary = s
+    }
+
     private func start() {
+        guard let source else { return }
         started = true
         page.load(source.url(for: trail))
+    }
+}
+
+// MARK: - the user's own reviews (stars, notes, photos), kept on the phone
+
+struct MyReviewsView: View {
+    var trail: Trail
+    @EnvironmentObject var store: DataStore
+    @State private var writing = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            let mine = store.reviews(for: trail.id)
+            if mine.isEmpty {
+                Text("Your own notes on this trail, kept on this phone and shown offline.").font(.subheadline).foregroundStyle(.secondary)
+            }
+            ForEach(mine) { r in
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 2) {
+                        ForEach(0..<5, id: \.self) { i in Image(systemName: i < r.stars ? "star.fill" : "star").font(.caption).foregroundStyle(.orange) }
+                        Spacer()
+                        Text(r.date.formatted(date: .abbreviated, time: .omitted)).font(.caption).foregroundStyle(.secondary)
+                    }
+                    if !r.notes.isEmpty { Text(r.notes) }
+                    if !r.photos.isEmpty {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack {
+                                ForEach(r.photos, id: \.self) { f in
+                                    if let img = UIImage(contentsOfFile: store.reviewPhotosDir.appendingPathComponent(f).path) {
+                                        Image(uiImage: img).resizable().scaledToFill().frame(width: 90, height: 70).clipped()
+                                            .clipShape(RoundedRectangle(cornerRadius: 8))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                .padding(12)
+                .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
+                .contextMenu { Button("Delete", role: .destructive) { store.deleteReview(r) } }
+            }
+            Button { writing = true } label: { Label("Write a review", systemImage: "square.and.pencil") }
+                .accessibilityIdentifier("writeReview")
+        }
+        .sheet(isPresented: $writing) { WriteReviewView(trail: trail) }
+    }
+}
+
+struct WriteReviewView: View {
+    var trail: Trail
+    @EnvironmentObject var store: DataStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var stars = 0
+    @State private var notes = ""
+    @State private var picks: [PhotosPickerItem] = []
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Rating") {
+                    HStack {
+                        ForEach(1...5, id: \.self) { i in
+                            Button { stars = i } label: {
+                                Image(systemName: i <= stars ? "star.fill" : "star").font(.title2).foregroundStyle(.orange)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("\(i) star\(i == 1 ? "" : "s")")
+                        }
+                    }
+                }
+                Section("Notes") {
+                    TextField("Conditions, parking, what you'd tell a friend", text: $notes, axis: .vertical).lineLimit(3...8)
+                }
+                Section("Photos") {
+                    PhotosPicker(selection: $picks, maxSelectionCount: 4, matching: .images) {
+                        Label(picks.isEmpty ? "Add photos" : "\(picks.count) selected", systemImage: "photo.on.rectangle")
+                    }
+                }
+            }
+            .navigationTitle(trail.name).navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") { Task { await save() } }.disabled(stars == 0 && notes.isEmpty && picks.isEmpty)
+                }
+            }
+        }
+    }
+
+    private func save() async {
+        var names: [String] = []
+        for item in picks {
+            guard let data = try? await item.loadTransferable(type: Data.self), let img = UIImage(data: data) else { continue }
+            let scale = min(1, 1600 / max(img.size.width, img.size.height))
+            let size = CGSize(width: img.size.width * scale, height: img.size.height * scale)
+            let small = UIGraphicsImageRenderer(size: size).image { _ in img.draw(in: CGRect(origin: .zero, size: size)) }
+            guard let jpg = small.jpegData(compressionQuality: 0.8) else { continue }
+            let name = UUID().uuidString + ".jpg"
+            try? jpg.write(to: store.reviewPhotosDir.appendingPathComponent(name), options: .atomic)
+            names.append(name)
+        }
+        store.addReview(MyReview(trailId: trail.id, date: Date(), stars: stars, notes: notes, photos: names))
+        dismiss()
     }
 }
 

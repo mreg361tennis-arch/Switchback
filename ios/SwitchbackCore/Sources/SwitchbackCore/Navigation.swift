@@ -121,11 +121,16 @@ public struct NavigationEngine: Sendable {
         guard fix.horizontalAccuracy >= 0, fix.horizontalAccuracy <= 50 else { return false }
         let d = anyTrailLine.map { $0.project(fix.coord).distanceFromLine }.min() ?? .infinity
         distanceFromTrail = d
-        let proj = started ? route.project(fix.coord, near: along, window: 500) : route.project(fix.coord)
-        if proj.distanceFromLine < offRouteMeters * 2 || !started {
-            along = started ? max(along - 50, proj.along) : proj.along
+        // Position on the route is tracked apart from distance walked: joining the trail partway, or coming
+        // back to it after a detour further along, puts you where you are, not where the walk began.
+        let global = route.project(fix.coord)
+        if !started {
+            if global.distanceFromLine < offRouteMeters * 2 { along = global.along; started = true }
+        } else {
+            var proj = route.project(fix.coord, near: along, window: 500)
+            if proj.distanceFromLine > 60, global.distanceFromLine < 30, global.along > along - 200 { proj = global }
+            if proj.distanceFromLine < offRouteMeters * 2 { along = max(along - 50, proj.along) }
         }
-        started = true
         switch status {
         case .notStarted, .onRoute:
             if d > offRouteMeters {

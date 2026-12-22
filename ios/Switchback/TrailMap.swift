@@ -31,6 +31,7 @@ struct TrailMap: UIViewRepresentable {
     var routeReversed = false                 // navigate: arrows point back to the start on the way back
     var onFollowChange: (Bool) -> Void = { _ in }  // navigate: false once the map is panned away from you
     var pins: [UserPin] = []                  // the user's own pins
+    var landmarks: [Landmark] = []            // viewpoints, peaks, springs, waterfalls, arches on the trail
     var cueMarker: LonLat? = nil              // navigate: where the next turn is
     var marker: LonLat? = nil                 // detail: the spot picked on the elevation chart
     var buildings3D = false
@@ -138,6 +139,7 @@ struct TrailMap: UIViewRepresentable {
         private var shownParts: [[Double]] = []
         private var shownLayers: (Bool, Bool, Bool)?
         private var shownPins: [UserPin] = []
+        private var shownLandmarks: [Landmark] = []
         private var shownCue: LonLat?
         private var shownMarker: LonLat?
 
@@ -155,6 +157,25 @@ struct TrailMap: UIViewRepresentable {
 
         /// Pins, the next-turn marker and the chart marker, drawn on every kind of map.
         func addOverlayLayers(_ style: MLNStyle) {
+            let marks = MLNShapeSource(identifier: "sb-landmarks", shape: nil, options: nil)
+            style.addSource(marks)
+            for k in ["viewpoint", "peak", "spring", "waterfall", "arch"] {
+                let l = Landmark(along: 0, kind: k, name: "", coord: LonLat(0, 0))
+                style.setImage(symbolImage(l.symbol, fill: UIColor(red: 0.20, green: 0.38, blue: 0.62, alpha: 1), size: 24), forName: "sb-lm-\(k)")
+            }
+            let lmLayer = MLNSymbolStyleLayer(identifier: "sb-landmarks", source: marks)
+            lmLayer.iconImageName = NSExpression(format: "mgl_join({'sb-lm-', kind})")
+            lmLayer.iconAllowsOverlap = NSExpression(forConstantValue: true)
+            lmLayer.text = NSExpression(forKeyPath: "name")
+            lmLayer.textFontNames = NSExpression(forConstantValue: ["Noto Sans Regular"])
+            lmLayer.textFontSize = NSExpression(forConstantValue: 11)
+            lmLayer.textOffset = NSExpression(forConstantValue: NSValue(cgVector: CGVector(dx: 0, dy: 1.6)))
+            lmLayer.textHaloColor = NSExpression(forConstantValue: UIColor.white)
+            lmLayer.textHaloWidth = NSExpression(forConstantValue: 1.2)
+            lmLayer.textOptional = NSExpression(forConstantValue: true)
+            lmLayer.minimumZoomLevel = 12
+            style.addLayer(lmLayer)
+
             let pins = MLNShapeSource(identifier: "sb-user-pins", shape: nil, options: nil)
             style.addSource(pins)
             for k in PinKind.allCases {
@@ -192,6 +213,16 @@ struct TrailMap: UIViewRepresentable {
 
         func refreshOverlays() {
             guard styleLoaded, let style = map?.style else { return }
+            if parent.landmarks != shownLandmarks, let src = style.source(withIdentifier: "sb-landmarks") as? MLNShapeSource {
+                shownLandmarks = parent.landmarks
+                let feats: [MLNShape & MLNFeature] = parent.landmarks.map { l in
+                    let f = MLNPointFeature()
+                    f.coordinate = CLLocationCoordinate2D(latitude: l.coord.lat, longitude: l.coord.lon)
+                    f.attributes = ["kind": l.kind, "name": l.name]
+                    return f
+                }
+                src.shape = feats.isEmpty ? nil : MLNShapeCollectionFeature(shapes: feats)
+            }
             if parent.pins != shownPins, let src = style.source(withIdentifier: "sb-user-pins") as? MLNShapeSource {
                 shownPins = parent.pins
                 let feats: [MLNShape & MLNFeature] = parent.pins.map { p in

@@ -64,6 +64,50 @@ public struct Junction: Codable, Hashable, Sendable {
     }
 }
 
+/// A landmark along the route: [along_m, kind, name, lon, lat]. Kinds: viewpoint, peak, spring, waterfall, arch.
+public struct Landmark: Codable, Hashable, Sendable, Identifiable {
+    public var along: Double
+    public var kind: String
+    public var name: String
+    public var coord: LonLat
+    public var id: String { "\(kind)-\(Int(along))" }
+    public init(along: Double, kind: String, name: String, coord: LonLat) {
+        self.along = along; self.kind = kind; self.name = name; self.coord = coord
+    }
+    public init(from decoder: Decoder) throws {
+        var c = try decoder.unkeyedContainer()
+        along = try c.decode(Double.self)
+        kind = try c.decode(String.self)
+        name = try c.decode(String.self)
+        coord = LonLat(try c.decode(Double.self), try c.decode(Double.self))
+    }
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.unkeyedContainer()
+        try c.encode(along); try c.encode(kind); try c.encode(name); try c.encode(coord.lon); try c.encode(coord.lat)
+    }
+    /// "Viewpoint", or the name when it has one.
+    public var title: String { name.isEmpty ? kind.capitalized : name }
+    public var symbol: String {
+        switch kind {
+        case "viewpoint": return "binoculars.fill"
+        case "peak": return "mountain.2.fill"
+        case "spring": return "drop.fill"
+        case "waterfall": return "water.waves"
+        case "arch": return "circle.bottomhalf.filled"
+        default: return "mappin"
+        }
+    }
+}
+
+/// The public car park nearest the trail's start (within 500 m).
+public struct TrailParking: Codable, Hashable, Sendable {
+    public var name: String
+    public var coord: LonLat
+    public var distM: Double
+    enum CodingKeys: String, CodingKey { case name, coord, distM = "dist_m" }
+    public init(name: String, coord: LonLat, distM: Double) { self.name = name; self.coord = coord; self.distM = distM }
+}
+
 public struct Trail: Codable, Identifiable, Hashable, Sendable {
     public var id: String
     public var name: String
@@ -91,13 +135,17 @@ public struct Trail: Codable, Identifiable, Hashable, Sendable {
     public var bbox: [Double]
     public var downloadBytes: Int?
     public var junctions: [Junction]? = nil
+    public var landmarks: [Landmark]? = nil
+    public var parking: TrailParking? = nil
+    /// Set for trails that came from TrailSplits rather than our own data.
+    public var external: String? = nil
 
     enum CodingKeys: String, CodingKey {
         case id, name, subtitle, source, areas, locality, start, coords, display, profile, bbox, difficulty, minutes
         case parkId = "park_id", parkName = "park_name", routeKind = "route_kind"
         case lengthM = "length_m", oneWayM = "one_way_m", gainM = "gain_m", lossM = "loss_m"
         case routeType = "route_type", maxEleM = "max_ele_m", minEleM = "min_ele_m", startEleM = "start_ele_m"
-        case downloadBytes = "download_bytes", junctions
+        case downloadBytes = "download_bytes", junctions, landmarks, parking, external
     }
 
     /// Where the trail sits, for list rows: park name or nothing.

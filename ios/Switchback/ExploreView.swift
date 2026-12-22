@@ -392,6 +392,7 @@ struct ExploreView: View {
             .buttonStyle(.plain)
             Divider()
         }
+        TrailSplitsSearch(query: query)
     }
 
     // MARK: downloads

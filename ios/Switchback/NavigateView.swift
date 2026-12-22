@@ -136,6 +136,8 @@ struct NavigateView: View {
     @State private var northLock = false
     @State private var following = true
     @State private var expanded = true
+    @State private var sheetDrag: CGFloat = 0
+    @State private var navScrub: Double?
 
     private var returning: Bool {
         guard let t = hike.trail, t.routeType == .outAndBack, let e = hike.engine else { return false }
@@ -151,7 +153,8 @@ struct NavigateView: View {
             TrailMap(mode: .navigate, focus: hike.trail, walked: hike.recorder.path, locateToken: locateToken,
                      bottomInset: panelHeight + 8, hillshade: hillshade, contours: contours,
                      northLock: northLock, routeReversed: returning, onFollowChange: { following = $0 },
-                     pins: store.pins, cueMarker: hike.nextCueCoordinate, buildings3D: buildings3D)
+                     pins: store.pins, landmarks: hike.trail?.landmarks ?? [], cueMarker: hike.nextCueCoordinate,
+                     marker: navScrub.flatMap { d in hike.engine.map { $0.route.point(at: d) } }, buildings3D: buildings3D)
                 .ignoresSafeArea(edges: .top)
             VStack(spacing: 8) {
                 if let cue = hike.nextCue, let d = hike.distanceToCue { turnPanel(cue, distance: d) }
@@ -328,11 +331,17 @@ struct NavigateView: View {
             .background(Color(.systemBackground), in: UnevenRoundedRectangle(topLeadingRadius: 22, topTrailingRadius: 22))
             .shadow(color: .black.opacity(0.12), radius: 6, y: -2)
             .contentShape(Rectangle())
-            .gesture(DragGesture(minimumDistance: 15).onEnded { v in
-                withAnimation(.snappy) {
-                    if v.translation.height > 30 { expanded = false } else if v.translation.height < -30 { expanded = true }
-                }
-            })
+            .offset(y: sheetDrag)
+            // the sheet follows the finger, then settles open or closed
+            .gesture(DragGesture(minimumDistance: 10)
+                .onChanged { v in sheetDrag = expanded ? max(0, v.translation.height) : min(0, v.translation.height) * 0.4 }
+                .onEnded { v in
+                    withAnimation(.snappy) {
+                        if v.translation.height > 40 { expanded = false } else if v.translation.height < -30 { expanded = true }
+                        sheetDrag = 0
+                    }
+                })
+            .accessibilityIdentifier("statsSheet")
         }
     }
 
@@ -354,6 +363,17 @@ struct NavigateView: View {
         }
     }
 
+    /// Remaining comes from where you are on the route, not from distance walked, so joining a trail
+    /// partway still gives the right figure. Before you reach the route it counts from the trail start.
+    private var remainingTitle: String {
+        guard let e = hike.engine else { return "Remaining" }
+        switch e.status {
+        case .notStarted: return "Remaining from start"
+        case .offRoute: return "Remaining (off trail)"
+        case .onRoute: return "Remaining"
+        }
+    }
+
     private var fullStats: some View {
         VStack(spacing: 14) {
             Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 14) {
@@ -363,7 +383,7 @@ struct NavigateView: View {
                     BigStat(title: "Elev. gain", value: feetNumber(hike.gain), unit: "ft")
                 }
                 GridRow {
-                    BigStat(title: "Remaining", value: hike.engine.map { String(format: "%.2f", $0.distanceLeft / Units.metersPerMile) } ?? "–", unit: hike.engine == nil ? "" : "mi")
+                    BigStat(title: remainingTitle, value: hike.engine.map { String(format: "%.2f", $0.distanceLeft / Units.metersPerMile) } ?? "No route", unit: hike.engine == nil ? "" : "mi")
                     BigStat(title: "Pace", value: Units.pace(meters: hike.recorder.distance, seconds: hike.recorder.movingSeconds), unit: "")
                     BigStat(title: "Speed", value: String(format: "%.1f", hike.speed * 2.23694), unit: "mph")
                 }
@@ -374,8 +394,16 @@ struct NavigateView: View {
                 }
             }
             .accessibilityIdentifier("navStats")
-            if let e = hike.engine {
-                NavElevationChart(profile: e.fullProfile, marker: e.along).frame(height: 110)
+            if let e = hike.engine, !e.fullProfile.isEmpty {
+                VStack(alignment: .leading, spacing: 2) {
+                    NavElevationChart(profile: e.fullProfile, marker: e.along, onScrub: { navScrub = $0 }).frame(height: 110)
+                        .accessibilityIdentifier("navElevationChart")
+                    if let d = navScrub, let el = ProfileMath.elevation(e.fullProfile, at: d) {
+                        let g = ProfileMath.grade(e.fullProfile, at: d) * 100
+                        Text("\(Units.miles(d)) · \(Units.feet(el)) · \(String(format: "%+.0f", g))% grade · shown on the map")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
             }
             HStack(spacing: 12) {
                 if hike.state == .running {

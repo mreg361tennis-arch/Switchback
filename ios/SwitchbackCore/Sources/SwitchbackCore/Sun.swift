@@ -3,12 +3,20 @@ import Foundation
 /// Sunset from the NOAA sunrise/sunset algorithm, accurate to about a minute. Works offline.
 public enum Sun {
     public static func sunset(on date: Date, lat: Double, lon: Double, timeZone: TimeZone) -> Date? {
+        event(rising: false, on: date, lat: lat, lon: lon, timeZone: timeZone)
+    }
+
+    public static func sunrise(on date: Date, lat: Double, lon: Double, timeZone: TimeZone) -> Date? {
+        event(rising: true, on: date, lat: lat, lon: lon, timeZone: timeZone)
+    }
+
+    private static func event(rising: Bool, on date: Date, lat: Double, lon: Double, timeZone: TimeZone) -> Date? {
         var cal = Calendar(identifier: .gregorian)
         cal.timeZone = timeZone
         guard let n = cal.ordinality(of: .day, in: .year, for: date) else { return nil }
         let rad = Double.pi / 180
         let lngHour = lon / 15
-        let t = Double(n) + (18 - lngHour) / 24
+        let t = Double(n) + ((rising ? 6 : 18) - lngHour) / 24
         let m = 0.9856 * t - 3.289
         var l = m + 1.916 * sin(m * rad) + 0.020 * sin(2 * m * rad) + 282.634
         l = l.truncatingRemainder(dividingBy: 360); if l < 0 { l += 360 }
@@ -20,7 +28,7 @@ public enum Sun {
         let cosDec = cos(asin(sinDec))
         let cosH = (cos(90.833 * rad) - sinDec * sin(lat * rad)) / (cosDec * cos(lat * rad))
         guard cosH >= -1, cosH <= 1 else { return nil }   // no sunset that day (polar)
-        let h = acos(cosH) / rad / 15
+        let h = (rising ? 360 - acos(cosH) / rad : acos(cosH) / rad) / 15
         let localT = h + ra - 0.06571 * t - 6.622
         var ut = (localT - lngHour).truncatingRemainder(dividingBy: 24); if ut < 0 { ut += 24 }
         var utc = Calendar(identifier: .gregorian)
@@ -29,7 +37,8 @@ public enum Sun {
         guard let midnightUTC = utc.date(from: DateComponents(year: c.year, month: c.month, day: c.day)) else { return nil }
         var result = midnightUTC.addingTimeInterval(ut * 3600)
         // west of Greenwich the evening's sunset falls on the next UTC day
-        if let noon = cal.date(bySettingHour: 12, minute: 0, second: 0, of: date), result < noon { result += 86_400 }
+        if let start = cal.date(bySettingHour: rising ? 0 : 12, minute: 0, second: 0, of: date), result < start { result += 86_400 }
+        if let end = cal.date(bySettingHour: 23, minute: 59, second: 59, of: date), result > end { result -= 86_400 }
         return result
     }
 }

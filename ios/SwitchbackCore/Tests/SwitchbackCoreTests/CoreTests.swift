@@ -69,6 +69,25 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(nav.distanceLeft, 600, accuracy: 10)
     }
 
+    func testJoiningPartwayTracksRoutePositionNotDistanceWalked() {
+        let trail = makeTrail([P(0, 0), P(1000, 0)], type: .outAndBack)
+        var nav = NavigationEngine(trail: trail)
+        let t0 = Date()
+        // started in the car park 500 m away: no position on the route yet
+        nav.update(Fix(coord: P(500, 500), horizontalAccuracy: 5, timestamp: t0))
+        XCTAssertEqual(nav.along, 0)
+        // reaches the trail 700 m in
+        nav.update(Fix(coord: P(700, 2), horizontalAccuracy: 5, timestamp: t0 + 600))
+        XCTAssertEqual(nav.along, 700, accuracy: 5)
+        XCTAssertEqual(nav.distanceLeft, 1300, accuracy: 5)
+        // a detour comes back 400 m further along, beyond the search window
+        nav.update(Fix(coord: P(750, 150), horizontalAccuracy: 5, timestamp: t0 + 700))
+        nav.update(Fix(coord: P(1000, 300), horizontalAccuracy: 5, timestamp: t0 + 800))
+        nav.update(Fix(coord: P(1000, 300), horizontalAccuracy: 5, timestamp: t0 + 810))
+        nav.update(Fix(coord: P(995, 3), horizontalAccuracy: 5, timestamp: t0 + 900))
+        XCTAssertGreaterThan(nav.along, 950)
+    }
+
     func testOffRouteNeedsTwoFixesAndRecovers() {
         let trail = makeTrail([P(0, 0), P(1000, 0)], type: .outAndBack)
         var nav = NavigationEngine(trail: trail)
@@ -226,6 +245,10 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(c.day, 22)
         let minutes = (c.hour ?? 0) * 60 + (c.minute ?? 0)
         XCTAssertTrue((17 * 60 + 15)...(17 * 60 + 40) ~= minutes, "sunset \(c)")
+        let rise = try XCTUnwrap(Sun.sunrise(on: day, lat: 34.87, lon: -111.76, timeZone: tz))
+        let r = cal.dateComponents([.day, .hour, .minute], from: rise)
+        XCTAssertEqual(r.day, 22)
+        XCTAssertTrue((7 * 60 + 15)...(7 * 60 + 45) ~= (r.hour ?? 0) * 60 + (r.minute ?? 0), "sunrise \(r)")
         // 2 km left at 1 m/s plus 100 m climb: 2000 s + 600 s
         XCTAssertEqual(FinishEstimate.secondsLeft(distanceLeft: 2000, climbLeft: 100, distanceSoFar: 1200, movingSeconds: 1200), 2600, accuracy: 1)
         let prof = [ProfilePoint(distance: 0, elevation: 1000), ProfilePoint(distance: 200, elevation: 1000),
@@ -252,5 +275,62 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(b.parks.first?.outline.polygons.first?.first?.count, 4)
         XCTAssertNil(b.parks.first?.downloadBytes)
         XCTAssertEqual(b.trails.first?.junctions?.first?.names, "Rim Trail")
+    }
+
+    func testTrailSplitsParseChainAndTrail() throws {
+        let hits = TrailSplits.hits(Data(#"{"type":"FeatureCollection","features":[{"type":"Feature","geometry":{"type":"Point","coordinates":[-83.5,35.6]},"properties":{"osm_relation_id":123,"name":"Alum Cave","distance_m":7400,"ascent_m":700}},{"properties":{"name":""}}]}"#.utf8))
+        XCTAssertEqual(hits.count, 1)
+        XCTAssertEqual(hits[0].relationId, 123)
+        XCTAssertEqual(hits[0].point, LonLat(-83.5, 35.6))
+        // three parts out of order, one reversed
+        let a = [LonLat(0, 0), LonLat(0.001, 0)], b = [LonLat(0.002, 0), LonLat(0.001, 0)], c = [LonLat(0.002, 0), LonLat(0.004, 0)]
+        let rel = #"{"type":"Feature","geometry":{"type":"MultiLineString","coordinates":[[[0.002,0],[0.001,0]],[[0.002,0],[0.004,0]],[[0,0],[0.001,0]]]},"properties":{}}"#
+        let parts = TrailSplits.parts(Data(rel.utf8))
+        XCTAssertEqual(parts.count, 3)
+        let line = TrailSplits.chain([b, c, a])
+        XCTAssertEqual(line.count, 4)
+        XCTAssertEqual(Geo.length(line), Geo.distance(LonLat(0, 0), LonLat(0.004, 0)), accuracy: 1)
+        let t = try XCTUnwrap(TrailSplits.trail(hit: hits[0], line: line, ascent: 100))
+        XCTAssertEqual(t.routeType, .outAndBack)
+        XCTAssertEqual(t.gainM, 200)
+        XCTAssertEqual(t.external, "trailsplits")
+    }
+
+    func testBusynessHolidaysAndShape() {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "America/Phoenix")!
+        func d(_ y: Int, _ m: Int, _ day: Int) -> Date { cal.date(from: DateComponents(year: y, month: m, day: day, hour: 12))! }
+        XCTAssertTrue(Busyness.isHolidayOrBreak(d(2026, 12, 25), calendar: cal))
+        XCTAssertTrue(Busyness.isHolidayOrBreak(d(2026, 7, 3), calendar: cal))    // Friday before July 4 (Saturday)
+        XCTAssertTrue(Busyness.isHolidayOrBreak(d(2026, 11, 26), calendar: cal))  // Thanksgiving 2026
+        XCTAssertTrue(Busyness.isHolidayOrBreak(d(2026, 9, 7), calendar: cal))    // Labor Day 2026
+        XCTAssertFalse(Busyness.isHolidayOrBreak(d(2026, 10, 7), calendar: cal))
+        let rise = cal.date(from: DateComponents(year: 2026, month: 12, day: 26, hour: 7, minute: 30))!
+        let set = cal.date(from: DateComponents(year: 2026, month: 12, day: 26, hour: 17, minute: 25))!
+        let sat = Busyness.estimate(day: d(2026, 12, 26), calendar: cal, sunrise: rise, sunset: set, popularity: 1)
+        XCTAssertTrue([10, 11].contains(sat.max(by: { $0.score < $1.score })?.hour ?? 0))
+        XCTAssertEqual(sat.first(where: { $0.hour == 11 })?.level, .busy)
+        XCTAssertEqual(sat.first?.level, .quiet)
+        let wet = Busyness.estimate(day: d(2026, 12, 26), calendar: cal, sunrise: rise, sunset: set, popularity: 1, rain: [11: 1])
+        XCTAssertLessThan(wet.first(where: { $0.hour == 11 })!.score, sat.first(where: { $0.hour == 11 })!.score)
+        let tue = Busyness.estimate(day: d(2026, 10, 6), calendar: cal, sunrise: rise, sunset: set, popularity: 0.2)
+        XCTAssertTrue(tue.allSatisfy { $0.level == .quiet })
+    }
+
+    func testHikeMessageShuttleAndLandmarks() throws {
+        let start = Date(timeIntervalSince1970: 1_798_000_000)
+        let msg = HikeMessage.text(trail: "Hangover Trail", start: start, backBy: start.addingTimeInterval(3 * 3600),
+                                   location: LonLat(-111.75, 34.88), trailhead: LonLat(-111.74, 34.87),
+                                   timeZone: TimeZone(identifier: "America/Phoenix")!)
+        XCTAssertTrue(msg.contains("I'm hiking Hangover Trail"))
+        XCTAssertTrue(msg.contains("ll=34.88000,-111.75000"))
+        XCTAssertTrue(msg.contains("not live tracking"))
+        XCTAssertEqual(SedonaShuttle.stop(names: ["Soldiers Pass Trailhead"]), "Soldier Pass")
+        XCTAssertNil(SedonaShuttle.stop(names: ["Hangover Trail", ""]))
+        let json = #"{"landmarks":[[250.5,"viewpoint","",-111.8,34.87]],"parking":{"name":"Lot","coord":[-111.8,34.86],"dist_m":120}}"#
+        struct Probe: Decodable { var landmarks: [Landmark]; var parking: TrailParking }
+        let p = try JSONDecoder().decode(Probe.self, from: Data(json.utf8))
+        XCTAssertEqual(p.landmarks[0].title, "Viewpoint")
+        XCTAssertEqual(p.parking.distM, 120)
     }
 }
