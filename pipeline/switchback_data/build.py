@@ -23,7 +23,7 @@ from . import sources, tiles, trails as trails_mod
 from .elevation import TerrainSampler
 from .geo import haversine_m, line_length_m
 from .validate import validate
-from . import junctions
+from . import dedupe, junctions
 
 
 def log(*a):
@@ -136,9 +136,11 @@ def main(argv=None):
     # keep only trails that start inside the region
     trails = [t for t in trails if bbox[0] <= t["start"][0] <= bbox[2] and bbox[1] <= t["start"][1] <= bbox[3]]
     trails.sort(key=lambda t: t["name"])
+    trails, aliases, merged = dedupe.dedupe(trails)
+    log(f"merged {len(merged)} duplicate listings: {merged}")
     log(f"trails: {len(trails)}")
     prev = published_trail_count(region["id"])
-    if prev and len(trails) < prev * 0.95 and not os.environ.get("ALLOW_SHRINK"):
+    if prev and len(trails) < prev * 0.90 and not os.environ.get("ALLOW_SHRINK"):
         log(f"STOP: {len(trails)} trails, down from {prev} published. A source probably answered short; "
             "keeping the published data. Set ALLOW_SHRINK=1 to publish anyway.")
         sys.exit(3)
@@ -150,6 +152,10 @@ def main(argv=None):
         if t["park_id"]:
             by_park.setdefault(t["park_id"], []).append(t["id"])
     park_recs = [park_record(p, by_park[p["id"]], km2(p["geom"])) for p in parks if p["id"] in by_park]
+    city_of = {t["id"]: t.get("city", "") for t in trails}
+    for pr in park_recs:   # the town most of its trails are nearest to
+        c = Counter(city_of.get(i, "") for i in pr["trail_ids"] if city_of.get(i))
+        pr["city"] = c.most_common(1)[0][0] if c else ""
     park_recs.sort(key=lambda p: -len(p["trail_ids"]))
     log(f"parks with trails: {len(park_recs)}")
 
@@ -184,7 +190,7 @@ def main(argv=None):
     now = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     bundle = {
         "schema": 1,
-        "region": {k: region[k] for k in ("id", "name", "bbox")},
+        "region": {**{k: region[k] for k in ("id", "name", "bbox")}, "state": region.get("state", "")},
         "built_at": now,
         "sources": {
             "osm": "OpenStreetMap contributors, ODbL (Geofabrik Arizona extract)",
@@ -195,6 +201,7 @@ def main(argv=None):
         "trails": trails,
         "parks": park_recs,
         "trailheads": trailheads,
+        "aliases": aliases,
         "tiles": tile_meta,
     }
     raw = json.dumps(bundle, separators=(",", ":")).encode()

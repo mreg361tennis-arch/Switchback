@@ -59,7 +59,7 @@ struct TrailRow: View {
                 Text(trail.name).font(.headline).lineLimit(1)
                 if saved { Image(systemName: "heart.fill").foregroundStyle(.pink).font(.caption) }
             }
-            if !trail.place.isEmpty { Text(trail.place).font(.subheadline).foregroundStyle(.secondary).lineLimit(1) }
+            if !trail.placeLine.isEmpty { Text(trail.placeLine).font(.subheadline).foregroundStyle(.secondary).lineLimit(1) }
             HStack(spacing: 8) {
                 DifficultyBadge(difficulty: trail.difficulty)
                 Text(Units.miles(trail.lengthM))

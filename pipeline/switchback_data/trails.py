@@ -233,6 +233,15 @@ def locality(pt: Coord, places: Sequence[Tuple[Coord, str, str]]) -> str:
     return f"{d / 1609.344:.0f} mi {_DIRS[int((ang + 22.5) // 45) % 8]} of {best[1]}"
 
 
+def nearest_city(pt: Coord, places: Sequence[Tuple[Coord, str, str]]) -> str:
+    """The city, town or village a trail is in or nearest to, for search results ("Sedona")."""
+    towns = [p for p in places if p[2] in ("city", "town", "village")]
+    if not towns:
+        return ""
+    weight = {"city": 0.6, "town": 0.8, "village": 1.0}
+    return min(towns, key=lambda p: haversine_m(pt, p[0]) * weight[p[2]])[1]
+
+
 def build_trails(chosen: Sequence[Candidate], sampler: TerrainSampler,
                  hints: Sequence[Coord], parks: Sequence[dict], hint_radius_m: float = 800.0,
                  places: Sequence[Tuple[Coord, str, str]] = ()) -> List[dict]:
@@ -273,6 +282,7 @@ def build_trails(chosen: Sequence[Candidate], sampler: TerrainSampler,
             "park_name": park["name"] if park else None,
             "areas": [p["name"] for p in all_parks],
             "locality": locality(pts[len(pts) // 2], places),
+            "city": nearest_city(pts[0], places),
             "start": [round(start[0], 6), round(start[1], 6)],
             "route_kind": route.kind,
             **st,

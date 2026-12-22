@@ -101,7 +101,7 @@ jobs:
           set -o pipefail
           xcodebuild build-for-testing -project Switchback.xcodeproj -scheme Switchback -derivedDataPath build-sim \
             -destination "id=$DEV" CODE_SIGNING_ALLOWED=NO 2>&1 | grep -E "error:|BUILD" | tail -20
-          ONLY="-only-testing:SwitchbackUITests/QuickTests"
+          ONLY="-only-testing:SwitchbackUITests/QuickTests -only-testing:SwitchbackUITests/AllTrailsLookupTests"
           [ "$FULL" = "true" ] && ONLY=""
           xcodebuild test-without-building -project Switchback.xcodeproj -scheme Switchback -derivedDataPath build-sim \
             -destination "id=$DEV" -resultBundlePath "$RUNNER_TEMP/ui.xcresult" $ONLY 2>&1 \
@@ -175,7 +175,7 @@ jobs:
         if: steps.uitest.outcome == 'success'
         env:
           GH_TOKEN: ${{ github.token }}
-          PUBLISH: ${{ inputs.publish }}
+          PUBLISH: ${{ inputs.publish || contains(github.event.head_commit.message, '[publish]') }}
         run: |
           V=$(grep -m1 MARKETING_VERSION ios/project.yml | sed 's/.*"\(.*\)".*/\1/')
           B=$(grep -m1 CURRENT_PROJECT_VERSION ios/project.yml | sed 's/.*"\(.*\)".*/\1/')
@@ -185,6 +185,14 @@ jobs:
           gh release create "test-$V-$B" $FILES --prerelease --latest=false --title "Test build $V ($B)" \
             --notes "Test build of ${GITHUB_SHA::7}, $(date -u +%Y-%m-%d). Not the release to install; see app-latest." || true
           if [ "$PUBLISH" = "true" ]; then
+            # keep the build being replaced installable as "previous"
+            rm -rf prev && mkdir prev
+            if gh release download app-latest -D prev 2>/dev/null && ls prev/*.ipa >/dev/null 2>&1; then
+              PN=$(gh release view app-latest --json name --jq .name 2>/dev/null || echo "previous build")
+              gh release delete previous -y --cleanup-tag 2>/dev/null || true
+              gh release create previous prev/*.ipa --prerelease --latest=false --title "Previous: $PN" \
+                --notes "The build that was on app-latest before $(date -u +%Y-%m-%d), kept so it can be reinstalled." || true
+            fi
             gh release delete app-latest -y --cleanup-tag 2>/dev/null || true
             gh release create app-latest $FILES --title "Switchback $V (latest build)" \
               --notes "Unsigned build of ${GITHUB_SHA::7} (version $V), $(date -u +%Y-%m-%d). Sign and install Switchback.ipa with Feather. If the Lock Screen widget stops it installing, use Switchback-no-widget.ipa." --latest

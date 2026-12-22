@@ -27,6 +27,7 @@ struct TrailDetailView: View {
                             Text(trail.place).font(.subheadline).foregroundStyle(.secondary)
                         }
                     }
+                    if !trail.cityState.isEmpty { Text(trail.cityState).font(.caption).foregroundStyle(.secondary) }
                     HStack { DifficultyBadge(difficulty: trail.difficulty); Text("Difficulty, time and gain are estimates from map data").font(.caption).foregroundStyle(.secondary) }
                 }
 

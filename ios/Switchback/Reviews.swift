@@ -59,8 +59,10 @@ enum ReviewSource: String, CaseIterable, Identifiable {
             let n = t.name.replacingOccurrences(of: " Trail", with: "") + " Trailhead"
             return URL(string: "https://www.google.com/maps/search/\(enc(n.replacingOccurrences(of: " ", with: "+")))/@\(lat),\(lon),14z")!
         case .alltrails:
-            var c = URLComponents(string: "https://www.alltrails.com/search")!
-            c.queryItems = [URLQueryItem(name: "q", value: t.name)]
+            // AllTrails' own search opens its explore map, not the trail (Sharon, Dec 22 2026). So look the
+            // trail page up with a web search limited to AllTrails trail pages, and open the matching result.
+            var c = URLComponents(string: "https://html.duckduckgo.com/html/")!
+            c.queryItems = [URLQueryItem(name: "q", value: "site:alltrails.com/trail \(t.name) \(t.cityState.isEmpty ? "Arizona" : t.cityState)")]
             return c.url!
         }
     }
@@ -72,7 +74,12 @@ final class PageHandle: NSObject, ObservableObject, WKNavigationDelegate {
     let web: WKWebView
     @Published var loadSeconds: Double?
     @Published var loading = false
+    /// Set when the AllTrails lookup found no page for this trail; the search results stay viewable.
+    @Published var notFound: String?
+    /// Host and path of the page shown, e.g. "alltrails.com/trail/us/arizona/soldier-pass-trail".
+    @Published var shownPage = ""
     private var started = Date()
+    private var lookingFor: Trail?
 
     override init() {
         let cfg = WKWebViewConfiguration()
@@ -85,15 +92,38 @@ final class PageHandle: NSObject, ObservableObject, WKNavigationDelegate {
 
     func load(_ url: URL) {
         loadSeconds = nil
+        notFound = nil
+        lookingFor = nil
         loading = true
         started = Date()
         web.load(URLRequest(url: url))
     }
 
+    /// Opens a source for a trail; AllTrails goes through the lookup above.
+    func load(_ source: ReviewSource, for trail: Trail) {
+        load(source.url(for: trail))
+        if source == .alltrails { lookingFor = trail }
+    }
+
     nonisolated func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         Task { @MainActor in
+            if let t = self.lookingFor { self.lookingFor = nil; await self.pickAllTrailsResult(for: t); return }
             self.loading = false
             if self.loadSeconds == nil { self.loadSeconds = Date().timeIntervalSince(self.started) }
+            self.shownPage = (self.web.url?.host ?? "").replacingOccurrences(of: "www.", with: "") + (self.web.url?.path ?? "")
+        }
+    }
+
+    /// From the search results, the first AllTrails trail page whose address names the trail.
+    private func pickAllTrailsResult(for t: Trail) async {
+        let js = "Array.from(document.querySelectorAll('a')).map(a => a.href).join('\\n')"
+        let hrefs = ((try? await web.evaluateJavaScript(js) as? String) ?? "").split(separator: "\n").map(String.init)
+        if let u = AllTrailsMatch.best(hrefs, trail: t) {
+            web.load(URLRequest(url: u))   // didFinish then records the load time
+        } else {
+            loading = false
+            loadSeconds = Date().timeIntervalSince(started)
+            notFound = "AllTrails doesn't seem to have a page for \(t.name). The search results are below."
         }
     }
 
@@ -271,8 +301,11 @@ struct ReviewsSection: View {
                 ForEach(ReviewSource.allCases) { Text($0.rawValue).tag($0) }
             }
             .pickerStyle(.segmented)
-            .onChange(of: source) { _, s in if started { page.load(s.url(for: trail)) } }
+            .onChange(of: source) { _, s in if started { page.load(s, for: trail) } }
             if started {
+                if let nf = page.notFound {
+                    Text(nf).font(.subheadline).foregroundStyle(.orange).accessibilityIdentifier("allTrailsNotFound")
+                }
                 WebBox(handle: page)
                     .frame(height: 440)
                     .clipShape(RoundedRectangle(cornerRadius: 12))
@@ -287,6 +320,7 @@ struct ReviewsSection: View {
                 if let s = page.loadSeconds {
                     Text(String(format: "Page loaded in %.1f s", s)).font(.caption).foregroundStyle(.secondary)
                         .accessibilityIdentifier("inlineLoadTime")
+                        .accessibilityValue(page.shownPage)
                 }
             } else {
                 Button { start() } label: { Label("Load \(source.rawValue) reviews", systemImage: "star.bubble") }
@@ -313,7 +347,7 @@ struct ReviewsSection: View {
 
     private func start() {
         started = true
-        page.load(source.url(for: trail))
+        page.load(source, for: trail)
     }
 }
 
@@ -340,9 +374,10 @@ struct CompareReviewsView: View {
                     .font(.caption).foregroundStyle(.secondary)
                 Picker("Page", selection: $source) { ForEach(ReviewSource.allCases) { Text($0.rawValue).tag($0) } }
                     .pickerStyle(.segmented)
-                    .onChange(of: source) { _, s in page.load(s.url(for: trail)); results = []; fromPage = nil; ran = false }
+                    .onChange(of: source) { _, s in page.load(s, for: trail); results = []; fromPage = nil; ran = false }
 
                 Text("A · The page itself").font(.headline)
+                if let nf = page.notFound { Text(nf).font(.subheadline).foregroundStyle(.orange).accessibilityIdentifier("allTrailsNotFound") }
                 WebBox(handle: page).frame(height: 460).clipShape(RoundedRectangle(cornerRadius: 12))
                 Text(page.loading ? "Loading…" : page.loadSeconds.map { String(format: "Page loaded in %.1f s", $0) } ?? "")
                     .font(.subheadline.weight(.medium)).accessibilityIdentifier("pageLoadTime")
@@ -370,7 +405,7 @@ struct CompareReviewsView: View {
         .navigationTitle("Compare reviews")
         .navigationBarTitleDisplayMode(.inline)
         .task {
-            page.load(source.url(for: trail))
+            page.load(source, for: trail)
             if hasKey {
                 do {
                     models = try await OpenRouter.freeModels()
@@ -489,5 +524,30 @@ struct SettingsView: View {
             }
         }
         .navigationTitle("Settings")
+    }
+}
+
+/// Picks an AllTrails trail page from search result links (DuckDuckGo wraps them as /l/?uddg=...).
+enum AllTrailsMatch {
+    static func best(_ hrefs: [String], trail: Trail) -> URL? {
+        let want = words(trail.name)
+        for h in hrefs {
+            var s = h
+            if let c = URLComponents(string: h), let u = c.queryItems?.first(where: { $0.name == "uddg" })?.value { s = u }
+            guard let u = URL(string: s), u.scheme == "https", let host = u.host,
+                  host == "www.alltrails.com" || host == "alltrails.com", u.path.hasPrefix("/trail/") else { continue }
+            let slug = words(u.lastPathComponent.replacingOccurrences(of: "-", with: " "))
+            if !want.isEmpty, want.isSubset(of: slug) { return u }
+        }
+        return nil
+    }
+
+    /// Name words that matter ("Soldier Pass Trail" -> soldier, pass), with "soldiers" read as "soldier".
+    static func words(_ s: String) -> Set<String> {
+        let skip: Set<String> = ["trail", "the", "and", "loop", "via", "to", "of", "no"]
+        let w = s.lowercased().map { $0.isLetter || $0.isNumber ? $0 : " " }
+        return Set(String(w).split(separator: " ").map { x -> String in
+            var t = String(x); if t.count > 4, t.hasSuffix("s") { t.removeLast() }; return t
+        }.filter { !skip.contains($0) && $0.count > 1 })
     }
 }

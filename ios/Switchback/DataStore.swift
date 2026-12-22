@@ -101,7 +101,9 @@ final class DataStore: ObservableObject {
 
     private func saveSaved() { UserDefaults.standard.set(Array(savedIds), forKey: "savedTrailIds") }
 
-    func trail(_ id: String) -> Trail? { trailById[id] }
+    /// Old ids of merged duplicate listings point to the trail kept.
+    private(set) var aliases: [String: String] = [:]
+    func trail(_ id: String) -> Trail? { trailById[id] ?? aliases[id].flatMap { trailById[$0] } }
     func park(_ id: String) -> Park? { parkById[id] }
     func trails(in park: Park) -> [Trail] { park.trailIds.compactMap { trailById[$0] } }
     func viewed(_ t: Trail) {
@@ -110,7 +112,7 @@ final class DataStore: ObservableObject {
         if recentIds.count > 30 { recentIds.removeLast(recentIds.count - 30) }
         UserDefaults.standard.set(recentIds, forKey: "recentTrailIds")
     }
-    var recentTrails: [Trail] { recentIds.compactMap { trailById[$0] } }
+    var recentTrails: [Trail] { recentIds.compactMap { trail($0) } }
     var savedTrails: [Trail] { trails.filter { savedIds.contains($0.id) } }
 
     func isSaved(_ t: Trail) -> Bool { savedIds.contains(t.id) }
@@ -146,6 +148,13 @@ final class DataStore: ObservableObject {
         parks = ps.sorted { $0.trailIds.count > $1.trailIds.count }
         trailById = Dictionary(ts.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         parkById = Dictionary(ps.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        aliases = bundles.reduce(into: [:]) { m, b in for (k, v) in b.aliases ?? [:] { m[k] = v } }
+        // anything saved or viewed under a merged listing moves to the trail kept
+        if savedIds.contains(where: { aliases[$0] != nil }) { savedIds = Set(savedIds.map { aliases[$0] ?? $0 }) }
+        if recentIds.contains(where: { aliases[$0] != nil }) {
+            var seen = Set<String>()
+            recentIds = recentIds.map { aliases[$0] ?? $0 }.filter { seen.insert($0).inserted }
+        }
         status = trails.isEmpty ? "No trail data yet. Connect to the internet once to load it." : "\(trails.count) trails"
     }
 

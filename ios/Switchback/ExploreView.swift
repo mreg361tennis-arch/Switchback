@@ -376,7 +376,8 @@ struct ExploreView: View {
                 NavigationLink(value: p.id) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(p.name).font(.headline)
-                        Text("\(p.designation) · \(p.trailIds.count) trails").font(.caption).foregroundStyle(.secondary)
+                        Text([p.designation, p.cityState, "\(p.trailIds.count) trails"].filter { !$0.isEmpty }.joined(separator: " · "))
+                            .font(.caption).foregroundStyle(.secondary)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
@@ -622,7 +623,7 @@ struct TrailCard: View {
                     .clipShape(RoundedRectangle(cornerRadius: 18))
                     .padding(.bottom, 4)
                 Text(trail.name).font(.title3.weight(.semibold)).lineLimit(2)
-                if !trail.place.isEmpty { Text(trail.place).foregroundStyle(.secondary).lineLimit(1) }
+                if !trail.placeLine.isEmpty { Text(trail.placeLine).foregroundStyle(.secondary).lineLimit(1) }
                 HStack(spacing: 6) {
                     RoundedRectangle(cornerRadius: 3).fill(trail.difficulty.color).frame(width: 11, height: 11)
                     Text(trail.difficulty.label)

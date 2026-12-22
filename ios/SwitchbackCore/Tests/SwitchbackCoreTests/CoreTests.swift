@@ -366,4 +366,13 @@ final class CoreTests: XCTestCase {
         let s = Date(timeIntervalSince1970: 0)
         XCTAssertEqual(FreeHikeSunset.backBy(now: s.addingTimeInterval(3600), started: s), s.addingTimeInterval(7200))
     }
+
+    func testMergedSpellingStillFoundAndCityState() {
+        var t = makeTrail([P(0, 0), P(1000, 0)], type: .loop)
+        t.name = "Soldier Pass Trail"; t.aka = ["Solider Pass Trail"]; t.city = "Sedona"; t.state = "AZ"
+        XCTAssertEqual(Search.trails("solider pass", in: [t]).count, 1)
+        XCTAssertEqual(Search.trails("soldier pass", in: [t]).count, 1)
+        XCTAssertEqual(t.cityState, "Sedona, AZ")
+        XCTAssertTrue(t.placeLine.hasSuffix("Sedona, AZ"))
+    }
 }

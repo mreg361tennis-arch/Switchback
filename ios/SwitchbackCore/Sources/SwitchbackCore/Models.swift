@@ -91,14 +91,25 @@ public struct Trail: Codable, Identifiable, Hashable, Sendable {
     public var bbox: [Double]
     public var downloadBytes: Int?
     public var junctions: [Junction]? = nil
+    /// Other names the same trail is listed under (misspellings merged away in the data build).
+    public var aka: [String]? = nil
+    /// Nearest city, town or village, and the region's state, for search results.
+    public var city: String? = nil
+    public var state: String? = nil
 
     enum CodingKeys: String, CodingKey {
         case id, name, subtitle, source, areas, locality, start, coords, display, profile, bbox, difficulty, minutes
         case parkId = "park_id", parkName = "park_name", routeKind = "route_kind"
         case lengthM = "length_m", oneWayM = "one_way_m", gainM = "gain_m", lossM = "loss_m"
         case routeType = "route_type", maxEleM = "max_ele_m", minEleM = "min_ele_m", startEleM = "start_ele_m"
-        case downloadBytes = "download_bytes", junctions
+        case downloadBytes = "download_bytes", junctions, aka, city, state
     }
+
+    /// "Red Rock-Secret Mountain Wilderness · Sedona, AZ" for list rows.
+    public var placeLine: String { [place, cityState].filter { !$0.isEmpty }.joined(separator: " · ") }
+
+    /// "Sedona, AZ", or "" when unknown.
+    public var cityState: String { [city ?? "", state ?? ""].filter { !$0.isEmpty }.joined(separator: ", ") }
 
     /// Where the trail sits, for list rows: park name or nothing.
     public var place: String {
@@ -117,9 +128,12 @@ public struct Park: Codable, Identifiable, Hashable, Sendable {
     public var outline: GeoJSONPolygonish
     public var trailIds: [String]
     public var downloadBytes: Int?
+    public var city: String? = nil
+    public var state: String? = nil
+    public var cityState: String { [city ?? "", state ?? ""].filter { !$0.isEmpty }.joined(separator: ", ") }
 
     enum CodingKeys: String, CodingKey {
-        case id, name, designation, website, bbox, outline
+        case id, name, designation, website, bbox, outline, city, state
         case areaKm2 = "area_km2", trailIds = "trail_ids", downloadBytes = "download_bytes"
     }
 }
@@ -171,6 +185,7 @@ public struct RegionInfo: Codable, Hashable, Sendable {
     public var id: String
     public var name: String
     public var bbox: [Double]
+    public var state: String? = nil
 }
 
 public struct RegionBundle: Codable, Sendable {
@@ -181,13 +196,21 @@ public struct RegionBundle: Codable, Sendable {
     public var parks: [Park]
     public var trailheads: [Trailhead]
     public var tiles: TileStats?
+    /// Ids of merged duplicate listings, mapped to the trail kept, so saved items still open.
+    public var aliases: [String: String]? = nil
 
     enum CodingKeys: String, CodingKey {
-        case schema, region, trails, parks, trailheads, tiles
+        case schema, region, trails, parks, trailheads, tiles, aliases
         case builtAt = "built_at"
     }
 
+    /// Decodes and fills each trail's and park's state from the region.
     public static func decode(_ data: Data) throws -> RegionBundle {
-        try JSONDecoder().decode(RegionBundle.self, from: data)
+        var b = try JSONDecoder().decode(RegionBundle.self, from: data)
+        if let st = b.region.state, !st.isEmpty {
+            for i in b.trails.indices where b.trails[i].state == nil { b.trails[i].state = st }
+            for i in b.parks.indices where b.parks[i].state == nil { b.parks[i].state = st }
+        }
+        return b
     }
 }

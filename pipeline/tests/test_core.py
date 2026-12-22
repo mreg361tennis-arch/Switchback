@@ -222,3 +222,19 @@ def test_junctions_lollipop_meets_itself():
     assert turns[200] > 60 and turns[1000] > 60, js  # right into the loop, right again onto the stem
     assert any(abs(a - 200) < 20 for a in alongs), js            # entering the loop
     assert any(abs(a - 1000) < 20 for a in alongs), js           # leaving it for the stem
+
+
+def test_dedupe_merges_misspelled_copy_but_keeps_partial_overlap():
+    from switchback_data import dedupe
+    lat = 34.88
+    k = 111_320 * math.cos(math.radians(lat))
+    line = [(-111.78 + i * 50 / k, lat + (i % 3) * 5 / 110_540) for i in range(40)]
+    a = {"id": "a", "name": "Soldier Pass Trail", "start": list(line[0]), "coords": line, "official": {"official_source": "usfs"}}
+    b = {"id": "b", "name": "Solider Pass Trail", "start": list(line[0]), "coords": [(x + 3 / k, y) for x, y in line], "official": {}}
+    spur = {"id": "c", "name": "Soldier Pass Spur", "start": list(line[0]), "coords": line[:15], "official": {}}
+    other = {"id": "d", "name": "Soldier Pass Road", "start": [-111.7, 34.9], "coords": [(-111.7, 34.9), (-111.69, 34.9)], "official": {}}
+    kept, aliases, merged = dedupe.dedupe([b, a, spur, other])
+    names = sorted(t["name"] for t in kept)
+    assert names == ["Soldier Pass Road", "Soldier Pass Spur", "Soldier Pass Trail"]
+    assert aliases == {"b": "a"}
+    assert next(t for t in kept if t["id"] == "a")["aka"] == ["Solider Pass Trail"]
