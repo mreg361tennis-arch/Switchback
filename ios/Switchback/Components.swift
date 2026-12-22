@@ -110,7 +110,8 @@ struct DownloadButton: View {
             }
         } else {
             Button(action: start) {
-                Label(estimate.map { "Download (about \(Units.bytes($0)))" } ?? "Download", systemImage: "arrow.down.circle")
+                Label(estimate.map { "Download (about \(Units.bytes($0 + OfflineManager.sharedResourceBytes)))" } ?? "Download",
+                      systemImage: "arrow.down.circle")
             }
         }
     }

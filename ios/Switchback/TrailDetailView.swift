@@ -115,15 +115,16 @@ struct ParkView: View {
                     Text(park.designation).foregroundStyle(.secondary)
                     Text("\(park.trailIds.count) trails · \(String(format: "%.0f", park.areaKm2 * 0.386102)) sq mi")
                         .font(.subheadline)
-                    if park.downloadBytes != nil {
-                        DownloadButton(kind: .park, id: park.id, estimate: park.downloadBytes) { offline.download(park: park) }
-                    } else {
-                        Text("This area is too large for one download. Download trails, or zoom in on Explore and download the area on screen.")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                    if let u = URL(string: park.website), u.scheme?.hasPrefix("http") == true {
-                        Link("Official page", destination: u)
-                    }
+                }
+                // each control in its own row, so a tap on one doesn't trigger the others
+                if park.downloadBytes != nil {
+                    DownloadButton(kind: .park, id: park.id, estimate: park.downloadBytes) { offline.download(park: park) }
+                } else {
+                    Text("This area is too large for one download. Download trails, or zoom in on Explore and download the area on screen.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                if let u = URL(string: park.website), u.scheme?.hasPrefix("http") == true {
+                    Link("Official page", destination: u)
                 }
             }
             Section("Trails") {

@@ -24,6 +24,9 @@ struct DownloadItem: Identifiable {
 
 @MainActor
 final class OfflineManager: NSObject, ObservableObject {
+    /// Map labels' fonts and icons that every download includes (about 6.4 MB, measured in the
+    /// simulator on Dec 22, 2026: Soldier Pass 7.3 MB vs 0.94 MB of tiles). Stored once on the phone.
+    nonisolated static let sharedResourceBytes = 6_400_000
     @Published private(set) var items: [DownloadItem] = []
     @Published var lastError: String?
     private var observation: NSKeyValueObservation?
@@ -117,7 +120,7 @@ final class OfflineManager: NSObject, ObservableObject {
     static func areaCheck(bounds: [Double], stats: TileStats?) -> (tiles: Int, bytes: Int, ok: Bool) {
         var tiles = 0
         for z in 10...14 { tiles += TileMath.tileCount(bbox: bounds, zoom: z) }  // base map tiles stop at zoom 14
-        let bytes = TileMath.estimateBytes(bbox: bounds, zooms: 10...15, stats: stats)
+        let bytes = TileMath.estimateBytes(bbox: bounds, zooms: 10...15, stats: stats) + sharedResourceBytes
         return (tiles, bytes, tiles <= Config.maxDownloadTiles && bytes <= Config.maxDownloadBytes)
     }
 }
