@@ -181,7 +181,7 @@ final class CoreTests: XCTestCase {
     }
 
     func testSplitAreaIntoDownloadParts() throws {
-        let view = [-111.95, 34.75, -111.55, 35.25]   // about 36 x 55 km around Sedona
+        let view = [-112.5, 34.3, -111.0, 35.6]   // about 137 x 144 km around Sedona and Flagstaff
         let whole = TileMath.estimate(bbox: view, zooms: 10...15, stats: nil)
         XCTAssertGreaterThan(whole.baseTiles, 3000)
         let parts = try XCTUnwrap(TileMath.split(bbox: view, zooms: 10...15, stats: nil, maxTiles: 3000, maxBytes: 50_000_000))
