@@ -23,7 +23,7 @@ from . import sources, tiles, trails as trails_mod
 from .elevation import TerrainSampler
 from .geo import haversine_m, line_length_m
 from .validate import validate
-from . import junctions
+from . import extras, junctions
 
 
 def log(*a):
@@ -128,6 +128,11 @@ def main(argv=None):
     log(f"trails: {len(trails)}")
     junctions.add_junctions(trails)
     log("junctions:", sum(len(t["junctions"]) for t in trails), "on", sum(1 for t in trails if t["junctions"]), "trails")
+    extras.add_landmarks(trails, od.landmarks)
+    extras.add_parking(trails, od.public_parking)
+    log(f"landmarks: {len(od.landmarks)} in OSM, {sum(len(t['landmarks']) for t in trails)} on "
+        f"{sum(1 for t in trails if t['landmarks'])} trails; parking found for "
+        f"{sum(1 for t in trails if t['parking'])} of {len(trails)} trails")
 
     by_park = {}
     for t in trails:
@@ -143,6 +148,7 @@ def main(argv=None):
     test_keys = {trails_mod.name_key(x["name"]) for x in region["test_trails"]}
     for t in trails:
         if t["key"] in test_keys:
+            log("landmarks on", t["name"], t["landmarks"], "parking", t["parking"])
             log("junctions on", t["name"], f"({t['route_type']}, {t['one_way_m']:.0f} m one way):", t["junctions"])
     errors = validate(trails, region["test_trails"])
     for t in region["test_trails"]:

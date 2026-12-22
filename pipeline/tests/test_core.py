@@ -222,3 +222,27 @@ def test_junctions_lollipop_meets_itself():
     assert turns[200] > 60 and turns[1000] > 60, js  # right into the loop, right again onto the stem
     assert any(abs(a - 200) < 20 for a in alongs), js            # entering the loop
     assert any(abs(a - 1000) < 20 for a in alongs), js           # leaving it for the stem
+
+
+def test_landmarks_and_parking():
+    from switchback_data import extras
+    # route due east 1 km at Sedona latitude
+    lat = 34.87
+    lon0 = -111.80
+    dlon = 1000 / (111_320 * math.cos(math.radians(lat)))
+    route = [(lon0, lat), (lon0 + dlon / 2, lat), (lon0 + dlon, lat)]
+    off = 50 / 110_540  # 50 m north
+    far = 600 / 110_540
+    cands = [((lon0 + dlon * 0.75, lat + off), "Overlook", "viewpoint"),
+             ((lon0 + dlon * 0.25, lat + off), None, "spring"),
+             ((lon0 + dlon * 0.5, lat + far), "Far Peak", "peak"),
+             ((lon0 + dlon * 0.252, lat + off), None, "spring")]  # duplicate spring
+    trails = [{"start": [lon0, lat], "coords": route, "_raw": route}]
+    extras.add_landmarks(trails, cands)
+    got = trails[0]["landmarks"]
+    assert [r[1] for r in got] == ["spring", "viewpoint"]
+    assert abs(got[0][0] - 250) < 5 and abs(got[1][0] - 750) < 5
+    extras.add_parking(trails, [((lon0 - 0.003, lat), "Lot A"), ((lon0 - 0.02, lat), "Lot B")])
+    assert trails[0]["parking"]["name"] == "Lot A" and 250 < trails[0]["parking"]["dist_m"] < 300
+    extras.add_parking(trails, [((lon0 - 0.02, lat), "Lot B")])
+    assert trails[0]["parking"] is None
