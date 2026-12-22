@@ -45,6 +45,25 @@ public struct ProfilePoint: Codable, Hashable, Sendable {
     }
 }
 
+/// Where another trail meets the route: metres along the route (one way), the turn the route takes
+/// there in degrees (+ is right), and the other trails' names. Stored as [along, turn, "names"].
+public struct Junction: Codable, Hashable, Sendable {
+    public var along: Double
+    public var turn: Double
+    public var names: String
+    public init(along: Double, turn: Double, names: String) { self.along = along; self.turn = turn; self.names = names }
+    public init(from decoder: Decoder) throws {
+        var c = try decoder.unkeyedContainer()
+        along = try c.decode(Double.self)
+        turn = try c.decode(Double.self)
+        names = try c.decode(String.self)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.unkeyedContainer()
+        try c.encode(along); try c.encode(turn); try c.encode(names)
+    }
+}
+
 public struct Trail: Codable, Identifiable, Hashable, Sendable {
     public var id: String
     public var name: String
@@ -71,13 +90,14 @@ public struct Trail: Codable, Identifiable, Hashable, Sendable {
     public var profile: [ProfilePoint]
     public var bbox: [Double]
     public var downloadBytes: Int?
+    public var junctions: [Junction]? = nil
 
     enum CodingKeys: String, CodingKey {
         case id, name, subtitle, source, areas, locality, start, coords, display, profile, bbox, difficulty, minutes
         case parkId = "park_id", parkName = "park_name", routeKind = "route_kind"
         case lengthM = "length_m", oneWayM = "one_way_m", gainM = "gain_m", lossM = "loss_m"
         case routeType = "route_type", maxEleM = "max_ele_m", minEleM = "min_ele_m", startEleM = "start_ele_m"
-        case downloadBytes = "download_bytes"
+        case downloadBytes = "download_bytes", junctions
     }
 
     /// Where the trail sits, for list rows: park name or nothing.

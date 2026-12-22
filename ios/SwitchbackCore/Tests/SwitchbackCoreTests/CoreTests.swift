@@ -201,6 +201,22 @@ final class CoreTests: XCTestCase {
                                       maxTiles: 3000, maxBytes: 50_000_000)?.count, 1)
     }
 
+    func testTurnCuesInWalkingOrder() {
+        var t = makeTrail([P(0, 0), P(1000, 0)], type: .outAndBack)
+        t.junctions = [Junction(along: 300, turn: -30, names: "Brins Mesa Trail"), Junction(along: 600, turn: 90, names: "")]
+        let cues = TurnCues.build(for: t)
+        XCTAssertEqual(cues.map(\.kind), [.slightLeft, .right, .turnAround, .left, .slightRight, .finish])
+        XCTAssertEqual(cues.map { Int($0.along.rounded()) }, [300, 600, 1000, 1400, 1700, 2000])
+        XCTAssertEqual(cues[0].spoken(distance: 91.44), "In 300 ft, keep left on Test Trail")
+        XCTAssertEqual(cues[0].spoken(distance: 10), "Keep left on Test Trail")
+        XCTAssertEqual(TurnCues.next(cues, after: 0)?.along, 300)
+        XCTAssertEqual(TurnCues.next(cues, after: 305)?.along, 300)   // just passed: still shown briefly
+        XCTAssertEqual(TurnCues.next(cues, after: 320)?.along, 600)
+        let loop = makeTrail([P(0, 0), P(500, 0), P(500, 500), P(0, 0)], type: .loop)
+        XCTAssertEqual(TurnCues.build(for: loop).map(\.kind), [.finish])
+        XCTAssertEqual(Units.shortDistance(1000), "0.6 mi")
+    }
+
     func testDecodeBundle() throws {
         let json = """
         {"schema":1,"region":{"id":"r","name":"R","bbox":[0,0,1,1]},"built_at":"2026-12-22T00:00:00Z",
@@ -208,7 +224,7 @@ final class CoreTests: XCTestCase {
            "areas":["Walnut Canyon"],"start":[-111.5,35.1],"route_kind":"lollipop","length_m":1500,"one_way_m":1500,
            "gain_m":60,"difficulty":"easy","minutes":35,"route_type":"loop","loss_m":60,"max_ele_m":2040,"min_ele_m":1980,
            "start_ele_m":2040,"coords":[[-111.5,35.1],[-111.49,35.1]],"display":[[[-111.5,35.1],[-111.49,35.1]]],
-           "profile":[[0,2040],[1500,2040]],"bbox":[-111.5,35.1,-111.49,35.1],"download_bytes":1234}],
+           "profile":[[0,2040],[1500,2040]],"bbox":[-111.5,35.1,-111.49,35.1],"download_bytes":1234,"junctions":[[250.5,-32,"Rim Trail"]]}],
          "parks":[{"id":"p","name":"Walnut Canyon","designation":"National Monument","protect_class":"3","website":"",
            "bbox":[0,0,1,1],"area_km2":14.5,"outline":{"type":"Polygon","coordinates":[[[0,0],[1,0],[1,1],[0,0]]]},
            "trail_ids":["a"],"download_bytes":null}],
@@ -218,5 +234,6 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(b.trails.first?.routeType, .loop)
         XCTAssertEqual(b.parks.first?.outline.polygons.first?.first?.count, 4)
         XCTAssertNil(b.parks.first?.downloadBytes)
+        XCTAssertEqual(b.trails.first?.junctions?.first?.names, "Rim Trail")
     }
 }

@@ -141,3 +141,86 @@ public struct NavigationEngine: Sendable {
         return false
     }
 }
+
+
+/// One turn-by-turn prompt, in walking order along the whole hike.
+public struct TurnCue: Equatable, Sendable {
+    public enum Kind: Equatable, Sendable {
+        case straight, slightLeft, slightRight, left, right, sharpLeft, sharpRight, turnAround, finish
+    }
+    public var along: Double      // metres from the start of the hike
+    public var kind: Kind
+    public var others: String     // other trails at this junction
+    public var trailName: String
+
+    public static func kind(forTurn t: Double) -> Kind {
+        let a = abs(t)
+        if a < 20 { return .straight }
+        if a < 45 { return t < 0 ? .slightLeft : .slightRight }
+        if a < 135 { return t < 0 ? .left : .right }
+        return t < 0 ? .sharpLeft : .sharpRight
+    }
+
+    /// The action in words, e.g. "Keep left on Soldier Pass Trail".
+    public var instruction: String {
+        switch kind {
+        case .straight: return "Continue straight on \(trailName)"
+        case .slightLeft: return "Keep left on \(trailName)"
+        case .slightRight: return "Keep right on \(trailName)"
+        case .left: return "Turn left on \(trailName)"
+        case .right: return "Turn right on \(trailName)"
+        case .sharpLeft: return "Sharp left on \(trailName)"
+        case .sharpRight: return "Sharp right on \(trailName)"
+        case .turnAround: return "Turn around and head back"
+        case .finish: return "Arrive at the trailhead"
+        }
+    }
+
+    /// SF Symbol for the panel's arrow.
+    public var symbol: String {
+        switch kind {
+        case .straight: return "arrow.up"
+        case .slightLeft: return "arrow.up.left"
+        case .slightRight: return "arrow.up.right"
+        case .left: return "arrow.turn.up.left"
+        case .right: return "arrow.turn.up.right"
+        case .sharpLeft: return "arrow.uturn.left"
+        case .sharpRight: return "arrow.uturn.right"
+        case .turnAround: return "arrow.uturn.down"
+        case .finish: return "flag.checkered"
+        }
+    }
+
+    /// "In 300 ft, keep left on Soldier Pass Trail".
+    public func spoken(distance: Double) -> String {
+        let i = instruction
+        let lower = i.prefix(1).lowercased() + i.dropFirst()
+        if distance < 25 { return i }
+        return "In \(Units.shortDistance(distance)), \(lower)"
+    }
+}
+
+public enum TurnCues {
+    /// Cues for the whole hike in walking order. Out-and-back hikes get a turnaround at the far end
+    /// and the junctions again on the way back, with left and right swapped.
+    public static func build(for trail: Trail) -> [TurnCue] {
+        let js = (trail.junctions ?? []).sorted { $0.along < $1.along }
+        var cues = js.map { TurnCue(along: $0.along, kind: TurnCue.kind(forTurn: $0.turn), others: $0.names, trailName: trail.name) }
+        if trail.routeType == .outAndBack {
+            let L = trail.oneWayM
+            cues.append(TurnCue(along: L, kind: .turnAround, others: "", trailName: trail.name))
+            for j in js.reversed() {
+                cues.append(TurnCue(along: 2 * L - j.along, kind: TurnCue.kind(forTurn: -j.turn), others: j.names, trailName: trail.name))
+            }
+            cues.append(TurnCue(along: 2 * L, kind: .finish, others: "", trailName: trail.name))
+        } else {
+            cues.append(TurnCue(along: trail.oneWayM, kind: .finish, others: "", trailName: trail.name))
+        }
+        return cues
+    }
+
+    /// The next cue ahead of `along`, skipping ones already passed (with a little slack for GPS).
+    public static func next(_ cues: [TurnCue], after along: Double, slack: Double = 10) -> TurnCue? {
+        cues.first { $0.along > along - slack }
+    }
+}
