@@ -189,3 +189,36 @@ def test_steep_short_trail_is_not_easy_and_tobler_time():
     assert 20 < s["minutes"] < 40, s
     # flat 5 km at Tobler's ~5 km/h on the flat
     assert abs(tobler_minutes([0, 5000], [100, 100]) - 59.6) < 1
+
+
+def _ll(points_m, lat0=35.0, lon0=-111.8):
+    kx = 111_320.0 * math.cos(math.radians(lat0)); ky = 110_540.0
+    return [(lon0 + x / kx, lat0 + y / ky) for x, y in points_m]
+
+
+def test_junctions_turns_and_names():
+    from switchback_data import junctions as jn
+    proj = jn.Projector(35.0)
+    # route goes east 250 m, then turns north (left) for 250 m; Rim Trail carries on east
+    route = _ll([(0, 0), (250, 0), (250, 250)])
+    rim = proj(_ll([(250, 0), (500, 0)]))
+    # Tea Cup Trail crosses the northbound leg at y=150
+    tea = proj(_ll([(150, 150), (350, 150)]))
+    js = jn.junctions_for(route, [("Rim Trail", rim), ("Tea Cup Trail", tea)], proj)
+    assert len(js) == 2, js
+    (a1, t1, n1), (a2, t2, n2) = js
+    assert abs(a1 - 250) < 15 and t1 < -60 and n1 == "Rim Trail"
+    assert abs(a2 - 400) < 15 and abs(t2) < 20 and n2 == "Tea Cup Trail"
+
+
+def test_junctions_lollipop_meets_itself():
+    from switchback_data import junctions as jn
+    proj = jn.Projector(35.0)
+    # 200 m stem north, then a square loop of 4 x 200 m, then back down the stem
+    pts = [(0, 0), (0, 200), (100, 200), (100, 400), (-100, 400), (-100, 200), (0, 200), (0, 0)]
+    js = jn.junctions_for(_ll(pts), [], proj)
+    alongs = [j[0] for j in js]
+    turns = {round(j[0], -2): j[1] for j in js}
+    assert turns[200] > 60 and turns[1000] > 60, js  # right into the loop, right again onto the stem
+    assert any(abs(a - 200) < 20 for a in alongs), js            # entering the loop
+    assert any(abs(a - 1000) < 20 for a in alongs), js           # leaving it for the stem

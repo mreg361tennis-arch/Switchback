@@ -27,7 +27,8 @@ def main(out, site, bboxes_json):
     layers = []
     for l in style["layers"]:
         if l.get("type") == "fill-extrusion":
-            continue  # no 3D buildings on a hiking map
+            # 3D buildings stay in the style but start hidden; the app has a switch for them
+            l.setdefault("layout", {})["visibility"] = "none"
         paint = l.setdefault("paint", {})
         for key, vals in RECOLOR.items():
             if l["id"] == key:
@@ -80,6 +81,22 @@ def main(out, site, bboxes_json):
     style["layers"] = layers
     style["name"] = "Switchback Outdoors (based on OpenFreeMap Liberty)"
     json.dump(style, open(out, "w"), separators=(",", ":"))
+    # Download packs: the base map, terrain shading and contours as separate styles, so each can be
+    # downloaded or deleted on its own. The map itself always shows style.json; offline it finds the
+    # same tiles by address in whichever packs are on the phone.
+    import copy, os
+    d = os.path.dirname(out) or "."
+    base = copy.deepcopy(style)
+    base["sources"] = {k: v for k, v in base["sources"].items() if k not in ("terrain", "contours")}
+    base["layers"] = [l for l in base["layers"] if l.get("source") not in ("terrain", "contours")]
+    base["name"] = "Switchback download: base map"
+    json.dump(base, open(os.path.join(d, "style-base.json"), "w"), separators=(",", ":"))
+    for key, lays in (("terrain", [hillshade]), ("contours", [contour, label])):
+        part = {"version": 8, "name": f"Switchback download: {key}", "sources": {key: style["sources"][key]},
+                "layers": lays}
+        if key == "contours":
+            part["glyphs"] = style.get("glyphs")
+        json.dump(part, open(os.path.join(d, f"style-{key}.json"), "w"), separators=(",", ":"))
     print(f"style: {len(layers)} layers; sources: {list(style['sources'])}; font {font}; "
           f"glyphs {style.get('glyphs')}; sprite {style.get('sprite')}")
     print("layer ids:", [l["id"] for l in layers][:80])

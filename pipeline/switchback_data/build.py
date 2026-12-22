@@ -23,6 +23,7 @@ from . import sources, tiles, trails as trails_mod
 from .elevation import TerrainSampler
 from .geo import haversine_m, line_length_m
 from .validate import validate
+from . import junctions
 
 
 def log(*a):
@@ -125,6 +126,8 @@ def main(argv=None):
     trails = [t for t in trails if bbox[0] <= t["start"][0] <= bbox[2] and bbox[1] <= t["start"][1] <= bbox[3]]
     trails.sort(key=lambda t: t["name"])
     log(f"trails: {len(trails)}")
+    junctions.add_junctions(trails)
+    log("junctions:", sum(len(t["junctions"]) for t in trails), "on", sum(1 for t in trails if t["junctions"]), "trails")
 
     by_park = {}
     for t in trails:
@@ -137,6 +140,10 @@ def main(argv=None):
     trailheads = [{"name": n, "coord": [round(c[0], 6), round(c[1], 6)]} for c, n in od.trailheads
                   if bbox[0] <= c[0] <= bbox[2] and bbox[1] <= c[1] <= bbox[3]]
 
+    test_keys = {trails_mod.name_key(x["name"]) for x in region["test_trails"]}
+    for t in trails:
+        if t["key"] in test_keys:
+            log("junctions on", t["name"], f"({t['route_type']}, {t['one_way_m']:.0f} m one way):", t["junctions"])
     errors = validate(trails, region["test_trails"])
     for t in region["test_trails"]:
         log("test trail:", t["name"], "->", next((f"{x['name']}: {x['length_m']/1609.344:.2f} mi ({x['length_m']:.0f} m), "

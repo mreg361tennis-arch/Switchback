@@ -31,6 +31,41 @@ struct RecordedHike: Codable, Identifiable, Hashable {
     var lossM: Double
     var path: [LonLat]
     var offRouteAlerts: Int? = nil
+    /// Battery level (0 to 1) when the hike started and finished, to check real drain after a walk.
+    var batteryStart: Float? = nil
+    var batteryEnd: Float? = nil
+}
+
+enum PinKind: String, Codable, CaseIterable {
+    case car, water, steep, photo, note
+    var symbol: String {
+        switch self {
+        case .car: return "car.fill"
+        case .water: return "drop.fill"
+        case .steep: return "exclamationmark.triangle.fill"
+        case .photo: return "camera.fill"
+        case .note: return "note.text"
+        }
+    }
+    var label: String {
+        switch self {
+        case .car: return "Car parked here"
+        case .water: return "Water"
+        case .steep: return "Steep spot"
+        case .photo: return "Photo spot"
+        case .note: return "Note"
+        }
+    }
+}
+
+/// A pin dropped during a hike. Kept on the phone and shown on every map, online or off.
+struct UserPin: Codable, Identifiable, Hashable {
+    var id = UUID()
+    var kind: PinKind
+    var note: String
+    var coord: LonLat
+    var created: Date
+    var trailId: String?
 }
 
 @MainActor
@@ -43,6 +78,7 @@ final class DataStore: ObservableObject {
     @Published private(set) var status: String = "Loading trails…"
     @Published var savedIds: Set<String> = [] { didSet { saveSaved() } }
     @Published private(set) var hikes: [RecordedHike] = []
+    @Published private(set) var pins: [UserPin] = []
     /// Trails opened most recently, newest first (at most 30).
     @Published private(set) var recentIds: [String] = []
 
@@ -59,6 +95,7 @@ final class DataStore: ObservableObject {
     init() {
         savedIds = Set(UserDefaults.standard.stringArray(forKey: "savedTrailIds") ?? [])
         recentIds = UserDefaults.standard.stringArray(forKey: "recentTrailIds") ?? []
+        if let d = try? Data(contentsOf: pinsURL), let p = try? JSONDecoder().decode([UserPin].self, from: d) { pins = p }
         loadHikes()
     }
 
@@ -137,6 +174,13 @@ final class DataStore: ObservableObject {
         }
         if changed || trails.isEmpty { loadLocal() }
     }
+
+    // MARK: pins
+
+    private var pinsURL: URL { dir.appendingPathComponent("pins.json") }
+    func addPin(_ p: UserPin) { pins.append(p); savePins() }
+    func deletePin(_ p: UserPin) { pins.removeAll { $0.id == p.id }; savePins() }
+    private func savePins() { try? JSONEncoder().encode(pins).write(to: pinsURL, options: .atomic) }
 
     // MARK: recorded hikes
 

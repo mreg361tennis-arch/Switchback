@@ -27,6 +27,13 @@ public enum Units {
         return String(format: "%d:%02d:%02d", s / 3600, (s % 3600) / 60, s % 60)
     }
 
+    /// Short distances for turn prompts: feet under a tenth of a mile, rounded to 50 ft; miles beyond.
+    public static func shortDistance(_ m: Double) -> String {
+        let ft = m * feetPerMeter
+        if ft < 528 { return "\(max(50, Int((ft / 50).rounded()) * 50)) ft" }
+        return String(format: "%.1f mi", m / metersPerMile)
+    }
+
     public static func bytes(_ b: Int) -> String {
         let f = ByteCountFormatter()
         f.countStyle = .file

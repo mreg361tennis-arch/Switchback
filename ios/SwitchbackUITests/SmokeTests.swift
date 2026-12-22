@@ -44,7 +44,11 @@ final class SmokeTests: XCTestCase {
         shot("04-trail-page-lower")
 
         let dl = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Download'")).firstMatch
-        if dl.waitForExistence(timeout: 5) { dl.tap() }
+        if dl.waitForExistence(timeout: 5) {
+            dl.tap()
+            let opt = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Map, terrain'")).firstMatch
+            if opt.waitForExistence(timeout: 5) { opt.tap() }
+        }
 
         let nav = app.buttons["navigateButton"]
         if nav.waitForExistence(timeout: 5) {
@@ -82,6 +86,8 @@ final class SmokeTests: XCTestCase {
             let dl = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Download'")).firstMatch
             if dl.waitForExistence(timeout: 10) {
                 dl.tap()
+                let opt = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Map, terrain'")).firstMatch
+                if opt.waitForExistence(timeout: 5) { opt.tap() }
                 sleep(60)
                 shot("08-walnut-canyon-download")
                 app.tabBars.buttons["Saved"].tap()

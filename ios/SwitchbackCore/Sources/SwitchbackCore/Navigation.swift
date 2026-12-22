@@ -28,10 +28,19 @@ public struct Fix: Sendable, Equatable {
     public var altitude: Double?
     public var verticalAccuracy: Double?
     public var timestamp: Date
+    /// The phone's own speed (m/s) and its accuracy; negative or nil when it has none.
+    public var speed: Double?
+    public var speedAccuracy: Double?
     public init(coord: LonLat, horizontalAccuracy: Double, altitude: Double? = nil,
-                verticalAccuracy: Double? = nil, timestamp: Date) {
+                verticalAccuracy: Double? = nil, timestamp: Date, speed: Double? = nil, speedAccuracy: Double? = nil) {
         self.coord = coord; self.horizontalAccuracy = horizontalAccuracy
         self.altitude = altitude; self.verticalAccuracy = verticalAccuracy; self.timestamp = timestamp
+        self.speed = speed; self.speedAccuracy = speedAccuracy
+    }
+    /// The phone's speed when it reports one it trusts.
+    public var reportedSpeed: Double? {
+        guard let s = speed, s >= 0, let a = speedAccuracy, a >= 0, a < 2 else { return nil }
+        return s
     }
 }
 
@@ -43,22 +52,35 @@ public struct TrackRecorder: Sendable {
     public private(set) var movingSeconds: Double = 0
     public var maxAccuracy: Double = 30
     public var maxSpeed: Double = 8   // m/s; faster jumps are GPS glitches on foot
+    /// Positions are averaged over this many seconds before measuring distance. With one reading a second,
+    /// raw GPS wander adds distance on every step; averaging removes most of it (tested on a noisy walk).
+    public static let smoothingSeconds: TimeInterval = 5
+    private var recent: [Fix] = []
 
     public init() {}
 
     @discardableResult
     public mutating func add(_ fix: Fix) -> Bool {
         guard fix.horizontalAccuracy >= 0, fix.horizontalAccuracy <= maxAccuracy else { return false }
-        guard let last = path.last, let lastT = times.last else {
-            path.append(fix.coord); times.append(fix.timestamp); return true
+        if let prev = recent.last {
+            let dt = fix.timestamp.timeIntervalSince(prev.timestamp)
+            if dt > 0, Geo.distance(prev.coord, fix.coord) / dt > maxSpeed { return false }   // a jump
         }
-        let d = Geo.distance(last, fix.coord)
+        recent.append(fix)
+        recent.removeAll { fix.timestamp.timeIntervalSince($0.timestamp) >= Self.smoothingSeconds || $0.timestamp > fix.timestamp }
+        let n = Double(recent.count)
+        let c = LonLat(recent.map(\.coord.lon).reduce(0, +) / n, recent.map(\.coord.lat).reduce(0, +) / n)
+        guard let last = path.last, let lastT = times.last else {
+            path.append(c); times.append(fix.timestamp); return true
+        }
+        let d = Geo.distance(last, c)
         let dt = fix.timestamp.timeIntervalSince(lastT)
         if d < max(4, fix.horizontalAccuracy * 0.4) { return false }
-        if dt > 0, d / dt > maxSpeed { return false }
+        // standing still: the phone says it isn't moving, so a short jump is GPS wander, not distance
+        if let s = fix.reportedSpeed, s < SpeedMeter.stoppedBelow, d < max(10, fix.horizontalAccuracy * 2) { return false }
         distance += d
         if dt > 0, dt < 120, d / dt > 0.3 { movingSeconds += dt }
-        path.append(fix.coord)
+        path.append(c)
         times.append(fix.timestamp)
         return true
     }
@@ -121,11 +143,16 @@ public struct NavigationEngine: Sendable {
         guard fix.horizontalAccuracy >= 0, fix.horizontalAccuracy <= 50 else { return false }
         let d = anyTrailLine.map { $0.project(fix.coord).distanceFromLine }.min() ?? .infinity
         distanceFromTrail = d
-        let proj = started ? route.project(fix.coord, near: along, window: 500) : route.project(fix.coord)
-        if proj.distanceFromLine < offRouteMeters * 2 || !started {
-            along = started ? max(along - 50, proj.along) : proj.along
+        // Position on the route is tracked apart from distance walked: joining the trail partway, or coming
+        // back to it after a detour further along, puts you where you are, not where the walk began.
+        let global = route.project(fix.coord)
+        if !started {
+            if global.distanceFromLine < offRouteMeters * 2 { along = global.along; started = true }
+        } else {
+            var proj = route.project(fix.coord, near: along, window: 500)
+            if proj.distanceFromLine > 60, global.distanceFromLine < 30, global.along > along - 200 { proj = global }
+            if proj.distanceFromLine < offRouteMeters * 2 { along = max(along - 50, proj.along) }
         }
-        started = true
         switch status {
         case .notStarted, .onRoute:
             if d > offRouteMeters {
@@ -139,5 +166,88 @@ public struct NavigationEngine: Sendable {
             if d < backOnRouteMeters { status = .onRoute; offCount = 0 }
         }
         return false
+    }
+}
+
+
+/// One turn-by-turn prompt, in walking order along the whole hike.
+public struct TurnCue: Equatable, Sendable {
+    public enum Kind: Equatable, Sendable {
+        case straight, slightLeft, slightRight, left, right, sharpLeft, sharpRight, turnAround, finish
+    }
+    public var along: Double      // metres from the start of the hike
+    public var kind: Kind
+    public var others: String     // other trails at this junction
+    public var trailName: String
+
+    public static func kind(forTurn t: Double) -> Kind {
+        let a = abs(t)
+        if a < 20 { return .straight }
+        if a < 45 { return t < 0 ? .slightLeft : .slightRight }
+        if a < 135 { return t < 0 ? .left : .right }
+        return t < 0 ? .sharpLeft : .sharpRight
+    }
+
+    /// The action in words, e.g. "Keep left on Soldier Pass Trail".
+    public var instruction: String {
+        switch kind {
+        case .straight: return "Continue straight on \(trailName)"
+        case .slightLeft: return "Keep left on \(trailName)"
+        case .slightRight: return "Keep right on \(trailName)"
+        case .left: return "Turn left on \(trailName)"
+        case .right: return "Turn right on \(trailName)"
+        case .sharpLeft: return "Sharp left on \(trailName)"
+        case .sharpRight: return "Sharp right on \(trailName)"
+        case .turnAround: return "Turn around and head back"
+        case .finish: return "Arrive at the trailhead"
+        }
+    }
+
+    /// SF Symbol for the panel's arrow.
+    public var symbol: String {
+        switch kind {
+        case .straight: return "arrow.up"
+        case .slightLeft: return "arrow.up.left"
+        case .slightRight: return "arrow.up.right"
+        case .left: return "arrow.turn.up.left"
+        case .right: return "arrow.turn.up.right"
+        case .sharpLeft: return "arrow.uturn.left"
+        case .sharpRight: return "arrow.uturn.right"
+        case .turnAround: return "arrow.uturn.down"
+        case .finish: return "flag.checkered"
+        }
+    }
+
+    /// "In 300 ft, keep left on Soldier Pass Trail".
+    public func spoken(distance: Double) -> String {
+        let i = instruction
+        let lower = i.prefix(1).lowercased() + i.dropFirst()
+        if distance < 25 { return i }
+        return "In \(Units.shortDistance(distance)), \(lower)"
+    }
+}
+
+public enum TurnCues {
+    /// Cues for the whole hike in walking order. Out-and-back hikes get a turnaround at the far end
+    /// and the junctions again on the way back, with left and right swapped.
+    public static func build(for trail: Trail) -> [TurnCue] {
+        let js = (trail.junctions ?? []).sorted { $0.along < $1.along }
+        var cues = js.map { TurnCue(along: $0.along, kind: TurnCue.kind(forTurn: $0.turn), others: $0.names, trailName: trail.name) }
+        if trail.routeType == .outAndBack {
+            let L = trail.oneWayM
+            cues.append(TurnCue(along: L, kind: .turnAround, others: "", trailName: trail.name))
+            for j in js.reversed() {
+                cues.append(TurnCue(along: 2 * L - j.along, kind: TurnCue.kind(forTurn: -j.turn), others: j.names, trailName: trail.name))
+            }
+            cues.append(TurnCue(along: 2 * L, kind: .finish, others: "", trailName: trail.name))
+        } else {
+            cues.append(TurnCue(along: trail.oneWayM, kind: .finish, others: "", trailName: trail.name))
+        }
+        return cues
+    }
+
+    /// The next cue ahead of `along`, skipping ones already passed (with a little slack for GPS).
+    public static func next(_ cues: [TurnCue], after along: Double, slack: Double = 10) -> TurnCue? {
+        cues.first { $0.along > along - slack }
     }
 }

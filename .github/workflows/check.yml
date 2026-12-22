@@ -1,0 +1,34 @@
+name: Compile check (work in progress)
+
+on:
+  push:
+    branches-ignore: [main, ci-screens, ci-data]
+  workflow_dispatch:
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pick Xcode
+        run: |
+          X=$(ls -d /Applications/Xcode_*.app | grep -v -i beta | sort -V | tail -1)
+          sudo xcode-select -s "$X"
+      - name: Core unit tests
+        working-directory: ios/SwitchbackCore
+        run: swift test 2>&1 | tail -30
+      - name: Compile the app and the widget for the simulator
+        working-directory: ios
+        run: |
+          brew list xcodegen >/dev/null 2>&1 || brew install xcodegen >/dev/null
+          mkdir -p Switchback/Resources/Bundled
+          xcodegen generate
+          set -o pipefail
+          xcodebuild build-for-testing -project Switchback.xcodeproj -scheme Switchback -derivedDataPath build-sim \
+            -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO 2>&1 \
+            | grep -E "error:|warning: .*(Sendable|deprecated)|BUILD|TEST BUILD" | head -80

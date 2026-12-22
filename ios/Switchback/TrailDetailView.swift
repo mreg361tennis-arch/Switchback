@@ -7,11 +7,14 @@ struct TrailDetailView: View {
     @EnvironmentObject var app: AppState
     var trail: Trail
     @State private var gpxURL: URL?
+    @State private var scrub: Double?
+    @AppStorage("layer3DBuildings") private var buildings3D = false
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                TrailMap(mode: .detail, focus: trail, showsUser: true, cameraBounds: trail.bbox)
+                TrailMap(mode: .detail, focus: trail, showsUser: true, cameraBounds: trail.bbox,
+                         pins: store.pins, marker: scrub.map { Polyline(trail.coords).point(at: $0) }, buildings3D: buildings3D)
                     .frame(height: 240)
                     .clipShape(RoundedRectangle(cornerRadius: 14))
 
@@ -46,7 +49,17 @@ struct TrailDetailView: View {
 
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Elevation").font(.headline)
-                    ElevationChart(profile: trail.profile).frame(height: 160)
+                    NavElevationChart(profile: trail.profile, onScrub: { scrub = $0 }).frame(height: 160)
+                        .accessibilityIdentifier("trailElevationChart")
+                    Group {
+                        if let d = scrub, let e = ProfileMath.elevation(trail.profile, at: d) {
+                            let g = ProfileMath.grade(trail.profile, at: d) * 100
+                            Text("\(Units.miles(d)) · \(Units.feet(e)) · \(String(format: "%+.0f", g))% grade")
+                        } else {
+                            Text("Drag along the chart to see a spot on the map.")
+                        }
+                    }
+                    .font(.caption).foregroundStyle(.secondary)
                     if trail.routeType == .outAndBack { Text("Shown one way.").font(.caption).foregroundStyle(.secondary) }
                 }
 
@@ -65,7 +78,7 @@ struct TrailDetailView: View {
                     }
                     .buttonStyle(.bordered)
                 }
-                DownloadButton(kind: .trail, id: trail.id, estimate: trail.downloadBytes) { offline.download(trail: trail) }
+                DownloadButton(kind: .trail, id: trail.id, estimate: trail.downloadBytes, bbox: trail.bbox) { offline.download(.trail(trail), layers: $0) }
                     .accessibilityIdentifier("downloadTrailButton")
                 if let url = gpxURL {
                     ShareLink(item: url) { Label("Export GPX", systemImage: "square.and.arrow.up") }
@@ -119,7 +132,7 @@ struct ParkView: View {
                 }
                 // each control in its own row, so a tap on one doesn't trigger the others
                 if park.downloadBytes != nil {
-                    DownloadButton(kind: .park, id: park.id, estimate: park.downloadBytes) { offline.download(park: park) }
+                    DownloadButton(kind: .park, id: park.id, estimate: park.downloadBytes, bbox: park.bbox) { offline.download(.park(park), layers: $0) }
                 } else {
                     Text("This park is too large for one download. On Explore, draw a box around it and the app splits it into parts.")
                         .font(.caption).foregroundStyle(.secondary)

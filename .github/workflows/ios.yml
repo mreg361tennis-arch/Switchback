@@ -174,12 +174,17 @@ jobs:
           cp -R build/Build/Products/Release-iphoneos/Switchback.app Payload/
           ls Payload/Switchback.app/Frameworks || true
           zip -qry ../Switchback.ipa Payload
-          ls -la ../Switchback.ipa
+          # fallback without the Lock Screen widget, in case the signing certificate rejects the extension
+          rm -rf Payload/Switchback.app/PlugIns
+          zip -qry ../Switchback-no-widget.ipa Payload
+          ls -la ../Switchback.ipa ../Switchback-no-widget.ipa
 
       - uses: actions/upload-artifact@v4
         with:
           name: Switchback-ipa
-          path: Switchback.ipa
+          path: |
+            Switchback.ipa
+            Switchback-no-widget.ipa
 
       - name: Publish the IPA as the app-latest release
         if: steps.uitest.outcome == 'success'
@@ -187,8 +192,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release delete app-latest -y --cleanup-tag 2>/dev/null || true
-          gh release create app-latest Switchback.ipa --title "Switchback (latest build)" \
-            --notes "Unsigned build of ${GITHUB_SHA::7}, $(date -u +%Y-%m-%d). Sign and install it with Feather." --latest
+          V=$(grep -m1 MARKETING_VERSION ios/project.yml | sed 's/.*"\(.*\)".*/\1/')
+          FILES="Switchback.ipa"; [ -f Switchback-no-widget.ipa ] && FILES="$FILES Switchback-no-widget.ipa"
+          gh release create app-latest $FILES --title "Switchback $V (latest build)" \
+            --notes "Unsigned build of ${GITHUB_SHA::7} (version $V), $(date -u +%Y-%m-%d). Sign and install Switchback.ipa with Feather. If the Lock Screen widget stops it installing, use Switchback-no-widget.ipa." --latest
+          # keep each version installable later
+          gh release delete "v$V" -y --cleanup-tag 2>/dev/null || true
+          gh release create "v$V" $FILES --title "Switchback $V" --notes "Build ${GITHUB_SHA::7}, $(date -u +%Y-%m-%d)." --latest=false || true
 
       - name: Fail if the UI test failed
         if: steps.uitest.outcome == 'failure'

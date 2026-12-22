@@ -84,8 +84,8 @@ struct SavedView: View {
                 Spacer()
             }
             .padding(.horizontal, 20).padding(.vertical, 14)
-            let items = offline.items.filter { $0.info.kind == kind }
-            if items.isEmpty { empty } else { list(items) }
+            let groups = offline.groups.filter { $0.kind == kind }
+            if groups.isEmpty { empty } else { list(groups) }
         }
     }
 
@@ -104,36 +104,68 @@ struct SavedView: View {
         }
     }
 
-    private func list(_ items: [DownloadItem]) -> some View {
+    private func list(_ groups: [DownloadGroup]) -> some View {
         List {
-            ForEach(items) { item in
+            ForEach(groups) { g in
                 HStack(spacing: 12) {
-                    thumb(item).frame(width: 56, height: 56)
+                    thumb(g).frame(width: 56, height: 56)
                         .background(TrailShape.background, in: RoundedRectangle(cornerRadius: 10))
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(item.info.name).lineLimit(2)
-                        Text(item.isComplete ? Units.bytes(Int(item.bytes))
-                             : "Downloading \(Int(item.fraction * 100))% · \(Units.bytes(Int(item.bytes)))")
+                        Text(g.name).lineLimit(2)
+                        Text(g.isComplete ? Units.bytes(Int(g.bytes))
+                             : "Downloading \(Int(g.fraction * 100))% · \(Units.bytes(Int(g.bytes)))")
                             .font(.caption).foregroundStyle(.secondary)
+                        Text(partsLine(g)).font(.caption2).foregroundStyle(.secondary)
                     }
                     Spacer()
-                    Button(role: .destructive) { offline.delete(item) } label: { Image(systemName: "trash") }
-                        .buttonStyle(.borderless)
-                        .accessibilityLabel("Delete \(item.info.name)")
+                    Menu {
+                        if !g.isLegacy {
+                            ForEach([DownloadInfo.Layer.terrain, .contours], id: \.self) { l in
+                                if let p = g.part(l) {
+                                    Button(role: .destructive) { offline.delete(p) } label: {
+                                        Label("Remove \(l.label.lowercased()) (\(Units.bytes(Int(p.bytes))))", systemImage: "minus.circle")
+                                    }
+                                } else if let shape = shape(g) {
+                                    Button { offline.download(shape, layers: [l]) } label: { Label("Add \(l.label.lowercased())", systemImage: "plus.circle") }
+                                }
+                            }
+                        }
+                        Button(role: .destructive) { offline.delete(g) } label: { Label("Delete download", systemImage: "trash") }
+                    } label: {
+                        Image(systemName: "ellipsis.circle").font(.title3)
+                    }
+                    .accessibilityLabel("Options for \(g.name)")
+                    .accessibilityIdentifier("downloadOptions-\(g.name)")
                 }
                 .listRowBackground(Color.clear)
             }
-            .onDelete { idx in for i in idx { offline.delete(items[i]) } }
+            .onDelete { idx in for i in idx { offline.delete(groups[i]) } }
             Section { footer }.listRowBackground(Color.clear)
         }
         .listStyle(.plain)
     }
 
-    @ViewBuilder private func thumb(_ item: DownloadItem) -> some View {
-        switch item.info.kind {
-        case .trail: TrailShape(coords: store.trail(item.info.id)?.coords ?? [])
-        case .park: TrailShape(coords: store.park(item.info.id)?.outline.polygons.first?.first ?? [])
-        case .area: Image(systemName: "square.dashed").font(.title2).foregroundStyle(Color.brand)
+    private func partsLine(_ g: DownloadGroup) -> String {
+        if g.isLegacy { return "Map, terrain shading and contours" }
+        return DownloadInfo.Layer.allCases.compactMap { l in g.part(l).map { "\(l.label) \(Units.bytes(Int($0.bytes)))" } }.joined(separator: " · ")
+    }
+
+    private func shape(_ g: DownloadGroup) -> DownloadShape? {
+        switch g.kind {
+        case .trail: return store.trail(g.id).map { .trail($0) }
+        case .park: return store.park(g.id).map { .park($0) }
+        case .area:
+            let v = g.id.split(separator: ",").compactMap { Double($0) }
+            return v.count == 4 ? .area(v) : nil
+        case .style: return nil
+        }
+    }
+
+    @ViewBuilder private func thumb(_ g: DownloadGroup) -> some View {
+        switch g.kind {
+        case .trail: TrailShape(coords: store.trail(g.id)?.coords ?? [])
+        case .park: TrailShape(coords: store.park(g.id)?.outline.polygons.first?.first ?? [])
+        default: Image(systemName: "square.dashed").font(.title2).foregroundStyle(Color.brand)
         }
     }
 
@@ -239,6 +271,11 @@ struct ActivityView: View {
                             }.font(.caption)
                             if let n = h.offRouteAlerts, n > 0 {
                                 Text("\(n) off-route alert\(n == 1 ? "" : "s")").font(.caption).foregroundStyle(.orange)
+                            }
+                            if let a = h.batteryStart, let b = h.batteryEnd {
+                                let hours = max(h.end.timeIntervalSince(h.start) / 3600, 0.01)
+                                Text("Battery \(Int((a * 100).rounded()))% → \(Int((b * 100).rounded()))% (\(String(format: "%.0f", Double(a - b) * 100 / hours))% an hour)")
+                                    .font(.caption).foregroundStyle(.secondary)
                             }
                         }
                         .accessibilityElement(children: .combine)

@@ -453,11 +453,15 @@ struct CompareReviewsView: View {
 
 struct SettingsView: View {
     @AppStorage("reviewLoading") private var loadingMode = ReviewLoading.automatic.rawValue
+    @AppStorage("downloadExtras") private var downloadExtras = true
     @State private var keyField = ""
     @State private var masked = KeyStore.masked
 
     var body: some View {
         Form {
+            Section {
+                Toggle("Terrain shading and contours in quick downloads", isOn: $downloadExtras)
+            } footer: { Text("Used by the download button on trail cards. Trail and park pages ask each time.") }
             Section {
                 Picker("Load reviews", selection: $loadingMode) {
                     ForEach(ReviewLoading.allCases) { Text($0.rawValue).tag($0.rawValue) }
