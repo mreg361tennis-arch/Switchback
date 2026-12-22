@@ -69,6 +69,25 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(nav.distanceLeft, 600, accuracy: 10)
     }
 
+    func testJoiningPartwayTracksRoutePositionNotDistanceWalked() {
+        let trail = makeTrail([P(0, 0), P(1000, 0)], type: .outAndBack)
+        var nav = NavigationEngine(trail: trail)
+        let t0 = Date()
+        // started in the car park 500 m away: no position on the route yet
+        nav.update(Fix(coord: P(500, 500), horizontalAccuracy: 5, timestamp: t0))
+        XCTAssertEqual(nav.along, 0)
+        // reaches the trail 700 m in
+        nav.update(Fix(coord: P(700, 2), horizontalAccuracy: 5, timestamp: t0 + 600))
+        XCTAssertEqual(nav.along, 700, accuracy: 5)
+        XCTAssertEqual(nav.distanceLeft, 1300, accuracy: 5)
+        // a detour comes back 400 m further along, beyond the search window
+        nav.update(Fix(coord: P(750, 150), horizontalAccuracy: 5, timestamp: t0 + 700))
+        nav.update(Fix(coord: P(1000, 300), horizontalAccuracy: 5, timestamp: t0 + 800))
+        nav.update(Fix(coord: P(1000, 300), horizontalAccuracy: 5, timestamp: t0 + 810))
+        nav.update(Fix(coord: P(995, 3), horizontalAccuracy: 5, timestamp: t0 + 900))
+        XCTAssertGreaterThan(nav.along, 950)
+    }
+
     func testOffRouteNeedsTwoFixesAndRecovers() {
         let trail = makeTrail([P(0, 0), P(1000, 0)], type: .outAndBack)
         var nav = NavigationEngine(trail: trail)
@@ -252,5 +271,99 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(b.parks.first?.outline.polygons.first?.first?.count, 4)
         XCTAssertNil(b.parks.first?.downloadBytes)
         XCTAssertEqual(b.trails.first?.junctions?.first?.names, "Rim Trail")
+    }
+
+    // MARK: live speed
+
+    private func simWalk(filter: Double = 0) -> [SimWalk.Reading] {
+        let route = (0...300).map { P(Double($0) * 5, sin(Double($0) / 20) * 30) }   // 1.5 km, gently winding
+        return SimWalk.filtered(SimWalk.readings(route: route, joinAlong: 300, start: Date(timeIntervalSince1970: 1_000_000)), filter: filter)
+    }
+
+    /// Replays the walk second by second and returns (phase, true speed, shown speed) for every second.
+    private func replay(_ rs: [SimWalk.Reading], all: [SimWalk.Reading], window: TimeInterval = SpeedMeter.speedWindow) -> [(Int, Double, Double?)] {
+        var m = SpeedMeter()
+        var next = 0
+        var out: [(Int, Double, Double?)] = []
+        for r in all {
+            while next < rs.count, rs[next].t <= r.t { m.add(rs[next].fix); next += 1 }
+            out.append((r.phase, r.trueSpeed, m.speed(window: window, now: r.fix.timestamp)))
+        }
+        return out
+    }
+
+    func testLiveSpeedLikeASpeedometer() {
+        let all = simWalk()
+        let rows = replay(all, all: all)
+        // steady phases with the phone's own speed: within 0.25 m/s (about 0.6 mph) nearly every second
+        for phase in [2, 6] {
+            let r = rows.filter { $0.0 == phase }.dropFirst(4)
+            let ok = r.filter { abs(($0.2 ?? -9) - $0.1) <= 0.25 }.count
+            XCTAssertGreaterThanOrEqual(Double(ok) / Double(r.count), 0.95, "phase \(phase)")
+        }
+        // responds fast: within 4 s of speeding up from 0.8 to 1.6 m/s it reads over 1.3
+        let up = rows.firstIndex { $0.0 == 2 }!
+        XCTAssertGreaterThan(rows[up + 4].2 ?? 0, 1.3)
+        // standing still shows a dash within 4 s, every second after
+        let stop = rows.filter { $0.0 == 4 }
+        XCTAssertTrue(stop.dropFirst(4).allSatisfy { SpeedMeter.isStopped($0.2) })
+        // phone gives no speed: the 10 s position fallback stays within 0.5 m/s once it has 10 s of readings
+        let fb = rows.filter { $0.0 == 5 }.dropFirst(12)
+        XCTAssertGreaterThanOrEqual(Double(fb.filter { abs(($0.2 ?? -9) - 1.2) <= 0.5 }.count) / Double(fb.count), 0.85)
+        // how noisy each choice is, in the test log
+        let phase5Start = all.first(where: { $0.phase == 5 })!.t
+        func rmsWithoutPhoneSpeed(_ w: TimeInterval) -> Double {
+            var m = SpeedMeter(); var errs: [Double] = []
+            for r in all where r.phase == 5 {
+                var f = r.fix; f.speed = -1; m.add(f)
+                if r.t > phase5Start + 12, let v = m.speed(window: w, fallback: w, now: f.timestamp) { errs.append(v - 1.2) }
+            }
+            return (errs.map { $0 * $0 }.reduce(0, +) / Double(max(1, errs.count))).squareRoot()
+        }
+        let steady = rows.filter { $0.0 == 2 || $0.0 == 6 }.compactMap { r in r.2.map { ($0 - r.1) * ($0 - r.1) } }
+        let rmsPhone = (steady.reduce(0, +) / Double(max(1, steady.count))).squareRoot()
+        print(String(format: "SPEED rms error: phone speed over 3 s %.2f m/s; position over 3 s %.2f m/s; position over 10 s %.2f m/s",
+                     rmsPhone, rmsWithoutPhoneSpeed(3), rmsWithoutPhoneSpeed(10)))
+        // pace keeps a 20 s average: steadier than speed
+        XCTAssertEqual(SpeedMeter.paceText(0.76), "35:18")
+        XCTAssertEqual(SpeedMeter.mphText(0.76), "1.7")
+        XCTAssertEqual(SpeedMeter.mphText(0.1), "–")
+        XCTAssertEqual(SpeedMeter.paceText(nil), "–")
+    }
+
+    func testThreeMetreFilterStopsAndModeSwitchAddsNoFalseDistance() {
+        let all = simWalk()
+        // with the 3 m filter (map off screen), no readings arrive while standing: the stop timeout shows the dash
+        let sparse = SimWalk.filtered(all, filter: 3)
+        let rows = replay(sparse, all: all)
+        let stop = rows.filter { $0.0 == 4 }
+        XCTAssertTrue(stop.dropFirst(Int(SpeedMeter.stoppedAfter) + 2).allSatisfy { SpeedMeter.isStopped($0.2) })
+        // switching between one reading a second and the 3 m filter mid-walk: same distance within 3%
+        var a = TrackRecorder(), b = TrackRecorder()
+        for r in all { a.add(r.fix) }
+        var mapOn = true
+        var lastSent: LonLat?
+        for r in all {
+            if r.t % 50 == 0 { mapOn.toggle() }
+            if !mapOn, let l = lastSent, Geo.distance(l, r.fix.coord) < 3 { continue }
+            b.add(r.fix); lastSent = r.fix.coord
+        }
+        XCTAssertEqual(b.distance, a.distance, accuracy: a.distance * 0.03)
+        // the true distance walked on the trail plus the 40 m approach
+        let truth = SimWalk.phases.reduce(0.0) { $0 + Double($1.seconds) * $1.speed }
+        XCTAssertEqual(a.distance, truth, accuracy: truth * 0.08, "recorded \(a.distance) vs \(truth)")
+        // standing still for 40 s at one reading a second adds almost nothing
+        var c = TrackRecorder()
+        for r in all where r.phase >= 3 && r.phase <= 4 { c.add(r.fix) }
+        let walked = Double(SimWalk.phases[3].seconds) * SimWalk.phases[3].speed
+        XCTAssertLessThan(c.distance - walked, 8, "standing still added distance")
+        print("SPEED recorded \(Int(a.distance)) m vs walked \(Int(truth)) m; with map switching \(Int(b.distance)) m")
+    }
+
+    func testRemainingTimeAndFreeHikeSunset() {
+        XCTAssertNil(TimeLeft.seconds(distanceLeft: 1000, distanceSoFar: 20, movingSeconds: 30))
+        XCTAssertEqual(TimeLeft.seconds(distanceLeft: 1000, distanceSoFar: 600, movingSeconds: 600)!, 1000, accuracy: 0.1)
+        let s = Date(timeIntervalSince1970: 0)
+        XCTAssertEqual(FreeHikeSunset.backBy(now: s.addingTimeInterval(3600), started: s), s.addingTimeInterval(7200))
     }
 }

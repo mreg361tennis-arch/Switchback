@@ -31,6 +31,9 @@ struct RecordedHike: Codable, Identifiable, Hashable {
     var lossM: Double
     var path: [LonLat]
     var offRouteAlerts: Int? = nil
+    /// Battery level (0 to 1) when the hike started and finished, to check real drain after a walk.
+    var batteryStart: Float? = nil
+    var batteryEnd: Float? = nil
 }
 
 enum PinKind: String, Codable, CaseIterable {

@@ -272,6 +272,11 @@ struct ActivityView: View {
                             if let n = h.offRouteAlerts, n > 0 {
                                 Text("\(n) off-route alert\(n == 1 ? "" : "s")").font(.caption).foregroundStyle(.orange)
                             }
+                            if let a = h.batteryStart, let b = h.batteryEnd {
+                                let hours = max(h.end.timeIntervalSince(h.start) / 3600, 0.01)
+                                Text("Battery \(Int((a * 100).rounded()))% → \(Int((b * 100).rounded()))% (\(String(format: "%.0f", Double(a - b) * 100 / hours))% an hour)")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
                         }
                         .accessibilityElement(children: .combine)
                         .accessibilityIdentifier("hikeRow")

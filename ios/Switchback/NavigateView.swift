@@ -136,6 +136,12 @@ struct NavigateView: View {
     @State private var northLock = false
     @State private var following = true
     @State private var expanded = true
+    @State private var sheetDrag: CGFloat = 0
+    @State private var navScrub: Double?
+    @State private var showTimeLeft = false
+    @State private var shownPace: Double?
+    @Environment(\.scenePhase) private var scenePhase
+    private let paceTick = Timer.publish(every: 5, on: .main, in: .common).autoconnect()
 
     private var returning: Bool {
         guard let t = hike.trail, t.routeType == .outAndBack, let e = hike.engine else { return false }
@@ -151,7 +157,8 @@ struct NavigateView: View {
             TrailMap(mode: .navigate, focus: hike.trail, walked: hike.recorder.path, locateToken: locateToken,
                      bottomInset: panelHeight + 8, hillshade: hillshade, contours: contours,
                      northLock: northLock, routeReversed: returning, onFollowChange: { following = $0 },
-                     pins: store.pins, cueMarker: hike.nextCueCoordinate, buildings3D: buildings3D)
+                     pins: store.pins, cueMarker: hike.nextCueCoordinate,
+                     marker: navScrub.flatMap { d in hike.engine.map { $0.route.point(at: d) } }, buildings3D: buildings3D)
                 .ignoresSafeArea(edges: .top)
             VStack(spacing: 8) {
                 if let cue = hike.nextCue, let d = hike.distanceToCue { turnPanel(cue, distance: d) }
@@ -159,7 +166,7 @@ struct NavigateView: View {
                 if let warn = hike.sunsetWarning { sunsetBanner(warn) }
                 HStack(alignment: .top) {
                     gpsBadge
-                    if !hike.offRouteAlertsOn {
+                    if !hike.offRouteAlertsOn, hike.engine != nil {
                         Button { hike.setOffRouteAlerts(on: true) } label: {
                             Image(systemName: "bell.slash.fill").font(.subheadline).foregroundStyle(.white)
                                 .padding(7).background(Color.gray, in: Circle())
@@ -169,6 +176,7 @@ struct NavigateView: View {
                         .accessibilityLabel("Off-trail alerts are off. Tap to turn them on")
                     }
                     Spacer()
+                    liveSpeedReadout
                 }
                 Spacer()
                 HStack(alignment: .bottom) {
@@ -214,7 +222,35 @@ struct NavigateView: View {
             Button("Drop pin") { hike.dropPin(kind: .note, note: pinNote); pinNote = "" }
             Button("Cancel", role: .cancel) { pinNote = "" }
         }
-        .onAppear { hike.pinSink = { store.addPin($0) } }
+        .onAppear { hike.pinSink = { store.addPin($0) }; hike.setLiveReadings(scenePhase == .active) }
+        .onDisappear { hike.setLiveReadings(false) }
+        .onChange(of: scenePhase) { _, p in hike.setLiveReadings(p == .active) }
+        .onReceive(paceTick) { _ in if scenePhase == .active { shownPace = hike.meter.pace(now: Date()) } }
+    }
+
+    /// Top right of the map: speed like a car's speedometer (every second, about 3 s averaged) and pace
+    /// (every 5 s, about 20 s averaged). Refreshes only while the map is on screen; a dash when you've stopped.
+    private var liveSpeedReadout: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { ctx in
+            let v = hike.meter.speed(now: ctx.date)
+            VStack(alignment: .trailing, spacing: 0) {
+                HStack(alignment: .firstTextBaseline, spacing: 2) {
+                    Text(SpeedMeter.mphText(v)).font(.system(size: 22, weight: .bold)).monospacedDigit()
+                    Text("mph").font(.caption2.weight(.semibold))
+                }
+                HStack(alignment: .firstTextBaseline, spacing: 2) {
+                    Text(SpeedMeter.paceText(shownPace)).font(.subheadline.weight(.semibold)).monospacedDigit()
+                    Text("/mi").font(.caption2)
+                }
+                .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 10).padding(.vertical, 6)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+            .accessibilityElement(children: .ignore)
+            .accessibilityIdentifier("liveSpeed")
+            .accessibilityLabel("Speed \(SpeedMeter.mphText(v)) mph, pace \(SpeedMeter.paceText(shownPace)) per mile")
+            .accessibilityValue(hike.liveReadingsOn ? "readings every second" : "readings every 3 m")
+        }
     }
 
     private func roundIcon(_ name: String) -> some View {
@@ -328,11 +364,17 @@ struct NavigateView: View {
             .background(Color(.systemBackground), in: UnevenRoundedRectangle(topLeadingRadius: 22, topTrailingRadius: 22))
             .shadow(color: .black.opacity(0.12), radius: 6, y: -2)
             .contentShape(Rectangle())
-            .gesture(DragGesture(minimumDistance: 15).onEnded { v in
-                withAnimation(.snappy) {
-                    if v.translation.height > 30 { expanded = false } else if v.translation.height < -30 { expanded = true }
-                }
-            })
+            .offset(y: sheetDrag)
+            // the sheet follows the finger, then settles open or closed
+            .gesture(DragGesture(minimumDistance: 10)
+                .onChanged { v in sheetDrag = expanded ? max(0, v.translation.height) : min(0, v.translation.height) * 0.4 }
+                .onEnded { v in
+                    withAnimation(.snappy) {
+                        if v.translation.height > 40 { expanded = false } else if v.translation.height < -30 { expanded = true }
+                        sheetDrag = 0
+                    }
+                })
+            .accessibilityIdentifier("statsSheet")
         }
     }
 
@@ -354,6 +396,17 @@ struct NavigateView: View {
         }
     }
 
+    /// Remaining comes from where you are on the route, not from distance walked, so joining a trail
+    /// partway still gives the right figure. Before you reach the route it counts from the trail start.
+    private var remainingTitle: String {
+        guard let e = hike.engine else { return "Remaining" }
+        switch e.status {
+        case .notStarted: return "Remaining from start"
+        case .offRoute: return "Remaining (off trail)"
+        case .onRoute: return "Remaining"
+        }
+    }
+
     private var fullStats: some View {
         VStack(spacing: 14) {
             Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 14) {
@@ -362,20 +415,54 @@ struct NavigateView: View {
                     BigStat(title: "Distance", value: String(format: "%.2f", hike.recorder.distance / Units.metersPerMile), unit: "mi")
                     BigStat(title: "Elev. gain", value: feetNumber(hike.gain), unit: "ft")
                 }
-                GridRow {
-                    BigStat(title: "Remaining", value: hike.engine.map { String(format: "%.2f", $0.distanceLeft / Units.metersPerMile) } ?? "–", unit: hike.engine == nil ? "" : "mi")
-                    BigStat(title: "Pace", value: Units.pace(meters: hike.recorder.distance, seconds: hike.recorder.movingSeconds), unit: "")
-                    BigStat(title: "Speed", value: String(format: "%.1f", hike.speed * 2.23694), unit: "mph")
-                }
-                GridRow {
-                    BigStat(title: "Elev. loss", value: feetNumber(hike.loss), unit: "ft")
-                    BigStat(title: "Elevation", value: currentElevation, unit: "")
-                    BigStat(title: "Climb left", value: hike.engine.map { feetNumber($0.climbLeft.gain) } ?? "–", unit: hike.engine == nil ? "" : "ft")
+                if let e = hike.engine {
+                    GridRow {
+                        Button { showTimeLeft.toggle() } label: {
+                            if showTimeLeft {
+                                BigStat(title: "Time left", value: hike.timeLeft.map { Units.clock(seconds: $0) } ?? "After 1 min", unit: "")
+                            } else {
+                                BigStat(title: remainingTitle, value: String(format: "%.2f", e.distanceLeft / Units.metersPerMile), unit: "mi")
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("remainingToggle")
+                        BigStat(title: "Pace", value: SpeedMeter.paceText(shownPace), unit: shownPace.map { SpeedMeter.isStopped($0) ? "" : "/mi" } ?? "")
+                        BigStat(title: "Speed", value: SpeedMeter.mphText(hike.meter.speed(now: Date())), unit: "mph")
+                    }
+                    GridRow {
+                        BigStat(title: "Elev. loss", value: feetNumber(hike.loss), unit: "ft")
+                        BigStat(title: "Elevation", value: currentElevation, unit: "")
+                        BigStat(title: "Climb left", value: feetNumber(e.climbLeft.gain), unit: "ft")
+                    }
+                } else {
+                    // no trail picked: nothing that needs a route
+                    GridRow {
+                        BigStat(title: "Pace", value: SpeedMeter.paceText(shownPace), unit: shownPace.map { SpeedMeter.isStopped($0) ? "" : "/mi" } ?? "")
+                        BigStat(title: "Speed", value: SpeedMeter.mphText(hike.meter.speed(now: Date())), unit: "mph")
+                        BigStat(title: "Elev. loss", value: feetNumber(hike.loss), unit: "ft")
+                    }
+                    GridRow {
+                        BigStat(title: "Elevation", value: currentElevation, unit: "")
+                    }
                 }
             }
             .accessibilityIdentifier("navStats")
-            if let e = hike.engine {
-                NavElevationChart(profile: e.fullProfile, marker: e.along).frame(height: 110)
+            if let e = hike.engine, !e.fullProfile.isEmpty {
+                VStack(alignment: .leading, spacing: 2) {
+                    NavElevationChart(profile: e.fullProfile, marker: e.along, onScrub: { navScrub = $0 }).frame(height: 110)
+                        .accessibilityIdentifier("navElevationChart")
+                    if let d = navScrub, let el = ProfileMath.elevation(e.fullProfile, at: d) {
+                        let g = ProfileMath.grade(e.fullProfile, at: d) * 100
+                        Text("\(Units.miles(d)) · \(Units.feet(el)) · \(String(format: "%+.0f", g))% grade · shown on the map")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            } else if hike.engine == nil, hike.walkedProfile.count > 1 {
+                VStack(alignment: .leading, spacing: 2) {
+                    NavElevationChart(profile: hike.walkedProfile, marker: hike.walkedProfile.last?.distance).frame(height: 110)
+                        .accessibilityIdentifier("navElevationChart")
+                    Text("Elevation you've walked so far").font(.caption).foregroundStyle(.secondary)
+                }
             }
             HStack(spacing: 12) {
                 if hike.state == .running {

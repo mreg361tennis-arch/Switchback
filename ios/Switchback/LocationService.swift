@@ -34,6 +34,17 @@ final class HikeSession: NSObject, ObservableObject, CLLocationManagerDelegate {
     @Published private(set) var offRouteAlertsOn = UserDefaults.standard.object(forKey: "offRouteAlerts") as? Bool ?? true
     @Published private(set) var detourMuted = false
     @Published private(set) var sunsetWarning: String?
+    /// Live speed and pace for the map's readout.
+    @Published private(set) var meter = SpeedMeter()
+    /// One reading a second while the navigation map is on screen; the 3 m filter otherwise (saves battery).
+    @Published private(set) var liveReadingsOn = false
+    /// Elevation along the distance walked, for the chart on a hike with no trail.
+    @Published private(set) var walkedProfile: [ProfilePoint] = []
+    private var batteryStart: Float?
+    private var simFeed: Timer?
+    private var simReadings: [SimWalk.Reading] = []
+    private var simIndex = 0
+    private var simLastSent: LonLat?
     private var sunsetNotified = false
     private var lastSunsetCheck = Date.distantPast
     var pinSink: ((UserPin) -> Void)?
@@ -44,6 +55,7 @@ final class HikeSession: NSObject, ObservableObject, CLLocationManagerDelegate {
     private var gpsElevation = ElevationTracker(threshold: 6)
     private var baroBase: Double?
     private var nextMileAnnounce = 1.0
+    private var currentBaroAltitude: Double?
 
     override init() {
         super.init()
@@ -78,6 +90,10 @@ final class HikeSession: NSObject, ObservableObject, CLLocationManagerDelegate {
         detourMuted = false
         sunsetWarning = nil
         sunsetNotified = false
+        meter = SpeedMeter()
+        walkedProfile = []
+        UIDevice.current.isBatteryMonitoringEnabled = true
+        batteryStart = UIDevice.current.batteryLevel >= 0 ? UIDevice.current.batteryLevel : nil
         startDate = Date()
         state = .running
         live.start(trailName: trail?.name ?? "Hike", startDate: startDate!, state: activityState())
@@ -89,8 +105,15 @@ final class HikeSession: NSObject, ObservableObject, CLLocationManagerDelegate {
         try? AVAudioSession.sharedInstance().setCategory(.playback, options: [.mixWithOthers, .duckOthers])
     }
 
+    /// The navigation map tells us when it's on screen and the app is open.
+    func setLiveReadings(_ on: Bool) {
+        guard on != liveReadingsOn else { return }
+        liveReadingsOn = on
+        manager.distanceFilter = on ? kCLDistanceFilterNone : 3
+    }
+
     func pause() {
-        state = .paused; manager.stopUpdatingLocation(); altimeter.stopRelativeAltitudeUpdates()
+        state = .paused; manager.stopUpdatingLocation(); altimeter.stopRelativeAltitudeUpdates(); simFeed?.invalidate()
         live.update(activityState())
     }
 
@@ -122,16 +145,22 @@ final class HikeSession: NSObject, ObservableObject, CLLocationManagerDelegate {
 
     /// Warns once when the pace so far would finish the hike after sunset.
     private func checkSunset() {
-        guard Date().timeIntervalSince(lastSunsetCheck) > 60, let e = engine, let f = lastFix else { return }
+        guard Date().timeIntervalSince(lastSunsetCheck) > 60, let f = lastFix, let start = startDate else { return }
         lastSunsetCheck = Date()
         guard let set = Sun.sunset(on: Date(), lat: f.coord.lat, lon: f.coord.lon, timeZone: .current) else { return }
-        let secs = FinishEstimate.secondsLeft(distanceLeft: e.distanceLeft, climbLeft: e.climbLeft.gain,
-                                              distanceSoFar: recorder.distance, movingSeconds: recorder.movingSeconds)
-        let finish = Date().addingTimeInterval(secs)
+        let finish: Date
+        if let e = engine {
+            finish = Date().addingTimeInterval(FinishEstimate.secondsLeft(distanceLeft: e.distanceLeft, climbLeft: e.climbLeft.gain,
+                                                                          distanceSoFar: recorder.distance, movingSeconds: recorder.movingSeconds))
+        } else {
+            finish = FreeHikeSunset.backBy(now: Date(), started: start)   // no route: as long to get back as you've been out
+        }
         guard finish > set, Date() < set.addingTimeInterval(3600) else { sunsetWarning = nil; return }
         let t = DateFormatter.localizedString(from: finish, dateStyle: .none, timeStyle: .short)
         let st = DateFormatter.localizedString(from: set, dateStyle: .none, timeStyle: .short)
-        sunsetWarning = "At this pace you'll finish about \(t), after sunset at \(st). Bring a light."
+        sunsetWarning = engine != nil
+            ? "At this pace you'll finish about \(t), after sunset at \(st). Bring a light."
+            : "Sunset is at \(st). If you head back now and take as long as you've been out, you'll be back about \(t). Bring a light."
         if !sunsetNotified {
             sunsetNotified = true
             UINotificationFeedbackGenerator().notificationOccurred(.warning)
@@ -157,6 +186,11 @@ final class HikeSession: NSObject, ObservableObject, CLLocationManagerDelegate {
     }
     /// Average moving speed, metres per second.
     var speed: Double { recorder.movingSeconds > 30 ? recorder.distance / recorder.movingSeconds : 0 }
+    /// Time left on the route at the average speed so far; nil with no route or under a minute of walking.
+    var timeLeft: Double? {
+        guard let e = engine else { return nil }
+        return TimeLeft.seconds(distanceLeft: e.distanceLeft, distanceSoFar: recorder.distance, movingSeconds: recorder.movingSeconds)
+    }
 
     enum GPSLevel: String { case strong = "Strong GPS", good = "Good GPS", weak = "Weak GPS", none = "No GPS" }
     var gpsLevel: GPSLevel {
@@ -188,6 +222,7 @@ final class HikeSession: NSObject, ObservableObject, CLLocationManagerDelegate {
     }
 
     private func resumeUpdates() {
+        if ProcessInfo.processInfo.arguments.contains("-SimWalk") { startSimFeed(); return }
         manager.allowsBackgroundLocationUpdates = true
         manager.showsBackgroundLocationIndicator = true
         manager.startUpdatingLocation()
@@ -201,6 +236,7 @@ final class HikeSession: NSObject, ObservableObject, CLLocationManagerDelegate {
                         // anchor the barometer to the current GPS or trail elevation
                         self.baroBase = (self.lastFix?.altitude ?? self.engine?.profileElevation ?? 0) - rel
                     }
+                    self.currentBaroAltitude = (self.baroBase ?? 0) + rel
                     self.elevation.add((self.baroBase ?? 0) + rel)
                 }
             }
@@ -209,6 +245,7 @@ final class HikeSession: NSObject, ObservableObject, CLLocationManagerDelegate {
 
     /// Ends the hike and returns what was recorded.
     func finish() -> RecordedHike? {
+        simFeed?.invalidate(); simFeed = nil
         manager.stopUpdatingLocation()
         manager.allowsBackgroundLocationUpdates = false
         altimeter.stopRelativeAltitudeUpdates()
@@ -218,11 +255,44 @@ final class HikeSession: NSObject, ObservableObject, CLLocationManagerDelegate {
         let e = usingBarometer ? elevation : gpsElevation
         return RecordedHike(id: UUID(), trailId: trail?.id, name: trail?.name ?? "Hike", start: s, end: Date(),
                             distanceM: recorder.distance, movingSeconds: recorder.movingSeconds,
-                            gainM: e.gain, lossM: e.loss, path: recorder.path, offRouteAlerts: offRouteAlerts)
+                            gainM: e.gain, lossM: e.loss, path: recorder.path, offRouteAlerts: offRouteAlerts,
+                            batteryStart: batteryStart, batteryEnd: UIDevice.current.batteryLevel >= 0 ? UIDevice.current.batteryLevel : nil)
     }
 
     var gain: Double { usingBarometer ? elevation.gain : gpsElevation.gain }
     var loss: Double { usingBarometer ? elevation.loss : gpsElevation.loss }
+
+    // MARK: scripted walk for UI tests (launch argument -SimWalk): speeds up, slows, stops, joins partway
+
+    private func startSimFeed() {
+        if simReadings.isEmpty {
+            let route: [LonLat]
+            if let e = engine { route = e.route.points } else {
+                let o = LonLat(-111.7735, 34.8700)
+                route = (0...300).map { Geo.offset(o, east: Double($0) * 5, north: sin(Double($0) / 20) * 30) }
+            }
+            simReadings = SimWalk.readings(route: route, joinAlong: min(300, (engine?.route.length ?? 1500) / 3), start: Date())
+            simIndex = 0
+        }
+        simFeed?.invalidate()
+        simFeed = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.simTick() }
+        }
+    }
+
+    private func simTick() {
+        guard simIndex < simReadings.count else { simFeed?.invalidate(); return }
+        var f = simReadings[simIndex].fix
+        simIndex += 1
+        f.timestamp = Date()
+        // the 3 m filter, as CoreLocation applies it when the map is off screen
+        if !liveReadingsOn, let l = simLastSent, Geo.distance(l, f.coord) < 3 { return }
+        simLastSent = f.coord
+        handle(f)
+    }
+
+    /// Phase of the scripted walk, for tests.
+    var simPhase: Int? { simIndex > 0 && simIndex <= simReadings.count ? simReadings[simIndex - 1].phase : nil }
 
     // MARK: CLLocationManagerDelegate
 
@@ -235,7 +305,7 @@ final class HikeSession: NSObject, ObservableObject, CLLocationManagerDelegate {
         let fixes = locations.map { l in
             Fix(coord: LonLat(l.coordinate.longitude, l.coordinate.latitude), horizontalAccuracy: l.horizontalAccuracy,
                 altitude: l.verticalAccuracy > 0 ? l.altitude : nil,
-                verticalAccuracy: l.verticalAccuracy, timestamp: l.timestamp)
+                verticalAccuracy: l.verticalAccuracy, timestamp: l.timestamp, speed: l.speed, speedAccuracy: l.speedAccuracy)
         }
         Task { @MainActor in for f in fixes { self.handle(f) } }
     }
@@ -243,7 +313,11 @@ final class HikeSession: NSObject, ObservableObject, CLLocationManagerDelegate {
     private func handle(_ f: Fix) {
         lastFix = f
         guard state == .running else { return }
-        recorder.add(f)
+        meter.add(f)
+        if recorder.add(f) {
+            let alt = usingBarometer ? currentBaroAltitude : f.altitude
+            if let a = alt ?? engine?.profileElevation { walkedProfile.append(ProfilePoint(distance: recorder.distance, elevation: a)) }
+        }
         if let a = f.altitude, let va = f.verticalAccuracy, va > 0, va < 15 { gpsElevation.add(a) }
         if var e = engine {
             let wentOff = e.update(f)
