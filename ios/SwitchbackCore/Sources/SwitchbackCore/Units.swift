@@ -120,4 +120,3 @@ public enum TileMath {
         estimate(bbox: bbox, zooms: zooms, stats: stats).totalBytes
     }
 }
-}
