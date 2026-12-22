@@ -139,9 +139,12 @@ def main(argv=None):
 
     errors = validate(trails, region["test_trails"])
     for t in region["test_trails"]:
-        log("test trail:", t["name"], "->", next((f"{x['name']} {x['length_m']:.0f} m, gain {x['gain_m']:.0f} m, "
-                                                   f"{x['route_type']}, {x['difficulty']}, park {x['park_name']}"
-                                                   for x in trails if x.get("_test") == t["name"]), "MISSING"))
+        log("test trail:", t["name"], "->", next((f"{x['name']}: {x['length_m']/1609.344:.2f} mi ({x['length_m']:.0f} m), "
+                                                   f"gain {x['gain_m']*3.28084:.0f} ft, {x['route_type']} [{x['route_kind']}], "
+                                                   f"{x['difficulty']}, park {x['park_name']}, source {x['source']}"
+                                                   for x in trails if x.get("_test") == t["name"]), "MISSING"),
+            "| reference:", t.get("reference", "-"))
+    log("parks:", sorted(p["name"] for p in parks)[:80])
     for t in trails:
         t.pop("_test", None)
 

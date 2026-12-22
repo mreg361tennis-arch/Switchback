@@ -92,6 +92,19 @@ def _http_get(url: str, tries: int = 4) -> bytes:
     raise RuntimeError(f"failed to fetch {url}: {last}")
 
 
+def median_filter(values: Sequence[float], window: int = 7) -> List[float]:
+    """Removes single spikes, e.g. where a trail on a cliff ledge samples the cliff."""
+    if window <= 1 or len(values) < 3:
+        return list(values)
+    half = window // 2
+    out = []
+    for i in range(len(values)):
+        lo, hi = max(0, i - half), min(len(values), i + half + 1)
+        w = sorted(values[lo:hi])
+        out.append(w[len(w) // 2])
+    return out
+
+
 def smooth(values: Sequence[float], window: int = 5) -> List[float]:
     if window <= 1 or len(values) < 3:
         return list(values)

@@ -73,10 +73,46 @@ def _dedupe(seq: List[Coord]) -> List[Coord]:
     return out
 
 
+def split_at_touches(segs: List[List[Coord]], snap_m: float = SNAP_M) -> List[List[Coord]]:
+    """Split a segment where another segment's end (or its own) touches its middle,
+    so T-junctions and lollipops (a way that ends on itself) become graph nodes."""
+    cell = snap_m / 111_000.0 * 2
+    for _ in range(5):
+        grid: Dict[Tuple[int, int], List[Tuple[int, int]]] = defaultdict(list)
+        for si, s in enumerate(segs):
+            for vi in range(1, len(s) - 1):
+                c = s[vi]
+                grid[(int(c[0] / cell), int(c[1] / cell))].append((si, vi))
+        cuts: Dict[int, set] = defaultdict(set)
+        for s in segs:
+            for c in (s[0], s[-1]):
+                gx, gy = int(c[0] / cell), int(c[1] / cell)
+                for dx in (-1, 0, 1):
+                    for dy in (-1, 0, 1):
+                        for si, vi in grid.get((gx + dx, gy + dy), []):
+                            if haversine_m(c, segs[si][vi]) <= 1.0:
+                                cuts[si].add(vi)
+        if not cuts:
+            break
+        out: List[List[Coord]] = []
+        for si, s in enumerate(segs):
+            if si not in cuts:
+                out.append(s)
+                continue
+            prev = 0
+            for vi in sorted(cuts[si]):
+                out.append(s[prev:vi + 1])
+                prev = vi
+            out.append(s[prev:])
+        segs = [x for x in out if len(x) >= 2]
+    return segs
+
+
 def build_pieces(segments: Sequence[Sequence[Coord]], snap_m: float = SNAP_M,
                  bridge_m: float = BRIDGE_M) -> List[Piece]:
     segs = [_dedupe(list(s)) for s in segments]
     segs = [s for s in segs if len(s) >= 2 and line_length_m(s) > 0.5]
+    segs = split_at_touches(segs, snap_m)
     if not segs:
         return []
     # endpoints, snapped with union-find (grid bucket for speed)

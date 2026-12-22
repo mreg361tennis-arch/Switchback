@@ -14,7 +14,8 @@
         -111.5097,
         35.169
       ],
-      "within_m": 2500
+      "within_m": 2500,
+      "reference": "NPS: 1 mile round trip, descends 185 ft and returns the same way (nps.gov/waca/planyourvisit/island-trail.htm)"
     },
     {
       "name": "Rim Trail",
@@ -22,7 +23,8 @@
         -111.5097,
         35.1717
       ],
-      "within_m": 2500
+      "within_m": 2500,
+      "reference": "NPS: 0.7 mile round trip, fairly level (nps.gov/waca/planyourvisit/rim-trail.htm)"
     },
     {
       "name": "Soldier Pass Trail",

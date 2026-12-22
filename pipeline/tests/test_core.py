@@ -147,3 +147,24 @@ def test_choose_prefers_official_when_osm_partial():
     off = build_pieces([[P(0, 10), P(1100, 10)]])[0]
     out = choose([Candidate("x", "X Trail", "osm", osm, {}), Candidate("x", "X", "nps", off, {})])
     assert out[0].source == "nps" and out[0].name == "X Trail"
+
+
+def test_lollipop_drawn_as_one_way():
+    # one OSM way: down the stem, around the loop, ending back on its own stem
+    way = [P(0, -300), P(0, -100), P(0, 0), P(200, 0), P(200, 200), P(0, 200), P(0, 0)]
+    pieces = build_pieces([way])
+    r = route_for_piece(pieces[0], start_hints=[P(0, -310)])
+    assert r.kind == "lollipop" and r.closed
+    assert abs(line_length_m(r.coords) - (2 * 300 + 800)) < 5
+
+
+def test_t_junction_spur():
+    main = [P(0, 0), P(500, 0), P(1000, 0)]
+    spur = [P(500, 0), P(500, 300)]
+    pieces = build_pieces([main, spur])
+    assert len(pieces) == 1 and len(pieces[0].edges) == 3
+
+
+def test_median_filter_removes_spike():
+    from switchback_data.elevation import median_filter
+    assert median_filter([10, 10, 50, 10, 10], 3) == [10, 10, 10, 10, 10]

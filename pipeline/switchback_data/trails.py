@@ -11,7 +11,7 @@ from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 from shapely.geometry import LineString, MultiLineString, Point, shape
 from shapely.ops import unary_union
 
-from .elevation import TerrainSampler, gain_loss, smooth
+from .elevation import TerrainSampler, gain_loss, median_filter, smooth
 from .geo import Coord, haversine_m, line_length_m, resample, simplify_m
 from .stats import summarize
 from .stitch import Piece, build_pieces, route_for_piece
@@ -207,8 +207,8 @@ def build_trails(chosen: Sequence[Candidate], sampler: TerrainSampler,
         if one_way < MIN_ONE_WAY_M:
             continue
         pts, dists = resample(route.coords, 10.0)
-        ele = smooth(sampler.profile(pts), 5)
-        gain, loss = gain_loss(ele, 2.0)
+        ele = smooth(median_filter(sampler.profile(pts), 7), 5)
+        gain, loss = gain_loss(ele, 3.0)
         rtype = "loop" if route.closed else "out_and_back"
         st = summarize(one_way, gain, loss, rtype)
         # compact profile, at most ~300 points
