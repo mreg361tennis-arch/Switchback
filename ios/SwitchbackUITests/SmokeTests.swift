@@ -43,6 +43,9 @@ final class SmokeTests: XCTestCase {
         sleep(1)
         shot("04-trail-page-lower")
 
+        let dl = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Download'")).firstMatch
+        if dl.waitForExistence(timeout: 5) { dl.tap() }
+
         let nav = app.buttons["navigateButton"]
         if nav.waitForExistence(timeout: 5) {
             nav.tap()
@@ -69,7 +72,21 @@ final class SmokeTests: XCTestCase {
         XCTAssertTrue(row.waitForExistence(timeout: 30), "Island Trail not found")
         row.tap()
         XCTAssertTrue(app.staticTexts["trailTitle"].waitForExistence(timeout: 10))
-        sleep(6)
+        sleep(4)
         shot("07-island-trail")
+        // measure a real park download: Walnut Canyon
+        let park = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Walnut Canyon'")).firstMatch
+        if park.waitForExistence(timeout: 5) {
+            park.tap()
+            let dl = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Download'")).firstMatch
+            if dl.waitForExistence(timeout: 10) {
+                dl.tap()
+                sleep(60)
+                shot("08-walnut-canyon-download")
+                app.tabBars.buttons["Saved"].tap()
+                sleep(2)
+                shot("09-saved-with-downloads")
+            }
+        }
     }
 }

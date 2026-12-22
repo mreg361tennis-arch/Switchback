@@ -99,6 +99,15 @@ jobs:
         if: always()
         run: |
           cd shots
+          python3 - <<'PY' || true
+          import json, os
+          # name screenshots after their test step (manifest from xcresulttool)
+          for m in json.load(open("manifest.json")):
+              for a in m.get("attachments", []):
+                  src, name = a.get("exportedFileName"), a.get("suggestedHumanReadableName", "")
+                  if src and os.path.exists(src):
+                      os.rename(src, name.split("_")[0] + ".png" if name else src)
+          PY
           find . -type f ! -name '*.png' ! -name '*.jpg' ! -name '*.jpeg' -delete || true
           ls
           git init -q -b ci-screens
