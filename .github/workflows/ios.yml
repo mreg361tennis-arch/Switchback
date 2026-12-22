@@ -95,6 +95,17 @@ jobs:
           name: screenshots
           path: shots
 
+      - name: Publish screenshots to the ci-screens branch (for review)
+        if: always()
+        run: |
+          cd shots
+          find . -type f ! -name '*.png' ! -name '*.jpg' ! -name '*.jpeg' -delete || true
+          ls
+          git init -q -b ci-screens
+          git -c user.name=ci -c user.email=ci@users.noreply.github.com add -A
+          git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm "Screenshots for ${GITHUB_SHA}" || exit 0
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" ci-screens
+
       - name: Build unsigned IPA
         working-directory: ios
         run: |
