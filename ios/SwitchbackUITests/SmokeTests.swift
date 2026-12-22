@@ -7,6 +7,12 @@ final class SmokeTests: XCTestCase {
         continueAfterFailure = true
         app = XCUIApplication()
         app.launchArguments = ["-UITest"]
+        addUIInterruptionMonitor(withDescription: "permissions") { alert in
+            for label in ["Allow While Using App", "Allow", "OK"] where alert.buttons[label].exists {
+                alert.buttons[label].tap(); return true
+            }
+            return false
+        }
         app.launch()
     }
 
@@ -43,7 +49,8 @@ final class SmokeTests: XCTestCase {
             let start = app.buttons["startNavigation"]
             XCTAssertTrue(start.waitForExistence(timeout: 10))
             start.tap()
-            sleep(15) // the workflow moves the simulated location along the trail
+            app.tap() // lets the permission monitor answer any prompt
+            sleep(15)
             shot("05-navigating")
             XCTAssertTrue(app.otherElements["navStats"].exists || app.staticTexts["Distance"].exists)
         }

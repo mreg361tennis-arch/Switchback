@@ -133,6 +133,12 @@ final class CoreTests: XCTestCase {
                              Search.score("pass", name: "Soldier Pass Trail", place: ""))
     }
 
+    func testExactNameRanksFirst() {
+        func t(_ n: String) -> Trail { var x = makeTrail([P(0, 0), P(100, 0)], type: .loop); x.name = n; x.id = n; return x }
+        let r = Search.trails("Soldier Pass", in: [t("Soldier Pass Cave Trail"), t("Soldier Pass Road"), t("Soldier Pass Trail")])
+        XCTAssertEqual(r.first?.name, "Soldier Pass Trail")
+    }
+
     func testFormats() {
         XCTAssertEqual(Units.miles(1609.344 * 2.26), "2.3 mi")
         XCTAssertEqual(Units.duration(minutes: 95), "1 h 35 min")

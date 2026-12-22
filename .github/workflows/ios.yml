@@ -123,6 +123,15 @@ jobs:
           name: Switchback-ipa
           path: Switchback.ipa
 
+      - name: Publish the IPA as the app-latest release
+        if: steps.uitest.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete app-latest -y --cleanup-tag 2>/dev/null || true
+          gh release create app-latest Switchback.ipa --title "Switchback (latest build)" \
+            --notes "Unsigned build of ${GITHUB_SHA::7}, $(date -u +%Y-%m-%d). Sign and install it with Feather." --latest
+
       - name: Fail if the UI test failed
         if: steps.uitest.outcome == 'failure'
         run: exit 1

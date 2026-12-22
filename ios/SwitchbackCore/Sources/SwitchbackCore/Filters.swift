@@ -59,6 +59,9 @@ public enum Search {
         guard !q.isEmpty else { return 1 }
         let n = fold(name), p = fold(place)
         var s = 0
+        let phrase = q.joined(separator: " ")
+        if n == phrase || n == phrase + " trail" { s += 100 }
+        else if n.hasPrefix(phrase) { s += 15 }
         for w in q {
             if n.hasPrefix(w) { s += 30 }
             else if n.contains(" " + w) { s += 20 }
@@ -72,7 +75,7 @@ public enum Search {
     public static func trails(_ query: String, in all: [Trail]) -> [Trail] {
         all.map { ($0, score(query, name: $0.name, place: $0.place)) }
             .filter { $0.1 > 0 }
-            .sorted { $0.1 != $1.1 ? $0.1 > $1.1 : $0.0.name < $1.0.name }
+            .sorted { $0.1 != $1.1 ? $0.1 > $1.1 : ($0.0.name.count != $1.0.name.count ? $0.0.name.count < $1.0.name.count : $0.0.name < $1.0.name) }
             .map { $0.0 }
     }
 

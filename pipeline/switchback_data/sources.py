@@ -24,13 +24,21 @@ def download(url: str, path: str) -> str:
     if os.path.exists(path) and os.path.getsize(path) > 0:
         return path
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-    with requests.get(url, stream=True, timeout=120, headers=UA) as r:
-        r.raise_for_status()
-        tmp = path + ".part"
-        with open(tmp, "wb") as f:
-            for chunk in r.iter_content(1 << 20):
-                f.write(chunk)
-        os.replace(tmp, path)
+    for attempt in range(5):
+        try:
+            with requests.get(url, stream=True, timeout=120, headers=UA) as r:
+                r.raise_for_status()
+                tmp = path + ".part"
+                with open(tmp, "wb") as f:
+                    for chunk in r.iter_content(1 << 20):
+                        f.write(chunk)
+                os.replace(tmp, path)
+            return path
+        except Exception as e:  # transient network errors on hosted runners
+            if attempt == 4:
+                raise
+            print(f"download retry {attempt + 1} for {url}: {e}", flush=True)
+            time.sleep(15 * (attempt + 1))
     return path
 
 

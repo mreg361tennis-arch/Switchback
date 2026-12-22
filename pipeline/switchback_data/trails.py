@@ -193,6 +193,24 @@ def assign_park(parks: Sequence[dict], pt: Coord) -> Tuple[Optional[dict], List[
     return inside[0], inside
 
 
+def assign_park_by_route(parks: Sequence[dict], pts: Sequence[Coord]):
+    """The park holding most of the route (at least a fifth of it); small, specific areas win ties."""
+    sample = pts[:: max(1, len(pts) // 40)]
+    counts = []
+    for pk in parks:
+        minx, miny, maxx, maxy = pk["geom"].bounds
+        n = sum(1 for p in sample if minx <= p[0] <= maxx and miny <= p[1] <= maxy and pk["geom"].contains(Point(p)))
+        if n:
+            counts.append((pk, n))
+    if not counts:
+        return None, []
+    rank = {"national_park": 0, "nature_reserve": 1, "protected_area": 2, "park": 3}
+    good = [(pk, n) for pk, n in counts if n >= 0.2 * len(sample)] or counts
+    good.sort(key=lambda c: (-min(c[1], 0.6 * len(sample)), 1 if c[0].get("protect_class") == "6" else 0,
+                             c[0]["geom"].area, rank.get(c[0]["kind"], 9)))
+    return good[0][0], [c[0] for c in counts]
+
+
 def build_trails(chosen: Sequence[Candidate], sampler: TerrainSampler,
                  hints: Sequence[Coord], parks: Sequence[dict], hint_radius_m: float = 800.0) -> List[dict]:
     out = []
@@ -218,8 +236,7 @@ def build_trails(chosen: Sequence[Candidate], sampler: TerrainSampler,
             profile.append([round(dists[-1], 1), round(ele[-1], 1)])
         coords = simplify_m(route.coords, 1.5)
         start = coords[0]
-        mid = pts[len(pts) // 2]
-        park, all_parks = assign_park(parks, mid)
+        park, all_parks = assign_park_by_route(parks, pts)
         out.append({
             "id": trail_id(c.key, start),
             "name": c.name,
