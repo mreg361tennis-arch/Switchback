@@ -1,0 +1,130 @@
+"""Read trails, trailheads, parking and parks from an OSM extract (pyosmium)."""
+from __future__ import annotations
+
+from collections import defaultdict
+from dataclasses import dataclass, field
+from typing import Dict, List, Optional, Tuple
+
+import osmium
+import shapely.wkb
+
+from .geo import Coord
+
+TRAIL_HIGHWAYS = {"path", "footway", "track", "bridleway", "steps", "cycleway"}
+PARK_TAGS = {
+    ("boundary", "national_park"),
+    ("boundary", "protected_area"),
+    ("leisure", "nature_reserve"),
+    ("leisure", "park"),
+}
+
+
+@dataclass
+class OsmData:
+    named_ways: Dict[str, List[List[Coord]]] = field(default_factory=lambda: defaultdict(list))
+    route_ways: Dict[str, List[List[Coord]]] = field(default_factory=lambda: defaultdict(list))
+    trailheads: List[Tuple[Coord, Optional[str]]] = field(default_factory=list)
+    parking: List[Coord] = field(default_factory=list)
+    parks: List[dict] = field(default_factory=list)  # {name, kind, geom(shapely), osm_id, protect_class}
+
+
+def _usable_trail(tags) -> bool:
+    hw = tags.get("highway")
+    if hw not in TRAIL_HIGHWAYS:
+        return False
+    if tags.get("access") in ("private", "no") or tags.get("foot") in ("private", "no"):
+        return False
+    if tags.get("footway") in ("sidewalk", "crossing", "access_aisle"):
+        return False
+    if hw == "cycleway" and tags.get("foot") not in ("yes", "designated"):
+        return False
+    if tags.get("informal") == "yes" and not tags.get("name"):
+        return False
+    return True
+
+
+class _Relations(osmium.SimpleHandler):
+    """Pass 1: hiking route relations -> member way ids."""
+
+    def __init__(self):
+        super().__init__()
+        self.way_routes: Dict[int, List[str]] = defaultdict(list)
+
+    def relation(self, r):
+        t = r.tags
+        if t.get("type") == "route" and t.get("route") in ("hiking", "foot") and t.get("name"):
+            name = t.get("name")
+            for m in r.members:
+                if m.type == "w":
+                    self.way_routes[m.ref].append(name)
+
+
+class _Main(osmium.SimpleHandler):
+    def __init__(self, way_routes):
+        super().__init__()
+        self.way_routes = way_routes
+        self.data = OsmData()
+        self.wkb = osmium.geom.WKBFactory()
+
+    def node(self, n):
+        t = n.tags
+        if t.get("highway") == "trailhead":
+            self.data.trailheads.append(((n.location.lon, n.location.lat), t.get("name")))
+        elif t.get("amenity") == "parking":
+            self.data.parking.append((n.location.lon, n.location.lat))
+
+    def way(self, w):
+        t = w.tags
+        try:
+            coords = [(nd.lon, nd.lat) for nd in w.nodes]
+        except osmium.InvalidLocationError:
+            return
+        if len(coords) < 2:
+            return
+        routes = self.way_routes.get(w.id, [])
+        if _usable_trail(t) or (routes and t.get("highway")):
+            name = t.get("name")
+            if name and _usable_trail(t):
+                self.data.named_ways[name].append(coords)
+            for rn in routes:
+                self.data.route_ways[rn].append(coords)
+        if t.get("amenity") == "parking" and coords[0] == coords[-1]:
+            xs, ys = zip(*coords)
+            self.data.parking.append((sum(xs) / len(xs), sum(ys) / len(ys)))
+        if t.get("highway") == "trailhead":
+            self.data.trailheads.append((coords[0], t.get("name")))
+
+    def area(self, a):
+        t = a.tags
+        name = t.get("name")
+        if not name:
+            return
+        kind = None
+        for k, v in PARK_TAGS:
+            if t.get(k) == v:
+                kind = v
+                break
+        if not kind:
+            return
+        try:
+            geom = shapely.wkb.loads(self.wkb.create_multipolygon(a), hex=True)
+        except Exception:
+            return
+        self.data.parks.append({
+            "name": name,
+            "kind": kind,
+            "protect_class": t.get("protect_class"),
+            "designation": t.get("protection_title") or t.get("designation") or "",
+            "website": t.get("website") or "",
+            "geom": geom,
+            "osm_id": a.orig_id(),
+            "osm_type": "way" if a.from_way() else "relation",
+        })
+
+
+def read_osm(path: str) -> OsmData:
+    rel = _Relations()
+    rel.apply_file(path)
+    main = _Main(rel.way_routes)
+    main.apply_file(path, locations=True, idx="flex_mem")
+    return main.data

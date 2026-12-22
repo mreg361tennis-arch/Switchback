@@ -1,0 +1,252 @@
+"""Assemble named trails from OSM, NPS and USFS segments, with stats."""
+from __future__ import annotations
+
+import hashlib
+import math
+import re
+from collections import defaultdict
+from dataclasses import dataclass
+from typing import Dict, Iterable, List, Optional, Sequence, Tuple
+
+from shapely.geometry import LineString, MultiLineString, Point, shape
+from shapely.ops import unary_union
+
+from .elevation import TerrainSampler, gain_loss, smooth
+from .geo import Coord, haversine_m, line_length_m, resample, simplify_m
+from .stats import summarize
+from .stitch import Piece, build_pieces, route_for_piece
+
+STOP_WORDS = {"trail", "tr", "trl", "no", "number", "the"}
+MIN_ONE_WAY_M = 150.0
+
+
+def name_key(name: str) -> str:
+    s = name.lower().replace("&", " and ")
+    s = re.sub(r"#\s*\d+[a-z]?", " ", s)
+    s = re.sub(r"\b(no\.?|number)\s*\d+[a-z]?\b", " ", s)
+    s = re.sub(r"\(\s*\d+[a-z]?\s*\)", " ", s)
+    s = s.replace("'", "").replace("\u2019", "")
+    s = re.sub(r"[^a-z0-9]+", " ", s)
+    words = [w for w in s.split() if w not in STOP_WORDS]
+    return " ".join(words)
+
+
+_SMALL = {"a", "an", "and", "of", "the", "to", "on", "in", "at"}
+
+
+def display_name(name: str) -> str:
+    """Tidy official all-caps names: 'DEVILS BRIDGE' -> 'Devils Bridge Trail'."""
+    n = name.strip()
+    if n.isupper():
+        words = n.lower().split()
+        n = " ".join(w if (i and w in _SMALL) else w[:1].upper() + w[1:] for i, w in enumerate(words))
+    n = re.sub(r"\s*#\s*\d+[A-Za-z]?\s*$", "", n)
+    if not re.search(r"\b(trail|loop|path|route|way|walk|connector|tr|spur|access|cutoff|overlook)\b", n, re.I):
+        n = n + " Trail"
+    return n
+
+
+@dataclass
+class Candidate:
+    key: str
+    name: str
+    source: str            # osm | nps | usfs
+    piece: Piece
+    meta: dict
+
+    @property
+    def length(self) -> float:
+        return self.piece.total_m
+
+    def geom(self):
+        return MultiLineString([e.coords for e in self.piece.edges])
+
+
+def _pieces(key: str, name: str, source: str, segs, meta) -> List[Candidate]:
+    return [Candidate(key, name, source, p, meta) for p in build_pieces(segs)]
+
+
+def collect_candidates(osm_named: Dict[str, List], osm_routes: Dict[str, List],
+                       nps: Sequence[dict], usfs: Sequence[dict]) -> List[Candidate]:
+    from .sources import lines_from_feature
+
+    out: List[Candidate] = []
+    by_key: Dict[str, Tuple[str, List]] = {}
+    for name, segs in list(osm_named.items()) + list(osm_routes.items()):
+        k = name_key(name)
+        if not k:
+            continue
+        if k in by_key:
+            by_key[k][1].extend(segs)
+        else:
+            by_key[k] = (name, list(segs))
+    for k, (name, segs) in by_key.items():
+        # drop exact duplicate ways (a way can be both named and in a route)
+        seen, uniq = set(), []
+        for s in segs:
+            t = tuple(s)
+            if t not in seen:
+                seen.add(t)
+                uniq.append(s)
+        out += _pieces(k, name, "osm", uniq, {})
+
+    groups: Dict[Tuple[str, str], List] = defaultdict(list)
+    names: Dict[Tuple[str, str], str] = {}
+    metas: Dict[Tuple[str, str], dict] = {}
+    for f in nps:
+        p = f.get("properties", {})
+        if str(p.get("PUBLICDISPLAY", "")).lower().startswith("no"):
+            continue
+        status = str(p.get("TRLSTATUS", "")).lower()
+        if any(w in status for w in ("decommission", "closed", "abandon", "proposed")):
+            continue
+        nm = p.get("TRLNAME") or p.get("MAPLABEL")
+        if not nm:
+            continue
+        k = name_key(nm)
+        groups[("nps", k)] += lines_from_feature(f)
+        names[("nps", k)] = nm
+        metas[("nps", k)] = {"unit": p.get("UNITCODE"), "unit_name": p.get("UNITNAME")}
+    for f in usfs:
+        p = f.get("properties", {})
+        nm = p.get("trail_name")
+        if not nm:
+            continue
+        ttype = str(p.get("trail_type") or "").upper()
+        if ttype and ttype not in ("TERRA", "TERRA TRAIL"):
+            continue
+        k = name_key(nm)
+        groups[("usfs", k)] += lines_from_feature(f)
+        names[("usfs", k)] = nm
+        metas[("usfs", k)] = {"trail_no": p.get("trail_no"), "admin_org": p.get("admin_org")}
+    for (src, k), segs in groups.items():
+        if k:
+            out += _pieces(k, display_name(names[(src, k)]), src, segs, metas[(src, k)])
+    return out
+
+
+def _deg_m(lat: float) -> float:
+    return 111_320.0 * max(0.2, math.cos(math.radians(lat)))
+
+
+def choose(cands: Sequence[Candidate], near_m: float = 150.0) -> List[Candidate]:
+    """One candidate per trail: same name and within near_m of each other.
+    OSM geometry wins when it covers at least 70% of the official length."""
+    by_key: Dict[str, List[Candidate]] = defaultdict(list)
+    for c in cands:
+        by_key[c.key].append(c)
+    chosen: List[Candidate] = []
+    for key, cs in by_key.items():
+        cs = sorted(cs, key=lambda c: -c.length)
+        geoms = [c.geom() for c in cs]
+        clusters: List[List[int]] = []
+        for i, g in enumerate(geoms):
+            lat = g.centroid.y
+            placed = False
+            for cl in clusters:
+                if any(geoms[j].distance(g) * _deg_m(lat) <= near_m for j in cl):
+                    cl.append(i)
+                    placed = True
+                    break
+            if not placed:
+                clusters.append([i])
+        for cl in clusters:
+            members = [cs[i] for i in cl]
+            osm = [m for m in members if m.source == "osm"]
+            off = [m for m in members if m.source != "osm"]
+            best_osm = max(osm, key=lambda m: m.length) if osm else None
+            best_off = max(off, key=lambda m: m.length) if off else None
+            if best_osm and (not best_off or best_osm.length >= 0.7 * best_off.length):
+                pick = best_osm
+                pick.meta = dict(pick.meta)
+                pick.meta["dropped_m"] = round(sum(m.length for m in osm if m is not best_osm), 1)
+                if best_off:
+                    pick.meta.update({**best_off.meta, "official_source": best_off.source})
+            else:
+                pick = best_off
+                pick.meta = dict(pick.meta)
+                pick.meta["dropped_m"] = round(sum(m.length for m in off if m is not best_off), 1)
+                if best_osm:
+                    pick.name = best_osm.name  # OSM names are usually the signed names
+            chosen.append(pick)
+    return chosen
+
+
+def trail_id(key: str, start: Coord) -> str:
+    h = hashlib.sha1(f"{key}|{start[0]:.3f}|{start[1]:.3f}".encode()).hexdigest()
+    return h[:10]
+
+
+def assign_park(parks: Sequence[dict], pt: Coord) -> Tuple[Optional[dict], List[dict]]:
+    p = Point(pt)
+    inside = [pk for pk in parks if pk["geom"].contains(p)]
+    if not inside:
+        return None, []
+    rank = {"national_park": 0, "nature_reserve": 1, "protected_area": 2, "park": 3}
+
+    def score(pk):
+        # small, specific areas first; national forests (class 6, huge) last
+        big = 1 if pk.get("protect_class") == "6" else 0
+        return (big, pk["geom"].area, rank.get(pk["kind"], 9))
+
+    inside.sort(key=score)
+    return inside[0], inside
+
+
+def build_trails(chosen: Sequence[Candidate], sampler: TerrainSampler,
+                 hints: Sequence[Coord], parks: Sequence[dict], hint_radius_m: float = 800.0) -> List[dict]:
+    out = []
+    for c in chosen:
+        if c.length < MIN_ONE_WAY_M:
+            continue
+        g = c.geom()
+        lat = g.centroid.y
+        near = [h for h in hints if g.distance(Point(h)) * _deg_m(lat) <= hint_radius_m]
+        route = route_for_piece(c.piece, near)
+        one_way = line_length_m(route.coords)
+        if one_way < MIN_ONE_WAY_M:
+            continue
+        pts, dists = resample(route.coords, 10.0)
+        ele = smooth(sampler.profile(pts), 5)
+        gain, loss = gain_loss(ele, 2.0)
+        rtype = "loop" if route.closed else "out_and_back"
+        st = summarize(one_way, gain, loss, rtype)
+        # compact profile, at most ~300 points
+        step = max(1, len(pts) // 300)
+        profile = [[round(dists[i], 1), round(ele[i], 1)] for i in range(0, len(pts), step)]
+        if profile[-1][0] != round(dists[-1], 1):
+            profile.append([round(dists[-1], 1), round(ele[-1], 1)])
+        coords = simplify_m(route.coords, 1.5)
+        start = coords[0]
+        mid = pts[len(pts) // 2]
+        park, all_parks = assign_park(parks, mid)
+        out.append({
+            "id": trail_id(c.key, start),
+            "name": c.name,
+            "key": c.key,
+            "source": c.source,
+            "official": c.meta,
+            "park_id": park["id"] if park else None,
+            "park_name": park["name"] if park else None,
+            "areas": [p["name"] for p in all_parks],
+            "start": [round(start[0], 6), round(start[1], 6)],
+            "route_kind": route.kind,
+            **st,
+            "loss_m": round(loss, 1),
+            "max_ele_m": round(max(ele), 1),
+            "min_ele_m": round(min(ele), 1),
+            "start_ele_m": round(ele[0], 1),
+            "coords": [[round(x, 6), round(y, 6)] for x, y in coords],
+            "display": [[[round(x, 6), round(y, 6)] for x, y in simplify_m(seg, 1.5)] for seg in route.display],
+            "profile": profile,
+            "bbox": [round(v, 6) for v in g.bounds],
+        })
+    # disambiguate identical names in different places
+    by_name: Dict[str, List[dict]] = defaultdict(list)
+    for t in out:
+        by_name[t["name"]].append(t)
+    for name, ts in by_name.items():
+        if len(ts) > 1:
+            for t in ts:
+                t["subtitle"] = t["park_name"] or ""
+    return out

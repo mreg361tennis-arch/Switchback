@@ -1,0 +1,149 @@
+import math
+import os
+import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+
+from switchback_data.elevation import decode_terrarium, gain_loss, smooth
+from switchback_data.geo import haversine_m, line_length_m, point_line_distance_m, resample, simplify_m
+from switchback_data.stats import difficulty, shenandoah_rating, summarize
+from switchback_data.stitch import build_pieces, route_for_piece
+from switchback_data.trails import display_name, name_key, choose, Candidate
+
+import numpy as np
+
+LAT = 35.0
+M = 1 / 111_320.0  # degrees of latitude per meter (approx)
+
+
+def east(m):
+    return m / (111_320.0 * math.cos(math.radians(LAT)))
+
+
+def P(x_m, y_m, lon0=-111.5):
+    return (lon0 + east(x_m), LAT + y_m * M)
+
+
+def test_haversine_known():
+    # 1 degree of latitude ~ 111.2 km
+    d = haversine_m((0, 0), (0, 1))
+    assert abs(d - 111_195) < 50
+
+
+def test_resample_and_length():
+    line = [P(0, 0), P(1000, 0)]
+    pts, d = resample(line, 10)
+    assert len(pts) == 101
+    assert abs(d[-1] - line_length_m(line)) < 1e-6
+
+
+def test_point_line_distance():
+    line = [P(0, 0), P(1000, 0)]
+    assert abs(point_line_distance_m(P(500, 50), line) - 50) < 1.0
+    assert abs(point_line_distance_m(P(-30, 40), line) - 50) < 1.0
+
+
+def test_simplify_keeps_corner():
+    line = [P(0, 0), P(50, 0.1), P(100, 0), P(100, 100)]
+    s = simplify_m(line, 1.0)
+    assert len(s) == 3
+
+
+def test_terrarium_decode():
+    rgb = np.array([[[128, 0, 0]]], dtype=np.uint8)  # 128*256 - 32768 = 0
+    assert decode_terrarium(rgb)[0, 0] == 0
+    rgb = np.array([[[129, 44, 128]]], dtype=np.uint8)
+    assert abs(decode_terrarium(rgb)[0, 0] - (256 + 44 + 0.5)) < 1e-9
+
+
+def test_gain_loss_hysteresis():
+    noisy = [100, 101, 100, 101, 100, 101]  # noise below threshold
+    assert gain_loss(noisy, 2.0) == (0.0, 0.0)
+    climb = [100, 110, 120, 115, 130]
+    g, l = gain_loss(climb, 2.0)
+    assert g == 35 and l == 5
+
+
+def test_shenandoah():
+    # 1000 ft x 2 x 5 mi = 10000 -> 100
+    assert abs(shenandoah_rating(1000, 5) - 100) < 1e-9
+    assert difficulty(0, 1000) == "easy"
+    assert difficulty(800 / 3.28084, 5 * 1609.344) == "moderate"  # sqrt(8000)=89
+    assert difficulty(3000 / 3.28084, 8 * 1609.344) == "hard"
+
+
+def test_summarize_out_and_back_doubles():
+    s = summarize(1000, 50, 10, "out_and_back")
+    assert s["length_m"] == 2000 and s["gain_m"] == 60 and s["one_way_m"] == 1000
+    s = summarize(1000, 50, 50, "loop")
+    assert s["length_m"] == 1000 and s["gain_m"] == 50
+
+
+def test_names():
+    assert name_key("Devil's Bridge Trail") == name_key("DEVILS BRIDGE") == "devils bridge"
+    assert name_key("Soldier Pass Trail #66") == "soldier pass"
+    assert name_key("Island Trail") == "island"
+    assert display_name("DEVILS BRIDGE") == "Devils Bridge Trail"
+    assert display_name("Fay Canyon Trail") == "Fay Canyon Trail"
+    assert display_name("RIM OF THE CANYON") == "Rim of the Canyon Trail"
+
+
+def test_stitch_split_line_with_gap():
+    a = [P(0, 0), P(300, 0)]
+    b = [P(305, 0), P(600, 0)]          # within snap
+    c = [P(640, 0), P(900, 0)]          # 40 m gap -> bridged
+    pieces = build_pieces([b, a, c])
+    assert len(pieces) == 1
+    r = route_for_piece(pieces[0])
+    assert r.kind == "out_and_back"
+    assert abs(line_length_m(r.coords) - 900) < 5
+
+
+def test_stitch_far_pieces_stay_separate():
+    a = [P(0, 0), P(300, 0)]
+    b = [P(2000, 0), P(2300, 0)]
+    assert len(build_pieces([a, b])) == 2
+
+
+def test_loop():
+    sq = [P(0, 0), P(200, 0), P(200, 200), P(0, 200), P(0, 0)]
+    pieces = build_pieces([sq[:3], sq[2:]])
+    r = route_for_piece(pieces[0])
+    assert r.closed and r.kind == "loop"
+    assert abs(line_length_m(r.coords) - 800) < 5
+
+
+def test_lollipop_walks_stem_twice_and_starts_at_trailhead():
+    stem = [P(0, -300), P(0, 0)]
+    loop = [P(0, 0), P(200, 0), P(200, 200), P(0, 200), P(0, 0)]
+    pieces = build_pieces([stem, loop[:3], loop[2:]])
+    r = route_for_piece(pieces[0], start_hints=[P(0, -320)])
+    assert r.kind == "lollipop" and r.closed
+    assert abs(line_length_m(r.coords) - (800 + 600)) < 5
+    assert haversine_m(r.coords[0], P(0, -300)) < 1
+
+
+def test_branching_takes_longest_and_orients_to_trailhead():
+    trunk = [P(0, 0), P(0, 500)]
+    b1 = [P(0, 500), P(-300, 800)]
+    b2 = [P(0, 500), P(100, 550)]
+    pieces = build_pieces([trunk, b1, b2])
+    r = route_for_piece(pieces[0], start_hints=[P(0, -20)])
+    assert r.kind == "out_and_back"
+    assert haversine_m(r.coords[0], P(0, 0)) < 1
+    assert line_length_m(r.coords) > 900
+
+
+def test_choose_prefers_osm_when_complete():
+    osm = build_pieces([[P(0, 0), P(1000, 0)]])[0]
+    off = build_pieces([[P(0, 10), P(1100, 10)]])[0]
+    cands = [Candidate("x", "X Trail", "osm", osm, {}), Candidate("x", "X Trail", "usfs", off, {"trail_no": "1"})]
+    out = choose(cands)
+    assert len(out) == 1 and out[0].source == "osm" and out[0].meta.get("trail_no") == "1"
+
+
+def test_choose_prefers_official_when_osm_partial():
+    osm = build_pieces([[P(0, 0), P(300, 0)]])[0]
+    off = build_pieces([[P(0, 10), P(1100, 10)]])[0]
+    out = choose([Candidate("x", "X Trail", "osm", osm, {}), Candidate("x", "X", "nps", off, {})])
+    assert out[0].source == "nps" and out[0].name == "X Trail"

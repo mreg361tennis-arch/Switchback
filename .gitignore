@@ -1,0 +1,9 @@
+.cache/
+__pycache__/
+*.pyc
+node_modules/
+site/
+.DS_Store
+build/
+DerivedData/
+*.xcodeproj/
