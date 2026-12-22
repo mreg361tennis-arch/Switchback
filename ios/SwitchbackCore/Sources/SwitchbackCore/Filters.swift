@@ -72,11 +72,16 @@ public enum Search {
         return s
     }
 
+    static func before(_ a: (Trail, Int), _ b: (Trail, Int)) -> Bool {
+        if a.1 != b.1 { return a.1 > b.1 }
+        let la = a.0.name.count, lb = b.0.name.count
+        if la != lb { return la < lb }
+        return a.0.name < b.0.name
+    }
+
     public static func trails(_ query: String, in all: [Trail]) -> [Trail] {
-        all.map { ($0, score(query, name: $0.name, place: $0.place)) }
-            .filter { $0.1 > 0 }
-            .sorted { $0.1 != $1.1 ? $0.1 > $1.1 : ($0.0.name.count != $1.0.name.count ? $0.0.name.count < $1.0.name.count : $0.0.name < $1.0.name) }
-            .map { $0.0 }
+        let scored: [(Trail, Int)] = all.map { ($0, score(query, name: $0.name, place: $0.place)) }
+        return scored.filter { $0.1 > 0 }.sorted(by: before).map { $0.0 }
     }
 
     public static func parks(_ query: String, in all: [Park]) -> [Park] {

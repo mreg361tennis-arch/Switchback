@@ -45,11 +45,33 @@ jobs:
         working-directory: pipeline
         run: python -m pytest -q tests
 
-      - name: Cache downloads
+      - name: Cache terrain
         uses: actions/cache@v4
         with:
           path: pipeline/.cache/terrain
           key: terrain-v1-${{ hashFiles('pipeline/regions/*.json') }}
+
+      - name: Week number
+        id: week
+        run: echo "w=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache OSM extracts
+        uses: actions/cache@v4
+        with:
+          path: pipeline/.cache/osm
+          key: osm-${{ steps.week.outputs.w }}
+          restore-keys: osm-
+
+      - name: Download OSM extracts (IPv4, retries; keeps last week's copy if Geofabrik is unreachable)
+        run: |
+          mkdir -p pipeline/.cache/osm
+          for u in $(python -c "import json,glob;print(' '.join(sorted({json.load(open(p))['osm_extract'] for p in glob.glob('pipeline/regions/*.json')})))"); do
+            f="pipeline/.cache/osm/$(basename "$u")"
+            if curl -4 -fL --retry 6 --retry-all-errors --retry-delay 20 -o "$f.new" "$u"; then mv "$f.new" "$f";
+            elif [ -s "$f" ]; then echo "::warning::Geofabrik unreachable; using the cached extract"; rm -f "$f.new";
+            else echo "::error::could not download $u"; exit 1; fi
+            ls -la "$f"
+          done
 
       - name: Map style (OpenFreeMap Liberty + terrain + contours)
         run: |
