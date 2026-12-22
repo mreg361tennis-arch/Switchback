@@ -145,8 +145,14 @@ def main(argv=None):
                                                    for x in trails if x.get("_test") == t["name"]), "MISSING"),
             "| reference:", t.get("reference", "-"))
     log("parks:", sorted(p["name"] for p in parks)[:80])
+    debug_names = {trails_mod.name_key(x["name"]) for x in region["test_trails"]} | {"little horse"}
+    dbg = [{"name": t["name"], "id": t["id"], "route_type": t["route_type"], "coords": t["_raw"]}
+           for t in trails if t["key"] in debug_names]
+    os.makedirs(os.path.join(args.cache, "debug"), exist_ok=True)
+    json.dump(dbg, open(os.path.join(args.cache, "debug", f"{region['id']}-test-trails.json"), "w"))
     for t in trails:
         t.pop("_test", None)
+        t.pop("_raw", None)
 
     tile_meta = {}
     if not args.skip_tiles:

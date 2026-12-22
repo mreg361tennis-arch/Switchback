@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
   pages: write
   id-token: write
 
@@ -88,6 +88,14 @@ jobs:
             echo "::endgroup::"
           done
           python -m switchback_data.index ../site
+
+      - name: Publish test-trail geometry to the ci-data branch (for review)
+        run: |
+          mkdir -p /tmp/ci-data && cp pipeline/.cache/debug/*.json /tmp/ci-data/ && cd /tmp/ci-data
+          git init -q -b ci-data
+          git -c user.name=ci -c user.email=ci@users.noreply.github.com add -A
+          git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm "Test trails for ${GITHUB_SHA}"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" ci-data
 
       - name: Site summary
         run: |

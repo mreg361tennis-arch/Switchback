@@ -234,6 +234,7 @@ def build_trails(chosen: Sequence[Candidate], sampler: TerrainSampler,
         profile = [[round(dists[i], 1), round(ele[i], 1)] for i in range(0, len(pts), step)]
         if profile[-1][0] != round(dists[-1], 1):
             profile.append([round(dists[-1], 1), round(ele[-1], 1)])
+        raw_coords = route.coords
         coords = simplify_m(route.coords, 1.5)
         start = coords[0]
         park, all_parks = assign_park_by_route(parks, pts)
@@ -257,6 +258,7 @@ def build_trails(chosen: Sequence[Candidate], sampler: TerrainSampler,
             "display": [[[round(x, 6), round(y, 6)] for x, y in simplify_m(seg, 1.5)] for seg in route.display],
             "profile": profile,
             "bbox": [round(v, 6) for v in g.bounds],
+            "_raw": raw_coords,
         })
     # disambiguate identical names in different places
     by_name: Dict[str, List[dict]] = defaultdict(list)
