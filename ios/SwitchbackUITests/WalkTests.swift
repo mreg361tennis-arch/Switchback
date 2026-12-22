@@ -75,6 +75,32 @@ final class WalkTests: XCTestCase {
         shot("12-walk-saved")
     }
 
+    /// The simulator sits at the trailhead; the position dot must show above the stats panel.
+    func testNavigationShowsPosition() throws {
+        let search = app.textFields["searchField"]
+        XCTAssertTrue(search.waitForExistence(timeout: 30))
+        sleep(4)
+        shot("30-explore-dot")
+        search.tap()
+        search.typeText("Soldier Pass")
+        let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Soldier Pass Trail'")).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 30))
+        row.tap()
+        XCTAssertTrue(app.buttons["navigateButton"].waitForExistence(timeout: 10))
+        app.buttons["navigateButton"].tap()
+        XCTAssertTrue(app.buttons["startNavigation"].waitForExistence(timeout: 10))
+        app.buttons["startNavigation"].tap()
+        sleep(2)
+        app.tap()
+        sleep(10)
+        shot("31-navigate-dot")
+        let finish = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Finish'")).firstMatch
+        if finish.waitForExistence(timeout: 5) {
+            finish.tap()
+            if app.buttons["Discard"].waitForExistence(timeout: 5) { app.buttons["Discard"].tap() }
+        }
+    }
+
     func testDarkScreens() throws {
         let search = app.textFields["searchField"]
         XCTAssertTrue(search.waitForExistence(timeout: 30))

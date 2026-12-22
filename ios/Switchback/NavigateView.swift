@@ -8,6 +8,7 @@ struct NavigateView: View {
     @State private var confirmFinish = false
     @State private var locateToken = 0
     @State private var picked: Trail?
+    @State private var panelHeight: CGFloat = 0
 
     var body: some View {
         NavigationStack {
@@ -57,7 +58,8 @@ struct NavigateView: View {
 
     private var live: some View {
         ZStack(alignment: .bottom) {
-            TrailMap(mode: .navigate, focus: hike.trail, walked: hike.recorder.path, locateToken: locateToken)
+            TrailMap(mode: .navigate, focus: hike.trail, walked: hike.recorder.path, locateToken: locateToken,
+                     bottomInset: panelHeight + 12)
                 .ignoresSafeArea(edges: .top)
             VStack(spacing: 10) {
                 if hike.engine?.status == .offRoute {
@@ -79,6 +81,7 @@ struct NavigateView: View {
                 panel
             }
             .padding(12)
+            .measureHeight($panelHeight)
         }
         .confirmationDialog("Finish this hike?", isPresented: $confirmFinish, titleVisibility: .visible) {
             Button("Finish and save") { if let h = hike.finish() { store.addHike(h) } }

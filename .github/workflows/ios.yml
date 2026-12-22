@@ -75,48 +75,58 @@ jobs:
           brew install xcodegen >/dev/null
           xcodegen generate
 
-      - name: UI tests on the simulator (light mode, simulated walk, then dark mode)
+      - name: UI tests on the simulator (6.1-inch light, simulated walk, dark; then a small phone)
         id: uitest
         working-directory: ios
         continue-on-error: true
         run: |
-          DEV=$(xcrun simctl list devices available -j | python3 -c "
-          import json,sys
-          d=json.load(sys.stdin)['devices']
-          c=[(rt,x) for rt,xs in d.items() if 'iOS' in rt for x in xs if x['name'].startswith('iPhone')]
-          c.sort(key=lambda t:(t[0],t[1]['name']))
-          print(c[-1][1]['udid'])")
-          echo "device $DEV"
-          xcrun simctl boot "$DEV" || true
-          xcrun simctl bootstatus "$DEV" -b
-          xcrun simctl ui "$DEV" appearance light
-          xcrun simctl location "$DEV" set 34.8830,-111.7856 || true
+          pick() {  # first available device type from the list, created on the newest iOS runtime
+            RT=$(xcrun simctl list runtimes -j | python3 -c "import json,sys;r=[x for x in json.load(sys.stdin)['runtimes'] if x['platform']=='iOS' and x['isAvailable']];print(r[-1]['identifier'])")
+            for name in "$@"; do
+              T=$(xcrun simctl list devicetypes -j | python3 -c "import json,sys;n=sys.argv[1];print(next((d['identifier'] for d in json.load(sys.stdin)['devicetypes'] if d['name']==n),''))" "$name")
+              if [ -n "$T" ]; then xcrun simctl create "CI $name" "$T" "$RT" && echo "picked $name" >&2 && return; fi
+            done
+          }
           BUNDLE=$(ls Switchback/Resources/Bundled/region-*.json | head -1)
+          START=$(python3 -c "import json,sys;t=next(t for t in json.load(open(sys.argv[1]))['trails'] if t['name']=='Soldier Pass Trail');print(f\"{t['start'][1]},{t['start'][0]}\")" "$BUNDLE")
+          echo "Soldier Pass start $START"
+          DEV=$(pick "iPhone 16" "iPhone 15" "iPhone 17" "iPhone 16e")
+          SMALL=$(pick "iPhone SE (3rd generation)" "iPhone 13 mini" "iPhone 12 mini" "iPhone 16e")
+          echo "6.1-inch $DEV, small $SMALL"
+          for D in $DEV $SMALL; do xcrun simctl boot "$D" || true; xcrun simctl bootstatus "$D" -b; xcrun simctl location "$D" set "$START"; done
+          xcrun simctl ui "$DEV" appearance light
           python3 ../ci/walk_route.py "$BUNDLE" "Soldier Pass Trail" > /tmp/walk.txt
           rm -f /tmp/switchback-walk-start /tmp/xcb.log; touch /tmp/xcb.log
-          # feed the walk when the test asks for it (flag file), or 40 s after the walk test starts
           ( for i in $(seq 1 2400); do
               if [ -f /tmp/switchback-walk-start ] || { grep -q "WalkTests testSimulatedWalk.*started" /tmp/xcb.log && sleep 40; }; then
                 xcrun simctl location "$DEV" start --speed=4 $(cat /tmp/walk.txt); echo "walk feed started at $(date -u +%T)"; break
               fi; sleep 1; done ) &
           set +e
-          xcodebuild test -project Switchback.xcodeproj -scheme Switchback -derivedDataPath build-sim \
-            -destination "id=$DEV" -resultBundlePath "$RUNNER_TEMP/ui.xcresult" CODE_SIGNING_ALLOWED=NO 2>&1 \
-            | tee /tmp/xcb.log | grep -E "Test Case|error:|WALK|BUILD|TEST" | tail -60
+          xcodebuild build-for-testing -project Switchback.xcodeproj -scheme Switchback -derivedDataPath build-sim \
+            -destination "id=$DEV" CODE_SIGNING_ALLOWED=NO 2>&1 | tail -5
+          xcodebuild test-without-building -project Switchback.xcodeproj -scheme Switchback -derivedDataPath build-sim \
+            -destination "id=$DEV" -resultBundlePath "$RUNNER_TEMP/ui.xcresult" 2>&1 \
+            | tee /tmp/xcb.log | grep -E "Test Case|error:|WALK|TEST" | tail -60
           LIGHT=${PIPESTATUS[0]}
+          xcrun simctl location "$DEV" set "$START"
           xcrun simctl ui "$DEV" appearance dark
           xcodebuild test-without-building -project Switchback.xcodeproj -scheme Switchback -derivedDataPath build-sim \
             -destination "id=$DEV" -resultBundlePath "$RUNNER_TEMP/dark.xcresult" \
             -only-testing:SwitchbackUITests/WalkTests/testDarkScreens 2>&1 | grep -E "Test Case|error:" | tail -10
-          exit $LIGHT
+          xcodebuild test-without-building -project Switchback.xcodeproj -scheme Switchback -derivedDataPath build-sim \
+            -destination "id=$SMALL" -resultBundlePath "$RUNNER_TEMP/small.xcresult" \
+            -only-testing:SwitchbackUITests/WalkTests/testNavigationShowsPosition 2>&1 | grep -E "Test Case|error:" | tail -10
+          SMALLRC=${PIPESTATUS[0]}
+          [ "$LIGHT" = "0" ] && [ "$SMALLRC" = "0" ]
 
       - name: Export screenshots
         if: always()
         run: |
-          mkdir -p shots shots-dark
+          mkdir -p shots shots-dark shots-small
           xcrun xcresulttool export attachments --path "$RUNNER_TEMP/ui.xcresult" --output-path shots 2>&1 | tail -3 || true
           xcrun xcresulttool export attachments --path "$RUNNER_TEMP/dark.xcresult" --output-path shots-dark 2>&1 | tail -3 || true
-          ls -la shots shots-dark | head -40
+          xcrun xcresulttool export attachments --path "$RUNNER_TEMP/small.xcresult" --output-path shots-small 2>&1 | tail -3 || true
+          ls -la shots shots-dark shots-small | head -50
 
       - uses: actions/upload-artifact@v4
         if: always()
@@ -129,7 +139,7 @@ jobs:
       - name: Publish screenshots to the ci-screens branch (for review)
         if: always()
         run: |
-          for d in shots shots-dark; do (cd $d && python3 - <<'PY' || true
+          for d in shots shots-dark shots-small; do (cd $d && python3 - <<'PY' || true
           import json, os
           for m in json.load(open("manifest.json")):
               for a in m.get("attachments", []):
@@ -139,6 +149,7 @@ jobs:
           PY
           ); done
           for f in shots-dark/*.png; do [ -f "$f" ] && mv "$f" "shots/dark-$(basename "$f")"; done
+          for f in shots-small/*.png; do [ -f "$f" ] && mv "$f" "shots/small-$(basename "$f")"; done
           cd shots
           find . -type f ! -name '*.png' ! -name '*.jpg' ! -name '*.jpeg' -delete || true
           ls

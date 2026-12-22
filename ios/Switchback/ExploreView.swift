@@ -29,7 +29,7 @@ struct ExploreView: View {
         NavigationStack(path: $path) {
             ZStack(alignment: .bottom) {
                 TrailMap(mode: .explore, trails: filtered, focus: selected, locateToken: locateToken,
-                         cameraBounds: store.regionInfos.first?.bbox,
+                         cameraBounds: store.regionInfos.first?.bbox, bottomInset: sheetHeight,
                          onSelectTrail: { id in selectedId = id; expanded = false },
                          onRegionChange: { b, z in visible = b; zoom = z })
                     .ignoresSafeArea(edges: .top)
@@ -67,6 +67,7 @@ struct ExploreView: View {
                     }
                     sheet
                 }
+                .measureHeight($sheetHeight)
             }
             .navigationDestination(for: String.self) { id in
                 if let t = store.trail(id) { TrailDetailView(trail: t) }
@@ -88,6 +89,7 @@ struct ExploreView: View {
     }
 
     @State private var areaTooBig = false
+    @State private var sheetHeight: CGFloat = 0
 
     private func areaName() -> String {
         let near = inView.first?.parkName ?? inView.first?.name

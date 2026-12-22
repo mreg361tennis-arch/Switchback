@@ -20,6 +20,7 @@ struct TrailMap: UIViewRepresentable {
     var showsUser = true
     var locateToken = 0
     var cameraBounds: [Double]? = nil         // fit to this bbox once
+    var bottomInset: CGFloat = 0              // height of a panel covering the bottom of the map
     var onSelectTrail: (String) -> Void = { _ in }
     var onRegionChange: ([Double], Double) -> Void = { _, _ in }
 
@@ -49,6 +50,18 @@ struct TrailMap: UIViewRepresentable {
     func updateUIView(_ map: MLNMapView, context: Context) {
         let c = context.coordinator
         c.parent = self
+        // keep the position dot and the camera centre in the part of the map that isn't covered
+        if abs(map.contentInset.bottom - bottomInset) > 1 {
+            map.automaticallyAdjustsContentInset = false
+            var inset = map.contentInset
+            inset.bottom = bottomInset
+            map.setContentInset(inset, animated: false, completionHandler: nil)
+            if map.userTrackingMode != .none {
+                let mode = map.userTrackingMode
+                map.userTrackingMode = .none
+                map.userTrackingMode = mode
+            }
+        }
         c.refreshData()
         if locateToken != c.lastLocateToken {
             c.lastLocateToken = locateToken
