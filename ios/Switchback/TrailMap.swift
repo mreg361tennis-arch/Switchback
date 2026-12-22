@@ -1,0 +1,247 @@
+import MapLibre
+import SwiftUI
+import SwitchbackCore
+import UIKit
+
+enum MapColors {
+    static let trail = UIColor(red: 0.17, green: 0.50, blue: 0.24, alpha: 1)
+    static let walked = UIColor(red: 0.10, green: 0.45, blue: 0.95, alpha: 1)
+    static let casing = UIColor.white
+}
+
+/// One map view used for Explore, trail previews and navigation.
+struct TrailMap: UIViewRepresentable {
+    enum Mode: Equatable { case explore, detail, navigate }
+
+    var mode: Mode
+    var trails: [Trail] = []
+    var focus: Trail? = nil
+    var walked: [LonLat] = []
+    var showsUser = true
+    var locateToken = 0
+    var cameraBounds: [Double]? = nil         // fit to this bbox once
+    var onSelectTrail: (String) -> Void = { _ in }
+    var onRegionChange: ([Double], Double) -> Void = { _, _ in }
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeUIView(context: Context) -> MLNMapView {
+        let map = MLNMapView(frame: .zero, styleURL: Config.styleURL)
+        map.delegate = context.coordinator
+        map.logoView.isHidden = true
+        map.compassViewPosition = .topLeft
+        map.showsScale = mode != .detail
+        map.scaleBarPosition = .topLeft
+        map.minimumZoomLevel = 2
+        map.maximumZoomLevel = 17
+        map.showsUserLocation = showsUser
+        map.setCenter(CLLocationCoordinate2D(latitude: 34.87, longitude: -111.76), zoomLevel: 10, animated: false)
+        if mode == .explore {
+            let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.tapped(_:)))
+            for g in map.gestureRecognizers ?? [] where g is UITapGestureRecognizer { tap.require(toFail: g) }
+            map.addGestureRecognizer(tap)
+        }
+        if mode == .navigate { map.userTrackingMode = .followWithHeading }
+        context.coordinator.map = map
+        return map
+    }
+
+    func updateUIView(_ map: MLNMapView, context: Context) {
+        let c = context.coordinator
+        c.parent = self
+        c.refreshData()
+        if locateToken != c.lastLocateToken {
+            c.lastLocateToken = locateToken
+            if let loc = map.userLocation?.location {
+                map.setCenter(loc.coordinate, zoomLevel: max(map.zoomLevel, 13), animated: true)
+            }
+            map.userTrackingMode = mode == .navigate ? .followWithHeading : .follow
+        }
+        if let b = cameraBounds, b != c.fittedBounds, b.count == 4 {
+            c.fittedBounds = b
+            let bounds = MLNCoordinateBounds(sw: CLLocationCoordinate2D(latitude: b[1], longitude: b[0]),
+                                             ne: CLLocationCoordinate2D(latitude: b[3], longitude: b[2]))
+            map.setVisibleCoordinateBounds(bounds, edgePadding: UIEdgeInsets(top: 50, left: 40, bottom: 50, right: 40), animated: false)
+        }
+    }
+
+    final class Coordinator: NSObject, MLNMapViewDelegate {
+        var parent: TrailMap
+        weak var map: MLNMapView?
+        var styleLoaded = false
+        var lastLocateToken = 0
+        var fittedBounds: [Double]?
+        private var shownTrailIds: [String] = []
+        private var shownWalkedCount = -1
+        private var shownFocus: String?
+
+        init(_ p: TrailMap) { parent = p }
+
+        func mapView(_ mapView: MLNMapView, didFinishLoading style: MLNStyle) {
+            styleLoaded = true
+            addLayers(style)
+            shownTrailIds = []; shownWalkedCount = -1; shownFocus = nil
+            refreshData()
+        }
+
+        func mapView(_ mapView: MLNMapView, regionDidChangeAnimated animated: Bool) {
+            let b = mapView.visibleCoordinateBounds
+            parent.onRegionChange([b.sw.longitude, b.sw.latitude, b.ne.longitude, b.ne.latitude], mapView.zoomLevel)
+        }
+
+        private func pillImage() -> UIImage {
+            let size = CGSize(width: 40, height: 28)
+            let img = UIGraphicsImageRenderer(size: size).image { ctx in
+                let r = CGRect(origin: .zero, size: size).insetBy(dx: 1, dy: 1)
+                let path = UIBezierPath(roundedRect: r, cornerRadius: 13)
+                UIColor.white.setFill(); path.fill()
+                UIColor(white: 0.75, alpha: 1).setStroke(); path.lineWidth = 1; path.stroke()
+            }
+            return img.resizableImage(withCapInsets: UIEdgeInsets(top: 13, left: 14, bottom: 13, right: 14), resizingMode: .stretch)
+        }
+
+        private func zoomStops(_ stops: [NSNumber: NSNumber]) -> NSExpression {
+            NSExpression(format: "mgl_interpolate:withCurveType:parameters:stops:($zoomLevel, 'linear', nil, %@)", stops)
+        }
+
+        func addLayers(_ style: MLNStyle) {
+            let trails = MLNShapeSource(identifier: "sb-trails", shape: nil, options: nil)
+            style.addSource(trails)
+            let walked = MLNShapeSource(identifier: "sb-walked", shape: nil, options: nil)
+            style.addSource(walked)
+
+            let minZ: Float = parent.mode == .explore ? 11 : 0
+            let casing = MLNLineStyleLayer(identifier: "sb-trail-casing", source: trails)
+            casing.minimumZoomLevel = minZ
+            casing.lineColor = NSExpression(forConstantValue: MapColors.casing)
+            casing.lineWidth = zoomStops([11: 3, 14: 6, 17: 9])
+            casing.lineCap = NSExpression(forConstantValue: "round")
+            casing.lineJoin = NSExpression(forConstantValue: "round")
+            casing.lineOpacity = NSExpression(forConstantValue: 0.85)
+            style.addLayer(casing)
+            let line = MLNLineStyleLayer(identifier: "sb-trail-line", source: trails)
+            line.minimumZoomLevel = minZ
+            line.lineColor = NSExpression(forConstantValue: MapColors.trail)
+            line.lineWidth = zoomStops([11: 1.5, 14: 3.5, 17: 5.5])
+            line.lineCap = NSExpression(forConstantValue: "round")
+            line.lineJoin = NSExpression(forConstantValue: "round")
+            style.addLayer(line)
+
+            let walkedLine = MLNLineStyleLayer(identifier: "sb-walked-line", source: walked)
+            walkedLine.lineColor = NSExpression(forConstantValue: MapColors.walked)
+            walkedLine.lineWidth = zoomStops([11: 2, 14: 4, 17: 6])
+            walkedLine.lineCap = NSExpression(forConstantValue: "round")
+            walkedLine.lineJoin = NSExpression(forConstantValue: "round")
+            style.addLayer(walkedLine)
+
+            if parent.mode == .explore {
+                let heads = MLNShapeSource(identifier: "sb-heads", shape: nil, options: [
+                    .clustered: true, .clusterRadius: 45, .maximumZoomLevelForClustering: 12,
+                ])
+                style.addSource(heads)
+                style.setImage(pillImage(), forName: "sb-pill")
+                let bubbles = MLNSymbolStyleLayer(identifier: "sb-clusters", source: heads)
+                bubbles.predicate = NSPredicate(format: "cluster == YES")
+                bubbles.text = NSExpression(format: "mgl_join({CAST(point_count, 'NSString'), ' trails'})")
+                bubbles.textFontNames = NSExpression(forConstantValue: ["Noto Sans Regular"])
+                bubbles.textFontSize = NSExpression(forConstantValue: 14)
+                bubbles.textColor = NSExpression(forConstantValue: UIColor(white: 0.1, alpha: 1))
+                bubbles.iconImageName = NSExpression(forConstantValue: "sb-pill")
+                bubbles.iconTextFit = NSExpression(forConstantValue: "both")
+                bubbles.iconTextFitPadding = NSExpression(forConstantValue: NSValue(uiEdgeInsets: UIEdgeInsets(top: 5, left: 10, bottom: 5, right: 10)))
+                bubbles.iconAllowsOverlap = NSExpression(forConstantValue: true)
+                bubbles.textAllowsOverlap = NSExpression(forConstantValue: true)
+                style.addLayer(bubbles)
+                let pins = MLNCircleStyleLayer(identifier: "sb-pins", source: heads)
+                pins.predicate = NSPredicate(format: "cluster != YES")
+                pins.circleColor = NSExpression(forConstantValue: UIColor.white)
+                pins.circleRadius = zoomStops([8: 5, 14: 8])
+                pins.circleStrokeColor = NSExpression(forConstantValue: MapColors.trail)
+                pins.circleStrokeWidth = NSExpression(forConstantValue: 2.5)
+                style.addLayer(pins)
+                let selected = MLNCircleStyleLayer(identifier: "sb-selected", source: heads)
+                selected.predicate = NSPredicate(format: "id == ''")
+                selected.circleColor = NSExpression(forConstantValue: MapColors.trail)
+                selected.circleRadius = NSExpression(forConstantValue: 9)
+                selected.circleStrokeColor = NSExpression(forConstantValue: UIColor.white)
+                selected.circleStrokeWidth = NSExpression(forConstantValue: 3)
+                style.addLayer(selected)
+            } else {
+                let start = MLNShapeSource(identifier: "sb-start", shape: nil, options: nil)
+                style.addSource(start)
+                let s = MLNCircleStyleLayer(identifier: "sb-start-dot", source: start)
+                s.circleColor = NSExpression(forConstantValue: MapColors.trail)
+                s.circleRadius = NSExpression(forConstantValue: 7)
+                s.circleStrokeColor = NSExpression(forConstantValue: UIColor.white)
+                s.circleStrokeWidth = NSExpression(forConstantValue: 3)
+                style.addLayer(s)
+            }
+        }
+
+        func refreshData() {
+            guard styleLoaded, let style = map?.style else { return }
+            let list: [Trail]
+            switch parent.mode {
+            case .explore: list = parent.trails
+            case .detail, .navigate: list = parent.focus.map { [$0] } ?? []
+            }
+            let ids = list.map(\.id)
+            if ids != shownTrailIds, let src = style.source(withIdentifier: "sb-trails") as? MLNShapeSource {
+                shownTrailIds = ids
+                var feats: [MLNShape & MLNFeature] = []
+                for t in list {
+                    for seg in t.display where seg.count > 1 {
+                        var c = seg.map { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon) }
+                        let f = MLNPolylineFeature(coordinates: &c, count: UInt(c.count))
+                        f.attributes = ["id": t.id]
+                        feats.append(f)
+                    }
+                }
+                src.shape = MLNShapeCollectionFeature(shapes: feats)
+                if parent.mode == .explore, let heads = style.source(withIdentifier: "sb-heads") as? MLNShapeSource {
+                    let pts: [MLNPointFeature] = list.map { t in
+                        let p = MLNPointFeature()
+                        p.coordinate = CLLocationCoordinate2D(latitude: t.start.lat, longitude: t.start.lon)
+                        p.attributes = ["id": t.id, "name": t.name]
+                        return p
+                    }
+                    heads.shape = MLNShapeCollectionFeature(shapes: pts.map { $0 as MLNShape & MLNFeature })
+                }
+                if parent.mode != .explore, let t = parent.focus, let start = style.source(withIdentifier: "sb-start") as? MLNShapeSource {
+                    let p = MLNPointFeature()
+                    p.coordinate = CLLocationCoordinate2D(latitude: t.start.lat, longitude: t.start.lon)
+                    start.shape = p
+                }
+            }
+            if parent.mode == .explore, shownFocus != parent.focus?.id,
+               let sel = style.layer(withIdentifier: "sb-selected") as? MLNCircleStyleLayer {
+                shownFocus = parent.focus?.id
+                sel.predicate = NSPredicate(format: "id == %@ AND cluster != YES", parent.focus?.id ?? "")
+            }
+            if parent.walked.count != shownWalkedCount, let src = style.source(withIdentifier: "sb-walked") as? MLNShapeSource {
+                shownWalkedCount = parent.walked.count
+                if parent.walked.count > 1 {
+                    var c = parent.walked.map { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon) }
+                    src.shape = MLNPolylineFeature(coordinates: &c, count: UInt(c.count))
+                } else {
+                    src.shape = nil
+                }
+            }
+        }
+
+        @objc func tapped(_ g: UITapGestureRecognizer) {
+            guard let map else { return }
+            let pt = g.location(in: map)
+            let rect = CGRect(x: pt.x - 22, y: pt.y - 22, width: 44, height: 44)
+            let clusters = map.visibleFeatures(in: rect, styleLayerIdentifiers: ["sb-clusters"])
+            if let c = clusters.first {
+                map.setCenter(c.coordinate, zoomLevel: min(map.zoomLevel + 2, 15), animated: true)
+                return
+            }
+            let pins = map.visibleFeatures(in: rect, styleLayerIdentifiers: ["sb-pins", "sb-trail-line"])
+            if let id = pins.first?.attribute(forKey: "id") as? String {
+                parent.onSelectTrail(id)
+            }
+        }
+    }
+}

@@ -1,0 +1,68 @@
+import XCTest
+
+final class SmokeTests: XCTestCase {
+    var app: XCUIApplication!
+
+    override func setUp() {
+        continueAfterFailure = true
+        app = XCUIApplication()
+        app.launchArguments = ["-UITest"]
+        app.launch()
+    }
+
+    func shot(_ name: String) {
+        let a = XCTAttachment(screenshot: app.screenshot())
+        a.name = name
+        a.lifetime = .keepAlways
+        add(a)
+    }
+
+    func testExploreSearchTrailAndNavigate() throws {
+        XCTAssertTrue(app.otherElements["exploreMap"].waitForExistence(timeout: 20) || app.tabBars.firstMatch.exists)
+        sleep(12) // map tiles and trail data load from the network
+        shot("01-explore")
+
+        let search = app.textFields["searchField"]
+        XCTAssertTrue(search.waitForExistence(timeout: 10))
+        search.tap()
+        search.typeText("Soldier Pass")
+        let row = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Soldier Pass'")).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 30), "Soldier Pass not found in search")
+        shot("02-search")
+        row.tap()
+        XCTAssertTrue(app.staticTexts["trailTitle"].waitForExistence(timeout: 10))
+        sleep(6)
+        shot("03-trail-page")
+        app.swipeUp()
+        sleep(1)
+        shot("04-trail-page-lower")
+
+        let nav = app.buttons["navigateButton"]
+        if nav.waitForExistence(timeout: 5) {
+            nav.tap()
+            let start = app.buttons["startNavigation"]
+            XCTAssertTrue(start.waitForExistence(timeout: 10))
+            start.tap()
+            sleep(15) // the workflow moves the simulated location along the trail
+            shot("05-navigating")
+            XCTAssertTrue(app.otherElements["navStats"].exists || app.staticTexts["Distance"].exists)
+        }
+
+        app.tabBars.buttons["Saved"].tap()
+        sleep(2)
+        shot("06-saved")
+    }
+
+    func testIslandTrailExists() throws {
+        let search = app.textFields["searchField"]
+        XCTAssertTrue(search.waitForExistence(timeout: 20))
+        search.tap()
+        search.typeText("Island")
+        let row = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Island Trail'")).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 30), "Island Trail not found")
+        row.tap()
+        XCTAssertTrue(app.staticTexts["trailTitle"].waitForExistence(timeout: 10))
+        sleep(6)
+        shot("07-island-trail")
+    }
+}

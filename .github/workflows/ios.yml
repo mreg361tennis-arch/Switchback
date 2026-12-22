@@ -1,0 +1,114 @@
+name: iPhone app (unsigned IPA)
+
+on:
+  push:
+    branches: [main]
+    paths: ["ios/**", ".github/workflows/ios.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ios
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 75
+    env:
+      SITE_URL: https://mreg361tennis-arch.github.io/Switchback
+      BUNDLE_ID: io.github.mreg361tennis-arch.switchback
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Pick Xcode
+        run: |
+          ls -d /Applications/Xcode*.app
+          X=$(ls -d /Applications/Xcode_*.app | grep -v -i beta | sort -V | tail -1)
+          sudo xcode-select -s "$X"
+          xcodebuild -version
+          xcrun simctl list runtimes | tail -5
+
+      - name: Core unit tests
+        working-directory: ios/SwitchbackCore
+        run: swift test 2>&1 | tail -40
+
+      - name: Ship current trail data inside the app
+        run: |
+          set +e
+          mkdir -p ios/Switchback/Resources/Bundled
+          if curl -sf "$SITE_URL/data/regions.json" -o /tmp/regions.json; then
+            python3 - <<'PY'
+          import json, subprocess, os
+          idx = json.load(open("/tmp/regions.json"))
+          for r in idx["regions"]:
+              out = f"ios/Switchback/Resources/Bundled/region-{r['id']}.json"
+              subprocess.run(["curl", "-sf", os.environ["SITE_URL"] + "/" + r["bundle"], "-o", out], check=True)
+              print("bundled", r["id"], os.path.getsize(out))
+          PY
+          else
+            echo "trail data site not reachable yet; the app will download it on first launch"
+          fi
+          ls -la ios/Switchback/Resources/Bundled
+
+      - name: Generate Xcode project
+        working-directory: ios
+        run: |
+          brew install xcodegen >/dev/null
+          xcodegen generate
+
+      - name: UI smoke test on the simulator
+        id: uitest
+        working-directory: ios
+        continue-on-error: true
+        run: |
+          DEV=$(xcrun simctl list devices available -j | python3 -c "
+          import json,sys
+          d=json.load(sys.stdin)['devices']
+          c=[(rt,x) for rt,xs in d.items() if 'iOS' in rt for x in xs if x['name'].startswith('iPhone')]
+          c.sort(key=lambda t:(t[0],t[1]['name']))
+          print(c[-1][1]['udid'])")
+          echo "device $DEV"
+          xcrun simctl boot "$DEV" || true
+          xcrun simctl bootstatus "$DEV" -b
+          xcrun simctl privacy "$DEV" grant location-always "$BUNDLE_ID" || true
+          xcrun simctl location "$DEV" set 34.8830,-111.7856 || true
+          xcodebuild test -project Switchback.xcodeproj -scheme Switchback \
+            -destination "id=$DEV" -resultBundlePath "$RUNNER_TEMP/ui.xcresult" \
+            CODE_SIGNING_ALLOWED=NO 2>&1 | tail -80
+
+      - name: Export screenshots
+        if: always()
+        run: |
+          mkdir -p shots
+          xcrun xcresulttool export attachments --path "$RUNNER_TEMP/ui.xcresult" --output-path shots 2>&1 | tail -3 || true
+          ls -la shots | head -30
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots
+          path: shots
+
+      - name: Build unsigned IPA
+        working-directory: ios
+        run: |
+          xcodebuild -project Switchback.xcodeproj -scheme Switchback -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build 2>&1 | tail -30
+          rm -rf Payload && mkdir Payload
+          cp -R build/Build/Products/Release-iphoneos/Switchback.app Payload/
+          ls Payload/Switchback.app/Frameworks || true
+          zip -qry ../Switchback.ipa Payload
+          ls -la ../Switchback.ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Switchback-ipa
+          path: Switchback.ipa
+
+      - name: Fail if the UI test failed
+        if: steps.uitest.outcome == 'failure'
+        run: exit 1

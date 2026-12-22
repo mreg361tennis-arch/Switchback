@@ -1,0 +1,106 @@
+import Foundation
+
+public enum Units {
+    public static let metersPerMile = 1609.344
+    public static let feetPerMeter = 3.28084
+
+    public static func miles(_ m: Double) -> String {
+        let mi = m / metersPerMile
+        return mi < 10 ? String(format: "%.1f mi", mi) : String(format: "%.0f mi", mi)
+    }
+
+    public static func feet(_ m: Double) -> String {
+        let ft = Int((m * feetPerMeter).rounded())
+        let f = NumberFormatter()
+        f.numberStyle = .decimal
+        return (f.string(from: NSNumber(value: ft)) ?? "\(ft)") + " ft"
+    }
+
+    public static func duration(minutes: Int) -> String {
+        if minutes < 60 { return "\(minutes) min" }
+        let h = minutes / 60, m = minutes % 60
+        return m == 0 ? "\(h) h" : "\(h) h \(m) min"
+    }
+
+    public static func clock(seconds: Double) -> String {
+        let s = Int(seconds)
+        return String(format: "%d:%02d:%02d", s / 3600, (s % 3600) / 60, s % 60)
+    }
+
+    public static func bytes(_ b: Int) -> String {
+        let f = ByteCountFormatter()
+        f.countStyle = .file
+        return f.string(fromByteCount: Int64(b))
+    }
+
+    /// Minutes per mile, from meters and seconds.
+    public static func pace(meters: Double, seconds: Double) -> String {
+        guard meters > 50, seconds > 0 else { return "–" }
+        let minPerMile = seconds / 60 / (meters / metersPerMile)
+        let m = Int(minPerMile), s = Int((minPerMile - Double(m)) * 60)
+        return String(format: "%d:%02d /mi", m, s)
+    }
+}
+
+public enum GPX {
+    static func esc(_ s: String) -> String {
+        s.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;").replacingOccurrences(of: "\"", with: "&quot;")
+    }
+
+    public static func track(name: String, points: [LonLat], elevations: [Double]? = nil, times: [Date]? = nil) -> String {
+        let iso = ISO8601DateFormatter()
+        var s = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <gpx version="1.1" creator="Switchback" xmlns="http://www.topografix.com/GPX/1/1">
+        <trk><name>\(esc(name))</name><trkseg>
+
+        """
+        for (i, p) in points.enumerated() {
+            s += String(format: "<trkpt lat=\"%.6f\" lon=\"%.6f\">", p.lat, p.lon)
+            if let e = elevations, i < e.count { s += String(format: "<ele>%.1f</ele>", e[i]) }
+            if let t = times, i < t.count { s += "<time>\(iso.string(from: t[i]))</time>" }
+            s += "</trkpt>\n"
+        }
+        s += "</trkseg></trk>\n</gpx>\n"
+        return s
+    }
+
+    public static func trail(_ t: Trail) -> String {
+        let line = Polyline(t.coords)
+        let elev = t.coords.indices.map { i -> Double in
+            let d = line.cumulative[i]
+            return t.profile.min(by: { abs($0.distance - d) < abs($1.distance - d) })?.elevation ?? 0
+        }
+        return track(name: t.name, points: t.coords, elevations: elev)
+    }
+}
+
+public enum TileMath {
+    public static func tileXY(_ p: LonLat, zoom z: Int) -> (x: Double, y: Double) {
+        let n = pow(2.0, Double(z))
+        let x = (p.lon + 180) / 360 * n
+        let latR = p.lat * .pi / 180
+        let y = (1 - asinh(tan(latR)) / .pi) / 2 * n
+        return (x, y)
+    }
+
+    public static func tileCount(bbox: [Double], zoom z: Int) -> Int {
+        let a = tileXY(LonLat(bbox[0], bbox[3]), zoom: z)
+        let b = tileXY(LonLat(bbox[2], bbox[1]), zoom: z)
+        return (Int(b.x) - Int(a.x) + 1) * (Int(b.y) - Int(a.y) + 1)
+    }
+
+    /// Rough download size for an area: tiles per zoom times average tile size per zoom.
+    public static func estimateBytes(bbox: [Double], zooms: ClosedRange<Int>, stats: TileStats?) -> Int {
+        var total = 0.0
+        for z in zooms {
+            let n = Double(tileCount(bbox: bbox, zoom: z))
+            let k = String(z)
+            total += n * (stats?.baseAvgBytes?[k] ?? 20_000)
+            if z >= 11 && z <= 14 { total += n * (stats?.contourAvgBytes?[k] ?? 5_000) }
+            if z <= 13 { total += n * (stats?.terrainAvgBytes?[k] ?? 60_000) }
+        }
+        return Int(total)
+    }
+}

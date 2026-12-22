@@ -1,0 +1,144 @@
+import Foundation
+import SwiftUI
+import SwitchbackCore
+
+struct RegionIndexEntry: Codable, Hashable {
+    var id: String
+    var name: String
+    var bbox: [Double]
+    var bundle: String
+    var bundleSha1: String
+    var trailCount: Int
+    var builtAt: String
+
+    enum CodingKeys: String, CodingKey {
+        case id, name, bbox, bundle
+        case bundleSha1 = "bundle_sha1", trailCount = "trail_count", builtAt = "built_at"
+    }
+}
+
+struct RegionIndex: Codable { var schema: Int; var regions: [RegionIndexEntry] }
+
+struct RecordedHike: Codable, Identifiable, Hashable {
+    var id: UUID
+    var trailId: String?
+    var name: String
+    var start: Date
+    var end: Date
+    var distanceM: Double
+    var movingSeconds: Double
+    var gainM: Double
+    var lossM: Double
+    var path: [LonLat]
+}
+
+@MainActor
+final class DataStore: ObservableObject {
+    @Published private(set) var trails: [Trail] = []
+    @Published private(set) var parks: [Park] = []
+    @Published private(set) var regions: [RegionIndexEntry] = []
+    @Published private(set) var tileStats: TileStats?
+    @Published private(set) var status: String = "Loading trails…"
+    @Published var savedIds: Set<String> = [] { didSet { saveSaved() } }
+    @Published private(set) var hikes: [RecordedHike] = []
+
+    private(set) var trailById: [String: Trail] = [:]
+    private(set) var parkById: [String: Park] = [:]
+    private let fm = FileManager.default
+
+    private var dir: URL {
+        let d = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Switchback", isDirectory: true)
+        try? fm.createDirectory(at: d, withIntermediateDirectories: true)
+        return d
+    }
+
+    init() {
+        savedIds = Set(UserDefaults.standard.stringArray(forKey: "savedTrailIds") ?? [])
+        loadHikes()
+    }
+
+    private func saveSaved() { UserDefaults.standard.set(Array(savedIds), forKey: "savedTrailIds") }
+
+    func trail(_ id: String) -> Trail? { trailById[id] }
+    func park(_ id: String) -> Park? { parkById[id] }
+    func trails(in park: Park) -> [Trail] { park.trailIds.compactMap { trailById[$0] } }
+    func isSaved(_ t: Trail) -> Bool { savedIds.contains(t.id) }
+    func toggleSaved(_ t: Trail) { if savedIds.contains(t.id) { savedIds.remove(t.id) } else { savedIds.insert(t.id) } }
+
+    // MARK: loading
+
+    func load() async {
+        loadLocal()
+        await refresh()
+    }
+
+    /// Cached copies first (works offline), then the copies shipped inside the app.
+    private func loadLocal() {
+        var bundles: [RegionBundle] = []
+        let cached = (try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
+        for url in cached where url.lastPathComponent.hasPrefix("region-") && url.pathExtension == "json" {
+            if let d = try? Data(contentsOf: url), let b = try? RegionBundle.decode(d) { bundles.append(b) }
+        }
+        if bundles.isEmpty, let shipped = Bundle.main.urls(forResourcesWithExtension: "json", subdirectory: nil) {
+            for url in shipped where url.lastPathComponent.hasPrefix("region-") {
+                if let d = try? Data(contentsOf: url), let b = try? RegionBundle.decode(d) { bundles.append(b) }
+            }
+        }
+        apply(bundles)
+    }
+
+    private func apply(_ bundles: [RegionBundle]) {
+        var ts: [Trail] = [], ps: [Park] = []
+        for b in bundles { ts += b.trails; ps += b.parks; tileStats = b.tiles ?? tileStats }
+        trails = ts.sorted { $0.name < $1.name }
+        parks = ps.sorted { $0.trailIds.count > $1.trailIds.count }
+        trailById = Dictionary(ts.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        parkById = Dictionary(ps.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        status = trails.isEmpty ? "No trail data yet. Connect to the internet once to load it." : "\(trails.count) trails"
+    }
+
+    /// Fetch the region list and any bundle that changed.
+    func refresh() async {
+        var req = URLRequest(url: Config.regionsIndexURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
+        req.setValue(Config.userAgent, forHTTPHeaderField: "User-Agent")
+        guard let (data, resp) = try? await URLSession.shared.data(for: req),
+              (resp as? HTTPURLResponse)?.statusCode == 200,
+              let index = try? JSONDecoder().decode(RegionIndex.self, from: data) else { return }
+        regions = index.regions
+        var changed = false
+        for r in index.regions {
+            let local = dir.appendingPathComponent("region-\(r.id).json")
+            let shaKey = "bundleSha1-\(r.id)"
+            if fm.fileExists(atPath: local.path), UserDefaults.standard.string(forKey: shaKey) == r.bundleSha1 { continue }
+            var breq = URLRequest(url: Config.siteURL.appendingPathComponent(r.bundle), timeoutInterval: 120)
+            breq.setValue(Config.userAgent, forHTTPHeaderField: "User-Agent")
+            guard let (bd, br) = try? await URLSession.shared.data(for: breq),
+                  (br as? HTTPURLResponse)?.statusCode == 200,
+                  (try? RegionBundle.decode(bd)) != nil else { continue }
+            try? bd.write(to: local, options: .atomic)
+            UserDefaults.standard.set(r.bundleSha1, forKey: shaKey)
+            changed = true
+        }
+        if changed || trails.isEmpty { loadLocal() }
+    }
+
+    // MARK: recorded hikes
+
+    private var hikesURL: URL { dir.appendingPathComponent("hikes.json") }
+
+    private func loadHikes() {
+        if let d = try? Data(contentsOf: hikesURL), let h = try? JSONDecoder().decode([RecordedHike].self, from: d) {
+            hikes = h.sorted { $0.start > $1.start }
+        }
+    }
+
+    func addHike(_ h: RecordedHike) {
+        hikes.insert(h, at: 0)
+        if let d = try? JSONEncoder().encode(hikes) { try? d.write(to: hikesURL, options: .atomic) }
+    }
+
+    func deleteHike(_ h: RecordedHike) {
+        hikes.removeAll { $0.id == h.id }
+        if let d = try? JSONEncoder().encode(hikes) { try? d.write(to: hikesURL, options: .atomic) }
+    }
+}
