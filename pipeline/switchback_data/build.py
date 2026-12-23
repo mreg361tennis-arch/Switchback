@@ -56,6 +56,9 @@ def trim_loops(trails: list, log) -> list:
     return base + kept
 
 
+WALK_IN_M = 1200   # a route or loop may start this far along trails from a road, car park or trailhead by a road
+
+
 def network_short(name: str) -> str:
     return re.sub(r"\s+trail$", "", name, flags=re.I).strip()
 
@@ -233,10 +236,35 @@ def main(argv=None):
     good_th = [c for c, _ in od.trailheads if drivable_at(c)]
     th_tree = shapely.STRtree(shapely.points(np.array(good_th))) if good_th else None
 
+    # walking distance on the trail network from the nearest road end, car park or trailhead by a road
+    import heapq
+    nodes_arr = np.array(net["nodes"], dtype=float)
+    node_tree = shapely.STRtree(shapely.points(nodes_arr)) if len(nodes_arr) else None
+    adj = {}
+    for ti, a0, a1, n0, n1, ln in net["edges"]:
+        adj.setdefault(n0, []).append((n1, ln)); adj.setdefault(n1, []).append((n0, ln))
+    walk_in = {}
+    heap = [(0.0, n) for n, (kind, _) in starts.items()
+            if kind in ("parking", "road") or drivable_at(tuple(nodes_arr[n]))]
+    heapq.heapify(heap)
+    while heap:
+        dist, n = heapq.heappop(heap)
+        if n in walk_in or dist > WALK_IN_M:
+            continue
+        walk_in[n] = dist
+        for m, ln in adj.get(n, ()):
+            if m not in walk_in:
+                heapq.heappush(heap, (dist + ln, m))
+
     def drivable(c):
         if drivable_at(c, 400, 100):
             return True
-        return bool(th_tree is not None and len(th_tree.query(shapely.Point(c), predicate="dwithin", distance=200 / 100_000.0)))
+        if th_tree is not None and len(th_tree.query(shapely.Point(c), predicate="dwithin", distance=200 / 100_000.0)):
+            return True
+        if node_tree is None:
+            return False
+        i = node_tree.query_nearest(shapely.Point(c), max_distance=60 / 100_000.0)
+        return len(i) > 0 and int(i[0]) in walk_in
 
     def street_gap(c):
         if street_tree_all is None:
