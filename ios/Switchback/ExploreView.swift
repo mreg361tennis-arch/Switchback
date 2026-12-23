@@ -1,3 +1,4 @@
+import CoreLocation
 import Charts
 import MapLibre
 import SwiftUI
@@ -44,18 +45,20 @@ struct ExploreView: View {
     @AppStorage("layerSatellite") private var satellite = false
     @State private var filter = TrailFilter()
     @State private var query = ""
-    @State private var sort = TrailSort.closest
+    @State private var sort = TrailSort.scenic
     @State private var visible: [Double] = [-112.1, 34.6, -111.35, 35.45]
     @State private var zoom: Double = 10
     @State private var selectedId: String?
     /// Every hike behind the last map tap, shown one at a time with arrows ("1 / 3").
     @State private var tapHits: [String] = []
     @State private var tapIndex = 0
-    @State private var detent = SheetDetent.peek
+    // Explore opens as the full-screen list, with the map one tap away
+    @State private var detent = SheetDetent.full
     // the finger's offset while the panel is dragged; reset in the same animation as the snap, so it doesn't jump
     @State private var drag: CGFloat = 0
     @State private var headerHeight: CGFloat = 150
     @State private var locateToken = 0
+    @State private var openedNearMe = false
     @State private var path = NavigationPath()
     @State private var drawing = false
     @State private var directionsTo: Place?
@@ -179,6 +182,16 @@ struct ExploreView: View {
                      onMapReady: { handle.map = $0 }, pins: store.pins, buildings3D: buildings3D, satellite: satellite)
                 .ignoresSafeArea(edges: .top)
                 .accessibilityIdentifier("exploreMap")
+                .onAppear {
+                    // open on the trails around her when she's inside an area we have trails for
+                    guard !openedNearMe else { return }
+                    openedNearMe = true
+                    if let here = CLLocationManager().location?.coordinate,
+                       store.regionInfos.contains(where: { b in b.bbox.count == 4 && here.longitude >= b.bbox[0] && here.longitude <= b.bbox[2]
+                                                         && here.latitude >= b.bbox[1] && here.latitude <= b.bbox[3] }) {
+                        locateToken += 1
+                    }
+                }
 
             if selecting {
                 AreaSelector(box: $box, estimate: boxEstimate(geo), onCancel: { selecting = false },
@@ -451,6 +464,13 @@ struct ExploreView: View {
         }
         .scrollDismissesKeyboard(.immediately)
         .accessibilityIdentifier("trailList")
+        // browsing: photos start half a second after the list settles, stop when it changes or Explore closes
+        .task(id: "\(sort.rawValue)|\(String(describing: filter))|\(visible.map { Int($0 * 100) })|\(query.isEmpty)") {
+            guard query.isEmpty, detent != .peek else { return }
+            preloader.stop()
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            if !Task.isCancelled { preloader.activate() }
+        }
     }
 
     @ViewBuilder private var areaResults: some View {
@@ -465,8 +485,28 @@ struct ExploreView: View {
                 }
             }
         }
+        if let last = store.recentTrails.first(where: { !$0.isCustom }) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Last viewed").font(.headline)
+                NavigationLink(value: last.id) {
+                    HStack(spacing: 10) {
+                        if let img = preloader.thumbnail(for: last, parts: last.isCombo ? store.parts(of: last) : []) {
+                            Image(uiImage: img).resizable().scaledToFill().frame(width: 54, height: 54)
+                                .clipShape(RoundedRectangle(cornerRadius: 8))
+                        } else {
+                            TrailShape(coords: last.coords).frame(width: 54, height: 54)
+                                .background(TrailShape.background, in: RoundedRectangle(cornerRadius: 8))
+                        }
+                        TrailRow(trail: last, saved: store.isSaved(last))
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("lastViewed")
+            }
+        }
         let list = sorted
-        ForEach(list.prefix(150)) { t in TrailCard(trail: t) }
+        ForEach(Array(list.prefix(150).enumerated()), id: \.element.id) { i, t in TrailCard(trail: t, rank: i) }
         if list.count > 150 {
             Text("Showing 150 of \(list.count.formatted()). Zoom in or add a filter to see the rest.")
                 .font(.footnote).foregroundStyle(.secondary)
@@ -775,24 +815,54 @@ struct TrailShape: View {
 struct TrailCard: View {
     @EnvironmentObject var store: DataStore
     @EnvironmentObject var offline: OfflineManager
+    @ObservedObject private var preloader = PhotoPreloader.shared
     var trail: Trail
+    var rank = 0
+    @State private var page = 0
 
     var body: some View {
+        let parts = trail.isCombo ? store.parts(of: trail) : []
+        let photos = preloader.cardImages(for: trail, parts: parts)
         NavigationLink(value: trail.id) {
             VStack(alignment: .leading, spacing: 5) {
-                TrailShape(coords: trail.coords)
-                    .frame(height: 160)
-                    .frame(maxWidth: .infinity)
-                    .background(TrailShape.background)
-                    .clipShape(RoundedRectangle(cornerRadius: 18))
-                    .padding(.bottom, 4)
+                ZStack(alignment: .bottomLeading) {
+                    if photos.isEmpty {
+                        TrailShape(coords: trail.coords).frame(maxWidth: .infinity).frame(height: 190).background(TrailShape.background)
+                    } else {
+                        TabView(selection: $page) {
+                            ForEach(Array(photos.enumerated()), id: \.offset) { i, img in
+                                Image(uiImage: img).resizable().scaledToFill().frame(height: 190).clipped().tag(i)
+                            }
+                        }
+                        .tabViewStyle(.page(indexDisplayMode: photos.count > 1 ? .automatic : .never))
+                        .frame(height: 190)
+                        // the route in the corner, like the trail page
+                        TrailShape(coords: trail.coords).frame(width: 58, height: 58)
+                            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
+                            .padding(10)
+                    }
+                    if hiked {
+                        Label("Hiked", systemImage: "checkmark.circle.fill").font(.caption.weight(.semibold))
+                            .padding(.horizontal, 8).padding(.vertical, 4)
+                            .background(.regularMaterial, in: Capsule())
+                            .padding(10)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    }
+                }
+                .frame(height: 190)
+                .clipShape(RoundedRectangle(cornerRadius: 18))
+                .padding(.bottom, 4)
                 HStack(alignment: .firstTextBaseline) { Text(trail.name).font(.title3.weight(.semibold)).lineLimit(2); KindBadge(trail: trail) }
-                if !trail.placeLine.isEmpty { Text(trail.placeLine).foregroundStyle(.secondary).lineLimit(1) }
+                HStack(spacing: 6) {
+                    if !trail.placeLine.isEmpty { Text(trail.placeLine).lineLimit(1) }
+                    if let r = rating { Text("·"); Image(systemName: "star.fill").foregroundStyle(.yellow); Text(String(format: "%.1f", r)) }
+                }
+                .font(.subheadline).foregroundStyle(.secondary)
                 HStack(spacing: 6) {
                     RoundedRectangle(cornerRadius: 3).fill(trail.difficulty.color).frame(width: 11, height: 11)
                     Text(trail.difficulty.label)
                     Text("·"); Text(Units.miles(trail.lengthM))
-                    Text("·"); Text("Est. \(Units.duration(minutes: trail.minutes))")
+                    Text("·"); Text("Est. \(Units.shortDuration(minutes: trail.minutes))")
                 }
                 .font(.subheadline)
                 Text("\(Units.feet(trail.gainM)) gain · \(trail.routeLabel)").font(.subheadline).foregroundStyle(.secondary)
@@ -821,6 +891,19 @@ struct TrailCard: View {
             .buttonStyle(.plain)
             .padding(10)
         }
+        // photos load as cards scroll into view, a few at a time (the same rules as search)
+        .onAppear { preloader.appeared(trail, parts: parts, rank: rank) }
+        .onDisappear { preloader.disappeared(trail, parts: parts) }
+    }
+
+    private var hiked: Bool { store.hikes.contains { $0.trailId == trail.id } }
+
+    /// Only a rating already read and checked on a trail page; nothing is looked up while scrolling.
+    private var rating: Double? {
+        for src in [ReviewSource.alltrails, .google, .googleTrailhead] {
+            if let s = SummaryStore.load(trail, src.rawValue), let r = s.rating, !s.mismatch { return r }
+        }
+        return nil
     }
 
     private var downloadIcon: String {

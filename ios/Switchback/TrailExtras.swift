@@ -874,6 +874,25 @@ final class PhotoPreloader: ObservableObject {
         }
     }
 
+    private var cardCache = NSCache<NSString, NSArray>()
+
+    /// Up to 5 saved photos for a list card, downsized; a loop uses its trails' photos. Empty until fetched.
+    func cardImages(for t: Trail, parts: [Trail]) -> [UIImage] {
+        let key = (t.id + "#\(version)") as NSString
+        if let hit = cardCache.object(forKey: key) as? [UIImage] { return hit }
+        var out: [UIImage] = []
+        for x in t.isCombo ? parts : [t] {
+            for p in (TrailExtras.loadCache(x.id)?.photos ?? []).prefix(t.isCombo ? 2 : 5) {
+                let path = TrailExtras.folder(p.owner ?? x.id).appendingPathComponent(p.file).path
+                if let img = UIImage(contentsOfFile: path) {
+                    out.append(img.preparingThumbnail(of: CGSize(width: 700, height: 420)) ?? img)
+                }
+            }
+        }
+        cardCache.setObject(out as NSArray, forKey: key)
+        return out
+    }
+
     /// The trail's first saved photo, small, for a result row (a loop uses its first part's).
     func thumbnail(for t: Trail, parts: [Trail]) -> UIImage? {
         for x in t.isCombo ? parts : [t] {
