@@ -137,3 +137,44 @@ def build(trails: List[dict], net: dict, sampler, parks, places, log=print, trai
         out.append(rec)
     log(f"loops: {len(out)} built from {len(loops)} candidates")
     return out
+
+
+def build_vias(vias: List[dict], trails: List[dict], net: dict, sampler, parks, places, named_starts=()) -> List[dict]:
+    """Records for vias.find's suggested hikes to landmarks: out and back, there by the route found."""
+    out = []
+    for v in vias:
+        steps = v["steps"]
+        raw = network.stitched(net, steps)
+        if len(raw) < 3:
+            continue
+        pts, dists = resample(raw, 10.0)
+        ele = _profile(sampler, pts)
+        gain, loss = gain_loss(ele, 4.0)
+        one_way = line_length_m(raw)
+        st = summarize(one_way, gain, loss, "out_and_back", dists, ele)
+        step = max(1, len(pts) // 300)
+        profile = [[round(dists[i], 1), round(ele[i], 1)] for i in range(0, len(pts), step)]
+        if profile[-1][0] != round(dists[-1], 1):
+            profile.append([round(dists[-1], 1), round(ele[-1], 1)])
+        park, all_parks = assign_park_by_route(parks, pts)
+        lons, lats = [c[0] for c in raw], [c[1] for c in raw]
+        start_name = v["start_name"] or _start_name(raw[0], named_starts)
+        rec = {
+            "id": "via-" + loop_id(steps), "name": v["name"], "key": v["name"].lower(), "source": "via",
+            "official": {}, "park_id": park["id"] if park else None, "park_name": park["name"] if park else None,
+            "areas": [p["name"] for p in all_parks], "locality": locality(pts[len(pts) // 2], places),
+            "subtitle": start_name or (park["name"] if park else "") or locality(pts[0], places),
+            "city": nearest_city(pts[0], places),
+            "start": [round(raw[0][0], 6), round(raw[0][1], 6)], "route_kind": "via",
+            **st, "loss_m": round(loss, 1), "max_ele_m": round(float(max(ele)), 1), "min_ele_m": round(float(min(ele)), 1),
+            "start_ele_m": round(float(ele[0]), 1),
+            "coords": [[round(x, 6), round(y, 6)] for x, y in simplify_m(raw, 1.5)],
+            "display": [],
+            "profile": profile, "bbox": [round(min(lons), 6), round(min(lats), 6), round(max(lons), 6), round(max(lats), 6)],
+            "combo": {"parts": v["parts"], "stem_m": 0, "edges": [[k, 1 if f else 0] for k, f in steps]},
+            "via_to": v["to"],
+            "_raw": raw,
+        }
+        rec["junctions"] = _cues(trails, net, steps, raw)
+        out.append(rec)
+    return out

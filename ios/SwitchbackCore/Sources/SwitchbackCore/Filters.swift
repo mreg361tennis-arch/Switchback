@@ -152,10 +152,10 @@ extension Search {
         var out: [String: Trail] = [:]
         for t in tapped { out[t.id] = t }
         let starts = tapped.map(\.start)
-        let names = Set(tapped.filter { !$0.isCombo }.map(\.name))
+        let names = Set(tapped.filter { !$0.isCombo && !$0.isVia }.map(\.name))
         for t in all where out[t.id] == nil {
             if starts.contains(where: { Geo.distance($0, t.start) < 60 }) { out[t.id] = t; continue }
-            if t.isCombo, let parts = t.combo?.parts, parts.contains(where: names.contains) { out[t.id] = t }
+            if t.isCombo || t.isVia, let parts = t.combo?.parts, parts.contains(where: names.contains) { out[t.id] = t }
         }
         return out.values.sorted { a, b in
             let da = Geo.distance(a.start, tap), db = Geo.distance(b.start, tap)

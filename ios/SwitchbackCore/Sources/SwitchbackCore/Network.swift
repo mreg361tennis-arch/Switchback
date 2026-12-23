@@ -139,6 +139,8 @@ extension Trail {
     public static let reverseSuffix = "~rev"
     public var isReversed: Bool { id.hasSuffix(Trail.reverseSuffix) }
     public var isCombo: Bool { routeKind == "combo" }
+    /// A suggested out-and-back to a landmark; shown in Directions and map taps, not in Explore's list.
+    public var isVia: Bool { routeKind == "via" }
     public var isCustom: Bool { routeKind == "custom" }
 }
 
@@ -204,7 +206,7 @@ public final class RouteBuilder: @unchecked Sendable {
         self.network = network
         var lines: [String: Polyline] = [:], names: [String: String] = [:], info: [String: Trail] = [:]
         var profiles: [String: (d: [Double], e: [Double], scale: Double)] = [:]
-        for t in trails where !t.isCombo && !t.isCustom {
+        for t in trails where !t.isCombo && !t.isCustom && !t.isVia {
             let pl = Polyline(t.coords)
             lines[t.id] = pl; names[t.id] = t.name; info[t.id] = t
             let pd = t.profile.map(\.distance), pe = t.profile.map(\.elevation)

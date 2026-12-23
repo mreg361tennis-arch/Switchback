@@ -26,7 +26,7 @@ from . import sources, tiles, trails as trails_mod
 from .elevation import TerrainSampler
 from .geo import haversine_m, line_length_m, simplify_m
 from .validate import validate
-from . import combos, dedupe, extras, junctions, network, scenic
+from . import combos, dedupe, extras, junctions, network, scenic, vias
 
 
 LOOPS_PER_START = 5
@@ -206,7 +206,15 @@ def main(argv=None):
         for a in lp.pop("_aliases", []):
             aliases.setdefault(a, lp["id"])   # a saved loop that was folded into this one still opens
         lp.pop("_steps", None)   # combo["edges"] stays: the app rebuilds the loop on the network from it
-    trails = trails + loops
+    starts = vias.candidate_starts(net, od.trailheads, od.public_parking, od.streets)
+    found = vias.find(trails, net, od.landmarks, starts, extras.NEAR_BY_KIND, log=log)
+    via_recs = combos.build_vias(found, trails, net, sampler, parks, od.places,
+                                 named_starts=[(c, n) for c, n in od.trailheads if n] + [(c, n) for c, n in od.public_parking if n])
+    for v in via_recs:
+        if "cathedral" in v["name"].lower() or "devil" in v["name"].lower():
+            log(f"via: {v['name']}: {v['length_m'] / 1609.344:.2f} mi, gain {v['gain_m'] * 3.28084:.0f} ft, from {v['start']} "
+                f"({v['subtitle']}), parts {v['combo']['parts']}")
+    trails = trails + loops + via_recs
     extras.add_landmarks(trails, od.landmarks)
     extras.add_parking(trails, od.public_parking)
     log(f"landmarks on side trails added to the trails they leave from: {extras.add_side_landmarks(trails, net, od.landmarks)}")
@@ -219,7 +227,7 @@ def main(argv=None):
     def near(lon, lat, km):
         return lambda t: geo.haversine_m(t["start"], (lon, lat)) < km * 1000
     for label, test in (("Sedona", near(-111.7610, 34.8697, 15)), ("Flagstaff", near(-111.6513, 35.1983, 25))):
-        top = [t for t in ranked if test(t)][:20]
+        top = [t for t in ranked if test(t) and t["source"] != "via"][:20]
         log(f"most scenic, {label}: " + " | ".join(f"{t['name']} ({t['length_m'] / 1609.344:.1f} mi, {t['scenic']['score']:.0f}: "
                                                    f"{'; '.join(t['scenic']['reasons'])})" for t in top))
     log(f"landmarks: {len(od.landmarks)} in OSM, {sum(len(t['landmarks']) for t in trails)} on "
@@ -228,7 +236,7 @@ def main(argv=None):
 
     by_park = {}
     for t in trails:
-        if t["park_id"]:
+        if t["park_id"] and t["source"] != "via":   # suggested hikes to landmarks stay out of park lists
             by_park.setdefault(t["park_id"], []).append(t["id"])
     park_recs = [park_record(p, by_park[p["id"]], km2(p["geom"])) for p in parks if p["id"] in by_park]
     city_of = {t["id"]: t.get("city", "") for t in trails}

@@ -214,13 +214,15 @@ public struct Trail: Codable, Identifiable, Hashable, Sendable {
     /// How worth doing it is, from views, landmarks and nearby streets (data build). The score only orders
     /// lists; the app shows the reasons, never the number.
     public var scenic: Scenic? = nil
+    /// For a suggested hike to a landmark ("Cathedral Rock via Baldwin"): the landmark's name.
+    public var viaTo: String? = nil
 
     enum CodingKeys: String, CodingKey {
         case id, name, subtitle, source, areas, locality, start, coords, display, profile, bbox, difficulty, minutes
         case parkId = "park_id", parkName = "park_name", routeKind = "route_kind"
         case lengthM = "length_m", oneWayM = "one_way_m", gainM = "gain_m", lossM = "loss_m"
         case routeType = "route_type", maxEleM = "max_ele_m", minEleM = "min_ele_m", startEleM = "start_ele_m"
-        case downloadBytes = "download_bytes", junctions, aka, city, state, combo, pieces, landmarks, parking, external, scenic
+        case downloadBytes = "download_bytes", junctions, aka, city, state, combo, pieces, landmarks, parking, external, scenic, viaTo = "via_to"
     }
 
     /// "Wide views · Passes Seven Sacred Pools", or "" when there's nothing to say.

@@ -96,10 +96,12 @@ jobs:
           mkdir -p /tmp/ci-data && cp pipeline/.cache/debug/*.json /tmp/ci-data/
           for f in site/data/regions/*.json; do case "$f" in *.meta.json) ;; *) gzip -c "$f" > "/tmp/ci-data/$(basename "$f").gz";; esac; done
           ls -la /tmp/ci-data; cd /tmp/ci-data
-          git init -q -b ci-data
+          # main's run goes to ci-data; a run on another branch to ci-data-<branch>, so it can't replace main's
+          B=ci-data; [ "${GITHUB_REF_NAME}" = main ] || B="ci-data-${GITHUB_REF_NAME}"
+          git init -q -b "$B"
           git -c user.name=ci -c user.email=ci@users.noreply.github.com add -A
           git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm "Test trails for ${GITHUB_SHA}"
-          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" ci-data
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" "$B"
 
       - name: Site summary
         run: |
@@ -121,10 +123,13 @@ jobs:
             site/style.json
 
       - uses: actions/upload-pages-artifact@v3
+        if: github.ref == 'refs/heads/main'
         with:
           path: site
 
+  # only main's data reaches the app: a test run on another branch builds and checks it, and stops there
   deploy:
+    if: github.ref == 'refs/heads/main'
     needs: build
     runs-on: ubuntu-latest
     environment:

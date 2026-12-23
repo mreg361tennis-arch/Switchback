@@ -27,13 +27,16 @@ struct DirectionsView: View {
     @State private var suggestion: Place?
     @State private var savedNote: String?
     @State private var photo: UIImage?
+    /// Suggested hikes to this landmark from different sides ("Cathedral Rock via Baldwin"), from the data.
+    @State private var suggested: [Trail] = []
+    @State private var pickedSuggestion: Trail?
 
     enum End: String, Identifiable { case from, to; var id: String { rawValue } }
 
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                DrawMap(route: options.indices.contains(selected) ? options[selected].trail.coords : [],
+                DrawMap(route: pickedSuggestion?.coords ?? (options.indices.contains(selected) ? options[selected].trail.coords : []),
                         taps: [walkStart?.coord ?? from?.coord, to?.coord].compactMap { $0 },
                         bounds: mapBounds, onTap: { p in
                             guard let end = pickOnMap else { return }
@@ -82,7 +85,13 @@ struct DirectionsView: View {
                             ForEach(Array(options.enumerated()), id: \.element.id) { i, o in optionRow(i, o) }
                         } header: { Text(options.count > 1 ? "Ways to walk there" : "Walk") }
                     }
-                    if trailheadChoices.count > 1 {
+                    if !suggested.isEmpty {
+                        Section {
+                            ForEach(suggested) { t in suggestionRow(t) }
+                        } header: { Text("Suggested hikes") } footer: {
+                            Text("Worked out from the trail map, from different sides. To start somewhere else, choose a start above.")
+                        }
+                    } else if trailheadChoices.count > 1 {
                         Section("Start from another trailhead") {
                             ForEach(trailheadChoices, id: \.0.id) { th, d in
                                 Button {
@@ -125,6 +134,41 @@ struct DirectionsView: View {
             }
         }
         .accessibilityIdentifier("directions-\(end.rawValue)")
+    }
+
+    private func suggestionRow(_ t: Trail) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Button { pickedSuggestion = pickedSuggestion?.id == t.id ? nil : t } label: {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text(t.name).font(.headline).foregroundStyle(.primary)
+                        if pickedSuggestion?.id == t.id { Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.brand) }
+                    }
+                    if let st = t.subtitle, !st.isEmpty { Text("From \(st)").font(.subheadline).foregroundStyle(.secondary) }
+                    HStack(spacing: 8) {
+                        DifficultyBadge(difficulty: t.difficulty)
+                        Text(Units.miles(t.lengthM)); Text("·")
+                        Text(Units.feet(t.gainM) + " climb"); Text("·")
+                        Text(t.routeLabel)
+                    }
+                    .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            .buttonStyle(.plain)
+            if pickedSuggestion?.id == t.id {
+                HStack {
+                    Button {
+                        app.pendingNavigationTrail = t
+                        app.tab = .navigate
+                        dismiss()
+                    } label: { Label("Start", systemImage: "location.north.line.fill") }
+                        .buttonStyle(.borderedProminent)
+                    Button { openDrive(to: t.start) } label: { Label("Drive there", systemImage: "car.fill") }
+                        .buttonStyle(.bordered)
+                }
+            }
+        }
+        .accessibilityIdentifier("suggestedHike-\(t.name)")
     }
 
     private func optionRow(_ i: Int, _ o: DirectionOption) -> some View {
@@ -185,6 +229,9 @@ struct DirectionsView: View {
 
     private func compute() {
         options = []; problem = nil; suggestion = nil; selected = 0; trailheadChoices = []; walkStart = nil
+        pickedSuggestion = nil
+        // until a start is chosen, a landmark lists its suggested hikes instead of guessing a trailhead
+        suggested = from == nil ? Array(store.vias(to: to?.name ?? "").prefix(3)) : []
         guard let b = store.routeBuilder else { problem = "Directions need the latest trail data. Connect to the internet once and open the app again."; return }
         guard let to else { return }
         guard let toPt = b.snap(to.coord, within: 400) else {
@@ -203,6 +250,8 @@ struct DirectionsView: View {
         if let s = startCoord, let p = b.snap(s, within: 300) {
             startPt = p
             walkStart = from ?? Place(name: "My location", kind: "me", coord: s)
+        } else if !suggested.isEmpty {
+            return      // not near a trail: the suggested hikes are the choices
         } else {
             var best: (Place, NetPoint, Double)?
             for (th, _) in nearby {

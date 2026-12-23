@@ -110,6 +110,9 @@ final class DataStore: ObservableObject {
         pins.map { Place(name: $0.note.isEmpty ? $0.kind.label : $0.note, kind: "saved", coord: $0.coord) }
     }
     private var bundleTrails: [Trail] = []
+    /// Suggested out-and-backs to landmarks ("Cathedral Rock via Baldwin"): open by id, listed in Directions
+    /// and map taps, never in Explore's list or the trail count.
+    private(set) var vias: [Trail] = []
 
     private(set) var trailById: [String: Trail] = [:]
     private(set) var parkById: [String: Park] = [:]
@@ -143,6 +146,8 @@ final class DataStore: ObservableObject {
         return trailById[id] ?? aliases[id].flatMap { trailById[$0] } ?? external[id]?.trail
     }
     var loops: [Trail] { bundleTrails.filter(\.isCombo) }
+    /// The suggested hikes to a landmark, best first as the data lists them.
+    func vias(to name: String) -> [Trail] { vias.filter { $0.viaTo == name } }
 
     /// The trails a loop is made of (up to three), for their photos and ratings.
     func parts(of t: Trail) -> [Trail] {
@@ -188,6 +193,8 @@ final class DataStore: ObservableObject {
         var ts: [Trail] = [], ps: [Park] = []
         for b in bundles { ts += b.trails; ps += b.parks; tileStats = b.tiles ?? tileStats }
         regionInfos = bundles.map(\.region)
+        vias = ts.filter(\.isVia)
+        ts.removeAll(where: \.isVia)
         bundleTrails = ts
         let named: [Place] = bundles.flatMap { (b: RegionBundle) -> [Place] in b.places ?? [] }
         var heads: [Place] = []
@@ -206,7 +213,7 @@ final class DataStore: ObservableObject {
         ts += myRoutes
         trails = ts.sorted { $0.name < $1.name }
         parks = ps.sorted { $0.trailIds.count > $1.trailIds.count }
-        trailById = Dictionary(ts.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        trailById = Dictionary((ts + vias).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         parkById = Dictionary(ps.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         aliases = bundles.reduce(into: [:]) { m, b in for (k, v) in b.aliases ?? [:] { m[k] = v } }
         // anything saved or viewed under a merged listing moves to the trail kept
@@ -266,7 +273,7 @@ final class DataStore: ObservableObject {
         var ts = bundleTrails + myRoutes
         ts.sort { $0.name < $1.name }
         trails = ts
-        trailById = Dictionary(ts.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        trailById = Dictionary((ts + vias).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
     }
 
     /// Spreadsheet of every ready-made loop, to share or keep.

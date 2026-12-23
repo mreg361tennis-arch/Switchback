@@ -168,7 +168,7 @@ struct ExploreView: View {
                      areaParts: plan?.parts ?? [], hillshade: hillshade, contours: contours,
                      onSelectTrail: { id in selectedId = id; withAnimation(.snappy) { detent = .peek } },
                      onSelectTrails: { ids, p in
-                         let r = Search.hikesAt(tapped: ids.compactMap { store.trail($0) }, all: filtered, tap: p)
+                         let r = Search.hikesAt(tapped: ids.compactMap { store.trail($0) }, all: filtered + store.vias, tap: p)
                          tapHits = r.map(\.id); tapIndex = 0
                          selectedId = r.first?.id
                          withAnimation(.snappy) { detent = .peek }
