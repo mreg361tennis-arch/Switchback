@@ -585,8 +585,7 @@ extension CoreTests {
         XCTAssertEqual(t.routeType, RouteType.outAndBack)
         XCTAssertEqual(t.oneWayM, 2000, accuracy: 30)
         XCTAssertEqual(t.lengthM, 4000, accuracy: 60)
-        // 200 m up and 200 m back down; the ±1.5 m noise mustn't add climb
-        XCTAssertEqual(t.gainM, 400, accuracy: 40)
+        XCTAssertEqual(t.gainM, 200, accuracy: 20)   // climbing is all on the way out; the noise adds none
         XCTAssertTrue(t.isImported && t.isFromAllTrails)
         XCTAssertEqual(t.source, "alltrails")
     }
