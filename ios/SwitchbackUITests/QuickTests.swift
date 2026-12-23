@@ -110,3 +110,28 @@ final class DirectionsQuickTests: XCTestCase {
         let s = XCTAttachment(screenshot: app.screenshot()); s.name = "06-from-picker"; s.lifetime = .keepAlways; add(s)
     }
 }
+
+/// Explore: dragging the panel up and down through the middle never changes the map's size or place.
+/// (XCUITest can only look between drags, so this checks the map after slow drags that end at several heights.)
+final class ExploreMapSteadyTests: XCTestCase {
+    func testMapFrameStaysWhilePanelMoves() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-UITest"]
+        app.launch()
+        let map = app.otherElements["exploreMap"]
+        XCTAssertTrue(map.waitForExistence(timeout: 30), "no Explore map")
+        let showMap = app.buttons["showMapButton"]
+        if showMap.waitForExistence(timeout: 5) { showMap.tap() }
+        sleep(1)
+        let start = map.frame
+        let count = app.staticTexts["trailCount"]
+        XCTAssertTrue(count.waitForExistence(timeout: 10))
+        for dy in [-0.12, 0.08, -0.06, 0.10] {
+            let from = count.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            let to = from.withOffset(CGVector(dx: 0, dy: dy * app.frame.height))
+            from.press(forDuration: 0.1, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0.3)
+            sleep(1)
+            XCTAssertEqual(map.frame, start, "the map moved or changed size after a drag of \(dy)")
+        }
+    }
+}

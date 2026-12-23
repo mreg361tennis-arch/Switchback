@@ -205,6 +205,8 @@ struct ExploreView: View {
                      onRegionChange: { b, z in visible = b; zoom = z },
                      onMapReady: { handle.map = $0 }, pins: store.pins, landmarks: mapPlaces,
                      buildings3D: buildings3D, satellite: satellite)
+                // the map's size is the screen's, whatever the panel and controls do, so it never shifts
+                .frame(width: geo.size.width, height: H)
                 .ignoresSafeArea(edges: .top)
                 .accessibilityIdentifier("exploreMap")
                 .onAppear {
@@ -222,7 +224,16 @@ struct ExploreView: View {
                 AreaSelector(box: $box, estimate: boxEstimate(geo), onCancel: { selecting = false },
                              onDownload: { downloadBox(geo) })
             } else {
-                if sh < H * 0.62 { mapControls(geo, sheet: sh) }
+                // the controls fade out as the panel takes their room, and their frame is fixed to the screen
+                // so they can never make the stack (and the map) taller
+                let room = H - sh - (selected != nil && detent == .peek ? 250 : 0)
+                let fade = max(0, min(1, (room - 330) / 60))
+                if fade > 0 {
+                    mapControls(geo, sheet: sh)
+                        .frame(width: geo.size.width, height: H, alignment: .bottom)
+                        .opacity(fade)
+                        .allowsHitTesting(fade > 0.5)
+                }
                 VStack(spacing: 8) {
                     if let t = selected, detent == .peek { selectedCard(t) }
                     sheetView(H)

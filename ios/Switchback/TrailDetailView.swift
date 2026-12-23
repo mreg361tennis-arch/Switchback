@@ -233,7 +233,7 @@ struct TrailDetailView: View {
                      pins: store.pins, landmarks: trail.landmarks ?? [], marker: scrub.map { Polyline(trail.coords).point(at: $0) }, buildings3D: buildings3D)
                 .frame(height: 260)
                 .clipShape(RoundedRectangle(cornerRadius: 14))
-            NavElevationChart(profile: trail.profile, onScrub: { scrub = $0 }).frame(height: 160)
+            NavElevationChart(profile: trail.profile, scrub: scrub, onScrub: { scrub = $0 }).frame(height: 160)
                 .accessibilityIdentifier("trailElevationChart")
             Group {
                 if let d = scrub, let e = ProfileMath.elevation(trail.profile, at: d) {

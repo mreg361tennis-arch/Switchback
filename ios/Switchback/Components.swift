@@ -237,6 +237,8 @@ struct BigStat: View {
 struct NavElevationChart: View {
     var profile: [ProfilePoint]
     var marker: Double? = nil
+    /// Where her finger is on the chart: an orange point and line, the same orange as the dot on the map.
+    var scrub: Double? = nil
     var onScrub: ((Double?) -> Void)? = nil
 
     private var minE: Double { (profile.map(\.elevation).min() ?? 0) * Units.feetPerMeter }
@@ -269,11 +271,23 @@ struct NavElevationChart: View {
                 PointMark(x: .value("You", m / Units.metersPerMile), y: .value("Elevation", e * Units.feetPerMeter))
                     .symbolSize(110).foregroundStyle(Color.blue)
             }
+            if let s = scrub, let e = ProfileMath.elevation(profile, at: s) {
+                RuleMark(x: .value("Here", s / Units.metersPerMile))
+                    .foregroundStyle(Color.orange.opacity(0.7))
+                    .lineStyle(StrokeStyle(lineWidth: 1.5))
+                PointMark(x: .value("Here", s / Units.metersPerMile), y: .value("Elevation", e * Units.feetPerMeter))
+                    .symbol { Circle().fill(Color.orange).frame(width: 13, height: 13).overlay(Circle().stroke(Color.white, lineWidth: 2.5)) }
+            }
         }
         .chartYScale(domain: (minE - pad)...(maxE + pad))
         .chartXAxis {
-            AxisMarks(values: [0, totalMi / 2, totalMi]) { v in
-                AxisValueLabel { if let d = v.as(Double.self) { Text(String(format: d == 0 ? "0 mi" : "%.1f mi", d)) } }
+            // the end labels sit inside the plot's edges so the last one isn't cut off
+            AxisMarks(values: [0.0]) { _ in AxisValueLabel(anchor: .topLeading) { Text("0 mi") } }
+            AxisMarks(values: [totalMi / 2]) { v in
+                AxisValueLabel { if let d = v.as(Double.self) { Text(String(format: "%.1f mi", d)) } }
+            }
+            AxisMarks(values: [totalMi]) { v in
+                AxisValueLabel(anchor: .topTrailing) { if let d = v.as(Double.self) { Text(String(format: "%.1f mi", d)) } }
             }
         }
         .chartYAxis {

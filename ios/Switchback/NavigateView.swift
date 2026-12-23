@@ -171,12 +171,17 @@ struct NavigateView: View {
     @State private var askNote = false
 
     private var live: some View {
+        GeometryReader { geo in liveStack(geo) }
+    }
+
+    private func liveStack(_ geo: GeometryProxy) -> some View {
         ZStack(alignment: .bottom) {
             TrailMap(mode: .navigate, focus: hike.trail, walked: hike.recorder.path, locateToken: locateToken,
                      bottomInset: panelHeight + 8, hillshade: hillshade, contours: contours,
                      northLock: northLock, routeReversed: returning, onFollowChange: { following = $0 },
                      pins: store.pins, cueMarker: hike.nextCueCoordinate,
                      marker: navScrub.flatMap { d in hike.engine.map { $0.route.point(at: d) } }, buildings3D: buildings3D, satellite: satellite)
+                .frame(width: geo.size.width, height: geo.size.height)
                 .ignoresSafeArea(edges: .top)
             VStack(spacing: 8) {
                 if let cue = hike.nextCue, let d = hike.distanceToCue { turnPanel(cue, distance: d) }
@@ -235,6 +240,7 @@ struct NavigateView: View {
             }
             .padding(.horizontal, 12).padding(.top, 6)
             .padding(.bottom, panelHeight + 10)
+            .frame(width: geo.size.width, height: geo.size.height, alignment: .bottom)   // never grows the map
             statsSheet.measureHeight($panelHeight)
         }
         .confirmationDialog("Finish this hike?", isPresented: $confirmFinish, titleVisibility: .visible) {
@@ -475,7 +481,7 @@ struct NavigateView: View {
             .accessibilityIdentifier("navStats")
             if let e = hike.engine, !e.fullProfile.isEmpty {
                 VStack(alignment: .leading, spacing: 2) {
-                    NavElevationChart(profile: e.fullProfile, marker: e.along, onScrub: { navScrub = $0 }).frame(height: 110)
+                    NavElevationChart(profile: e.fullProfile, marker: e.along, scrub: navScrub, onScrub: { navScrub = $0 }).frame(height: 110)
                         .accessibilityIdentifier("navElevationChart")
                     if let d = navScrub, let el = ProfileMath.elevation(e.fullProfile, at: d) {
                         let g = ProfileMath.grade(e.fullProfile, at: d) * 100
