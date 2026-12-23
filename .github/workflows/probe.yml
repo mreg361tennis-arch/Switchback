@@ -1,0 +1,11 @@
+name: Probe worldwide data services (by hand)
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 ci/probe_world.py
