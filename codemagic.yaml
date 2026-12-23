@@ -1,0 +1,50 @@
+# Second place to build the iPhone app when GitHub's Macs are busy.
+# Builds start only by hand in Codemagic (no triggering events), so the free minutes last.
+# Compile and package only: the same unsigned IPAs as the GitHub workflow, no simulator checks.
+workflows:
+  switchback-ipa:
+    name: Switchback unsigned IPA
+    instance_type: mac_mini_m2
+    max_build_duration: 40
+    environment:
+      xcode: latest
+      vars:
+        SITE_URL: https://mreg361tennis-arch.github.io/Switchback
+    scripts:
+      - name: Ship current trail data inside the app
+        script: |
+          set +e
+          mkdir -p ios/Switchback/Resources/Bundled
+          if curl -sf "$SITE_URL/data/regions.json" -o /tmp/regions.json; then
+            python3 - <<'PY'
+          import json, subprocess, os
+          idx = json.load(open("/tmp/regions.json"))
+          for r in idx["regions"]:
+              out = f"ios/Switchback/Resources/Bundled/region-{r['id']}.json"
+              subprocess.run(["curl", "-sf", os.environ["SITE_URL"] + "/" + r["bundle"], "-o", out], check=True)
+              print("bundled", r["id"], os.path.getsize(out))
+          PY
+          else
+            echo "trail data site not reachable; the app downloads it on first launch"
+          fi
+      - name: Generate Xcode project
+        script: |
+          cd ios
+          brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
+          xcodegen generate
+      - name: Build unsigned IPA
+        script: |
+          cd ios
+          set -o pipefail
+          xcodebuild -project Switchback.xcodeproj -scheme Switchback -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build 2>&1 | tail -40
+          rm -rf Payload && mkdir Payload
+          cp -R build/Build/Products/Release-iphoneos/Switchback.app Payload/
+          zip -qry ../Switchback.ipa Payload
+          rm -rf Payload/Switchback.app/PlugIns
+          zip -qry ../Switchback-no-widget.ipa Payload
+          ls -la ../Switchback.ipa ../Switchback-no-widget.ipa
+    artifacts:
+      - Switchback.ipa
+      - Switchback-no-widget.ipa
