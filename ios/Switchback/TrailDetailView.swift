@@ -124,6 +124,10 @@ struct TrailDetailView: View {
                 Label(trail.scenicLine, systemImage: "sparkles").font(.subheadline).foregroundStyle(Color.brand)
                     .accessibilityIdentifier("scenicReasons")
             }
+            if let w = trail.wetCrossing {
+                Label(w, systemImage: "drop.triangle").font(.subheadline).foregroundStyle(.orange)
+                    .accessibilityIdentifier("wetCrossing")
+            }
         }
     }
 

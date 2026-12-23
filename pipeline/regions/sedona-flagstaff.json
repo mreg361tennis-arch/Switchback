@@ -53,5 +53,17 @@
     [
       "Sugar Loaf"
     ]
+  ],
+  "via_checks": [
+    {
+      "to": "Cathedral Rock",
+      "start": [
+        -111.807239,
+        34.822201
+      ],
+      "part": "Baldwin Trail",
+      "min_mi": 3.5,
+      "max_mi": 4.2
+    }
   ]
 }

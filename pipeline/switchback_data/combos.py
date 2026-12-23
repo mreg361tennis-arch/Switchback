@@ -173,6 +173,7 @@ def build_vias(vias: List[dict], trails: List[dict], net: dict, sampler, parks, 
             "profile": profile, "bbox": [round(min(lons), 6), round(min(lats), 6), round(max(lons), 6), round(max(lats), 6)],
             "combo": {"parts": v["parts"], "stem_m": 0, "edges": [[k, 1 if f else 0] for k, f in steps]},
             "via_to": v["to"],
+            "wet_crossing": v.get("wet"),
             "_raw": raw,
         }
         rec["junctions"] = _cues(trails, net, steps, raw)

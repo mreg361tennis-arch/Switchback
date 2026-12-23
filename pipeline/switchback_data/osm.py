@@ -48,6 +48,11 @@ class OsmData:
     way_info: Dict[str, List[Tuple[dict, float]]] = field(default_factory=lambda: defaultdict(list))
     # toilets, drinking water and fee/pass tags at trailheads and car parks: (coord, kind, value)
     facilities: List[Tuple[Coord, str, str]] = field(default_factory=list)
+    # every year-round creek and river (named or not), bridges and fords: a suggested route avoids crossing
+    # water where no bridge is mapped, and says so when it has to
+    waterways: List[Tuple[str, List[Coord]]] = field(default_factory=list)
+    bridges: List[List[Coord]] = field(default_factory=list)
+    fords: List[Coord] = field(default_factory=list)
     # named creeks and rivers, for "Along Oak Creek"
     streams: List[Tuple[str, List[Coord]]] = field(default_factory=list)
 
@@ -182,6 +187,8 @@ class _Main(osmium.SimpleHandler):
     def node(self, n):
         t = n.tags
         self._facilities((n.location.lon, n.location.lat), t)
+        if t.get("ford") in ("yes", "stepping_stones"):
+            self.data.fords.append((n.location.lon, n.location.lat))
         if t.get("highway") == "trailhead":
             self.data.trailheads.append(((n.location.lon, n.location.lat), t.get("name")))
         elif t.get("amenity") == "parking":
@@ -209,6 +216,12 @@ class _Main(osmium.SimpleHandler):
             self.data.streets.append(coords[::2] + ([coords[-1]] if len(coords) % 2 == 0 else []))
         if t.get("waterway") in ("river", "stream") and t.get("name") and t.get("intermittent") != "yes":
             self.data.streams.append((t.get("name"), coords))
+        if t.get("waterway") in ("river", "stream") and t.get("intermittent") != "yes" and t.get("seasonal") != "yes":
+            self.data.waterways.append((t.get("name") or "", coords[::2] + ([coords[-1]] if len(coords) % 2 == 0 else [])))
+        if t.get("bridge") not in (None, "no") or t.get("man_made") == "bridge":
+            self.data.bridges.append(coords)
+        if t.get("ford") in ("yes", "stepping_stones"):
+            self.data.fords.extend(coords)
         if t.get("name") and (any(t.get(k) for k in DEBUG_KEYS[:8]) or t.get("highway") in TRAIL_HIGHWAYS):
             xs, ys = zip(*coords)
             self.data.debug_named.append(["w", t.get("name"), round(sum(xs) / len(xs), 6), round(sum(ys) / len(ys), 6),

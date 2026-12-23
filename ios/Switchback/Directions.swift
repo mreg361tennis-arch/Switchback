@@ -145,6 +145,7 @@ struct DirectionsView: View {
                         if pickedSuggestion?.id == t.id { Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.brand) }
                     }
                     if let st = t.subtitle, !st.isEmpty { Text("From \(st)").font(.subheadline).foregroundStyle(.secondary) }
+                    if let w = t.wetCrossing { Label(w, systemImage: "drop.triangle").font(.caption).foregroundStyle(.orange) }
                     HStack(spacing: 8) {
                         DifficultyBadge(difficulty: t.difficulty)
                         Text(Units.miles(t.lengthM)); Text("·")

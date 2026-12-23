@@ -207,13 +207,17 @@ def main(argv=None):
             aliases.setdefault(a, lp["id"])   # a saved loop that was folded into this one still opens
         lp.pop("_steps", None)   # combo["edges"] stays: the app rebuilds the loop on the network from it
     starts = vias.candidate_starts(net, od.trailheads, od.public_parking, od.streets)
-    found = vias.find(trails, net, od.landmarks, starts, extras.NEAR_BY_KIND, log=log)
+    wet = vias.wet_edges(net, od.waterways, od.bridges, od.fords)
+    found = vias.find(trails, net, od.landmarks, starts, extras.NEAR_BY_KIND, log=log, wet=wet)
     via_recs = combos.build_vias(found, trails, net, sampler, parks, od.places,
                                  named_starts=[(c, n) for c, n in od.trailheads if n] + [(c, n) for c, n in od.public_parking if n])
+    vias.check(via_recs, region.get("via_checks", []), log=log)
+    famous = ("cathedral", "devil", "bell rock", "soldier", "seven sacred", "birthing", "fay canyon", "vultee", "sugar loaf",
+              "doe mountain", "bear mountain", "humphreys", "kachina", "subway", "boynton", "courthouse", "airport")
     for v in via_recs:
-        if "cathedral" in v["name"].lower() or "devil" in v["name"].lower():
+        if any(f in v["name"].lower() for f in famous):
             log(f"via: {v['name']}: {v['length_m'] / 1609.344:.2f} mi, gain {v['gain_m'] * 3.28084:.0f} ft, from {v['start']} "
-                f"({v['subtitle']}), parts {v['combo']['parts']}")
+                f"({v['subtitle']}), parts {v['combo']['parts']}, ends {v['coords'][-1]}{', ' + v['wet_crossing'] if v.get('wet_crossing') else ''}")
     trails = trails + loops + via_recs
     extras.add_landmarks(trails, od.landmarks)
     extras.add_parking(trails, od.public_parking)

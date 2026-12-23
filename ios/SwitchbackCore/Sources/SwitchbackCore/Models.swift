@@ -219,13 +219,15 @@ public struct Trail: Codable, Identifiable, Hashable, Sendable {
     /// What OpenStreetMap records about the trail: surface, dogs, wheelchair, fee, toilets, water. Only what
     /// is tagged; a missing key means unknown, never "no".
     public var info: [String: String]? = nil
+    /// A suggested route that crosses a creek with no bridge mapped: "Crosses Oak Creek, no bridge mapped".
+    public var wetCrossing: String? = nil
 
     enum CodingKeys: String, CodingKey {
         case id, name, subtitle, source, areas, locality, start, coords, display, profile, bbox, difficulty, minutes
         case parkId = "park_id", parkName = "park_name", routeKind = "route_kind"
         case lengthM = "length_m", oneWayM = "one_way_m", gainM = "gain_m", lossM = "loss_m"
         case routeType = "route_type", maxEleM = "max_ele_m", minEleM = "min_ele_m", startEleM = "start_ele_m"
-        case downloadBytes = "download_bytes", junctions, aka, city, state, combo, pieces, landmarks, parking, external, scenic, viaTo = "via_to", info
+        case downloadBytes = "download_bytes", junctions, aka, city, state, combo, pieces, landmarks, parking, external, scenic, viaTo = "via_to", info, wetCrossing = "wet_crossing"
     }
 
     /// "Good to know" rows in reading order: (label, value).
