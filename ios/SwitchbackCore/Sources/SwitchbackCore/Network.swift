@@ -423,7 +423,7 @@ public final class RouteBuilder: @unchecked Sendable {
             let overlap = p.filter { walked.contains($0.edge) }.reduce(0) { $0 + $1.length }
             if overlap > 0.6 * len { continue }
             if out.contains(where: { Set($0.pieces.map(\.edge)) == Set(p.map(\.edge)) }) { continue }
-            out.append(WayBack(id: label, label: out.count == 1 ? "Different way back" : "Another way back", pieces: p, length: len, names: namesInOrder(p)))
+            out.append(WayBack(id: "back-\(out.count)", label: out.count == 1 ? "Different way back" : "Another way back", pieces: p, length: len, names: namesInOrder(p)))
         }
         _ = end
         return out
