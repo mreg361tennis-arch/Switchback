@@ -345,6 +345,7 @@ enum SummaryStore {
 }
 
 struct ReviewsSection: View {
+    @EnvironmentObject var app: AppState
     var trail: Trail
     /// Called when a rating is read, so the star at the top of the page shows it.
     var onRated: () -> Void = {}
@@ -464,7 +465,13 @@ struct ReviewsSection: View {
                 Text("Read \(s.read.formatted(date: .abbreviated, time: .omitted))").foregroundStyle(.secondary)
                 Spacer()
                 if let u = URL(string: s.url), u.host?.hasSuffix("alltrails.com") == true {
-                    Link(destination: u) { Label("Open on AllTrails", systemImage: "arrow.up.right.square") }
+                    Menu {
+                        Button { app.allTrailsURL = u; app.tab = .alltrails } label: {
+                            Label("Export to Switchback", systemImage: "square.and.arrow.down")
+                        }
+                        Button { AllTrailsBrowser.openInApp(u) } label: { Label("Open in AllTrails app", systemImage: "arrow.up.forward.app") }
+                        Link(destination: u) { Label("Open in Safari", systemImage: "safari") }
+                    } label: { Label("Open on AllTrails", systemImage: "arrow.up.right.square") }
                         .accessibilityIdentifier("openAllTrails")
                 }
             }

@@ -5,11 +5,13 @@ import UserNotifications
 
 @MainActor
 final class AppState: ObservableObject {
-    enum Tab: Hashable { case explore, navigate, saved, activity }
+    enum Tab: Hashable { case explore, navigate, saved, activity, alltrails }
     @Published var tab: Tab = .explore
     @Published var pendingNavigationTrail: Trail?
     /// A trail to show on Explore's map with its card (an imported .gpx, for one).
     @Published var openTrailId: String?
+    /// A page to show in the AllTrails tab (a trail's AllTrails page, from its card).
+    @Published var allTrailsURL: URL?
     /// A plain message about a file that couldn't be opened.
     @Published var importNote: String?
 }
@@ -73,6 +75,9 @@ struct RootView: View {
             ActivityView()
                 .tabItem { Label("Activity", systemImage: "chart.line.uptrend.xyaxis") }
                 .tag(AppState.Tab.activity)
+            AllTrailsView()
+                .tabItem { Label("AllTrails", systemImage: "globe") }
+                .tag(AppState.Tab.alltrails)
         }
         .tint(Color.brand)
         .onAppear { if !Config.isUITest { hike.requestPermission() } }
