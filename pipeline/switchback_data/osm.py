@@ -30,6 +30,7 @@ class OsmData:
     places: List[Tuple[Coord, str, str]] = field(default_factory=list)  # (coord, name, kind)
     # unnamed paths and parking-lot lanes: not listed as trails, but they join trails into a network
     connectors: List[List[Coord]] = field(default_factory=list)
+    vehicle_tracks: int = 0   # named tracks open to vehicles, left out of the trail list
     landmarks: List[Tuple[Coord, Optional[str], str]] = field(default_factory=list)  # (coord, name, kind)
     public_parking: List[Tuple[Coord, Optional[str]]] = field(default_factory=list)  # (coord, name)
 
@@ -54,6 +55,26 @@ def public_parking(t) -> bool:
     return t.get("amenity") == "parking" and t.get("access", "yes") in ("yes", "public", "permissive", "")
 
 
+def open_to_vehicles(tags, in_hiking_route: bool = False) -> bool:
+    """A track or road people can drive: forest roads and 4x4 roads are highway=track in OpenStreetMap.
+    Closed roads (motor vehicles no/private), ways marked for walking, and ways that are part of a
+    hiking route stay as trails."""
+    hw = tags.get("highway")
+    if hw != "track":
+        return False
+    if in_hiking_route:
+        return False
+    if tags.get("foot") == "designated":
+        return False
+    for k in ("motor_vehicle", "motorcar", "vehicle", "access"):
+        if tags.get(k) in ("no", "private", "agricultural", "forestry"):
+            return False
+    name = (tags.get("name") or "").lower()
+    if " trail" in name or name.startswith("trail") or "trailhead" in name:
+        return False
+    return True
+
+
 def _usable_trail(tags) -> bool:
     hw = tags.get("highway")
     if hw not in TRAIL_HIGHWAYS:
@@ -67,6 +88,12 @@ def _usable_trail(tags) -> bool:
     if tags.get("informal") == "yes" and not tags.get("name"):
         return False
     return True
+
+
+def _seg_m(a, b) -> float:
+    import math
+    k = 111_320 * math.cos(math.radians(a[1]))
+    return math.hypot((b[0] - a[0]) * k, (b[1] - a[1]) * 110_540)
 
 
 class _Relations(osmium.SimpleHandler):
@@ -118,6 +145,12 @@ class _Main(osmium.SimpleHandler):
         if not t.get("name") and not routes and t.get("access") not in ("private", "no") and t.get("foot") not in ("private", "no") \
                 and (_usable_trail(t) or (t.get("highway") == "service" and t.get("service") == "parking_aisle")):
             self.data.connectors.append(coords)
+        if t.get("name") and _usable_trail(t) and open_to_vehicles(t, bool(routes)):
+            # a road you can drive is not listed as a hike; a short one can still join trails together
+            self.data.vehicle_tracks += 1
+            if sum(_seg_m(a, b) for a, b in zip(coords, coords[1:])) < 400:
+                self.data.connectors.append(coords)
+            return
         if _usable_trail(t) or (routes and t.get("highway")):
             name = t.get("name")
             if name and _usable_trail(t):

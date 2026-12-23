@@ -45,11 +45,22 @@ public enum Sun {
 
 /// When a hike will end, from the pace so far.
 public enum FinishEstimate {
-    /// Seconds left: distance at the moving speed so far (1.2 m/s until there is enough to go on),
-    /// plus a minute for every 10 m of climbing left.
+    /// Seconds left: distance at your pace so far, counting stops (pass the time since you started),
+    /// or the hiking pace of 2 mph until there are 10 minutes to go on; plus 30 minutes per 1,000 ft
+    /// of climbing left. Leans long, because a short guess could leave someone out after dark.
     public static func secondsLeft(distanceLeft: Double, climbLeft: Double, distanceSoFar: Double, movingSeconds: Double) -> Double {
-        let speed = (movingSeconds > 300 && distanceSoFar > 300) ? max(0.4, min(2.5, distanceSoFar / movingSeconds)) : 1.2
-        return distanceLeft / speed + max(0, climbLeft) * 6
+        let speed = (movingSeconds > 600 && distanceSoFar > 300) ? max(0.4, min(1.8, distanceSoFar / movingSeconds)) : HikingPace.metersPerSecond
+        return distanceLeft / speed + max(0, climbLeft) * HikingPace.secondsPerMeterClimbed
+    }
+}
+
+/// Naismith's rule at a hiking pace: 2 mph plus 30 minutes per 1,000 ft of climbing. Used for every
+/// time estimate: trail pages, lists, loops, drawn routes, directions and the sunset warning.
+public enum HikingPace {
+    public static let metersPerSecond = 2.0 * 1609.344 / 3600          // 2 mph
+    public static let secondsPerMeterClimbed = 1800.0 / 304.8          // 30 min per 1,000 ft
+    public static func minutes(lengthM: Double, gainM: Double) -> Int {
+        Int(((lengthM / metersPerSecond + max(0, gainM) * secondsPerMeterClimbed) / 60).rounded())
     }
 }
 

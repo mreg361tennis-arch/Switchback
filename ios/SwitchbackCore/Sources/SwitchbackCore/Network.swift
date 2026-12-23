@@ -122,8 +122,7 @@ extension Trail {
             t.junctions = junctions?.reversed().map { Junction(along: len - $0.along, turn: -$0.turn, names: $0.names) }
         }
         t.pieces = pieces?.reversed().map(\.reversed)
-        let d = t.profile.map(\.distance), e = t.profile.map(\.elevation)
-        if d.count > 2 { t.minutes = Int(TrailStats.toblerMinutes(d, e).rounded()) }
+        t.minutes = HikingPace.minutes(lengthM: t.lengthM, gainM: t.gainM)
         return t
     }
 
@@ -585,7 +584,7 @@ public final class RouteBuilder: @unchecked Sendable {
                      areas: firstTrail?.areas ?? [], locality: firstTrail?.locality, start: c[0], routeKind: "custom",
                      lengthM: length, oneWayM: length, gainM: gain, lossM: loss,
                      difficulty: TrailStats.difficulty(gainM: gain, lengthM: length, dists: d, eles: e),
-                     minutes: Int(TrailStats.toblerMinutes(d, e).rounded()), routeType: .loop,
+                     minutes: HikingPace.minutes(lengthM: length, gainM: gain), routeType: .loop,
                      maxEleM: e.max() ?? 0, minEleM: e.min() ?? 0, startEleM: e.first ?? 0,
                      coords: c, display: [c], profile: prof,
                      bbox: [lons.min() ?? 0, lats.min() ?? 0, lons.max() ?? 0, lats.max() ?? 0], downloadBytes: nil,

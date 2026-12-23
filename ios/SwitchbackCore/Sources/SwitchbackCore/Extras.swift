@@ -87,7 +87,7 @@ public enum TrailSplits {
         let gain = max(0, ascent ?? 0) * (rtype == .loop ? 1 : 2)
         let rating = (gain * 3.28084 * 2 * hike / 1609.344).squareRoot()
         let diff: Difficulty = rating < 50 ? .easy : rating <= 100 ? .moderate : .hard
-        let minutes = Int(((hike / 1609.344) / 3.0 + gain * 3.28084 / 1000 * 0.5) * 60)
+        let minutes = HikingPace.minutes(lengthM: hike, gainM: gain)
         let lons = line.map(\.lon), lats = line.map(\.lat)
         return Trail(id: "ts-\(hit.relationId)", name: hit.name, subtitle: "From TrailSplits", source: "trailsplits",
                      parkId: nil, parkName: nil, areas: [], locality: nil, start: line[0], routeKind: "relation",

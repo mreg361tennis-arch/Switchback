@@ -293,3 +293,14 @@ def test_landmarks_and_parking():
     assert trails[0]["parking"]["name"] == "Lot A" and 250 < trails[0]["parking"]["dist_m"] < 300
     extras.add_parking(trails, [((lon0 - 0.02, lat), "Lot B")])
     assert trails[0]["parking"] is None
+
+
+def test_roads_open_to_vehicles_are_not_trails():
+    from switchback_data.osm import open_to_vehicles
+    assert open_to_vehicles({"highway": "track", "name": "Schnebly Hill Road (High Profile Vehicles Only)"})
+    assert open_to_vehicles({"highway": "track", "name": "FR 9004K"})
+    assert not open_to_vehicles({"highway": "track", "name": "Old Jim Thompson Road", "motor_vehicle": "no"})
+    assert not open_to_vehicles({"highway": "track", "name": "Rocky Road Trail"})
+    assert not open_to_vehicles({"highway": "track", "name": "Some Road"}, in_hiking_route=True)
+    assert not open_to_vehicles({"highway": "path", "name": "Soldier Pass Trail"})
+    assert not open_to_vehicles({"highway": "track", "name": "Lower Road", "foot": "designated"})

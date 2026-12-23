@@ -172,7 +172,16 @@ public struct Trail: Codable, Identifiable, Hashable, Sendable {
     }
 
     /// "Red Rock-Secret Mountain Wilderness · Sedona, AZ" for list rows.
-    public var placeLine: String { [place, cityState].filter { !$0.isEmpty }.joined(separator: " · ") }
+    public var placeLine: String {
+        if placeRepeatsCity { return place.lowercased().hasPrefix("near ") ? "Near " + cityState : cityState }
+        return [place, cityState].filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
+    /// True when the place is just the town again ("near Sedona" and "Sedona, AZ").
+    public var placeRepeatsCity: Bool {
+        guard let c = city, !c.isEmpty, !cityState.isEmpty else { return false }
+        return place.lowercased().contains(c.lowercased())
+    }
 
     /// "Sedona, AZ", or "" when unknown.
     public var cityState: String { [city ?? "", state ?? ""].filter { !$0.isEmpty }.joined(separator: ", ") }
@@ -282,6 +291,8 @@ public struct RegionBundle: Codable, Sendable {
             for i in b.parks.indices where b.parks[i].state == nil { b.parks[i].state = st }
         }
         for i in b.trails.indices where b.trails[i].display.isEmpty { b.trails[i].display = [b.trails[i].coords] }
+        // one pace everywhere, whatever the data was built with
+        for i in b.trails.indices { b.trails[i].minutes = HikingPace.minutes(lengthM: b.trails[i].lengthM, gainM: b.trails[i].gainM) }
         return b
     }
 }

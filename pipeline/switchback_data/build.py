@@ -108,7 +108,8 @@ def main(argv=None):
     pbf = sources.osm_extract(args.cache, bbox, region.get("osm_extract", sources.GEOFABRIK_AZ), region["id"])
     od = osm_mod.read_osm(pbf)
     log(f"OSM: {len(od.named_ways)} named trail names, {len(od.route_ways)} routes, "
-        f"{len(od.trailheads)} trailheads, {len(od.parking)} parking, {len(od.parks)} park areas")
+        f"{len(od.trailheads)} trailheads, {len(od.parking)} parking, {len(od.parks)} park areas, "
+        f"{od.vehicle_tracks} named roads open to vehicles left out of the trail list")
 
     log("NPS trails")
     try:

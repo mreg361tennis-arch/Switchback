@@ -98,7 +98,7 @@ def build(trails: List[dict], net: dict, sampler, parks, places, log=print, trai
             **st, "loss_m": round(loss, 1), "max_ele_m": round(float(max(ele)), 1), "min_ele_m": round(float(min(ele)), 1),
             "start_ele_m": round(float(ele[0]), 1),
             "coords": [[round(x, 6), round(y, 6)] for x, y in coords],
-            "display": [[[round(x, 6), round(y, 6)] for x, y in coords]],
+            "display": [],   # the same as coords; the app fills it in (saves space)
             "profile": profile, "bbox": [round(min(lons), 6), round(min(lats), 6), round(max(lons), 6), round(max(lats), 6)],
             "combo": {"parts": lp["parts"], "stem_m": round(lp["stem"]), "climbs_steeper_side": True,
                       "edges": [[k, 1 if f else 0] for k, f in steps]},

@@ -324,7 +324,7 @@ def _path(tree, n):
     return list(reversed(edges))
 
 
-def find_loops(trails: List[dict], net: dict, max_loops: int = 300, trailheads: Sequence[Coord] = ()) -> List[dict]:
+def find_loops(trails: List[dict], net: dict, max_loops: int = 700, trailheads: Sequence[Coord] = ()) -> List[dict]:
     """Loops from each trailhead: for every stretch of trail that isn't on the shortest-path tree from
     the trailhead, go out the shortest way to one end of it, along it, and back the shortest way from the
     other end. The part both ways share is the stem, walked out and back. Best first."""
@@ -399,10 +399,11 @@ def find_loops(trails: List[dict], net: dict, max_loops: int = 300, trailheads: 
         cur = by_name.get(f["name"])
         if cur is None or (pref[0], score) < (cur[0][0], cur[1]):
             by_name[f["name"]] = (pref, score, f)
-    ranked = sorted(by_name.values(), key=lambda x: x[1])
+    # loops that start at a trailhead or car park first: those are the ones people walk
+    ranked = sorted(by_name.values(), key=lambda x: (x[0][0], x[1]))
     out, per_start = [], defaultdict(int)
     for _, _, f in ranked:
-        if per_start[f["start_node"]] >= 6:
+        if per_start[f["start_node"]] >= 5:
             continue
         per_start[f["start_node"]] += 1
         out.append(f)

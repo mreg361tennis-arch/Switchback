@@ -23,10 +23,14 @@ def difficulty(gain_m: float, length_m: float) -> str:
     return "hard"
 
 
+HIKING_MPH = 2.0
+
+
 def estimated_minutes(length_m: float, gain_m: float) -> int:
-    """Naismith-style: 3 mph on the flat plus 30 minutes per 1,000 ft of climbing."""
+    """Naismith's rule at a hiking pace: 2 mph plus 30 minutes per 1,000 ft of climbing.
+    (3 mph and Tobler's 6 km/h are walking speeds on easy ground, too fast for trails with stops.)"""
     miles = length_m / M_PER_MI
-    hours = miles / 3.0 + (gain_m * FT_PER_M) / 1000.0 * 0.5
+    hours = miles / HIKING_MPH + (gain_m * FT_PER_M) / 1000.0 * 0.5
     return int(round(hours * 60))
 
 
@@ -75,7 +79,7 @@ def summarize(one_way_m: float, gain_m: float, loss_m: float, rtype: str, dists=
     """For out-and-back trails the hike is there and back, like AllTrails lists it.
     Difficulty: Shenandoah rating; easy becomes moderate when any 150 m stretch averages 15% or steeper,
     moderate becomes hard at 25%.
-    Time: Tobler's hiking function over the profile (falls back to Naismith without a profile)."""
+    Time: Naismith at a hiking pace, 2 mph plus 30 minutes per 1,000 ft of climbing."""
     if rtype == "out_and_back":
         hike_m = one_way_m * 2
         hike_gain = gain_m + loss_m
@@ -90,12 +94,7 @@ def summarize(one_way_m: float, gain_m: float, loss_m: float, rtype: str, dists=
             level = "moderate"
         elif steep >= VERY_STEEP_GRADE and level == "moderate":
             level = "hard"
-        mins = tobler_minutes(dists, eles)
-        if rtype == "out_and_back":
-            mins += tobler_minutes(dists, eles, reverse=True)
-        minutes = int(round(mins))
-    else:
-        minutes = estimated_minutes(hike_m, hike_gain)
+    minutes = estimated_minutes(hike_m, hike_gain)
     return {
         "length_m": round(hike_m, 1),
         "one_way_m": round(one_way_m, 1),

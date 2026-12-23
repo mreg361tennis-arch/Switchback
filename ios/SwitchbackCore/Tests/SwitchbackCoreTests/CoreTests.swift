@@ -249,8 +249,12 @@ final class CoreTests: XCTestCase {
         let r = cal.dateComponents([.day, .hour, .minute], from: rise)
         XCTAssertEqual(r.day, 22)
         XCTAssertTrue((7 * 60 + 15)...(7 * 60 + 45) ~= (r.hour ?? 0) * 60 + (r.minute ?? 0), "sunrise \(r)")
-        // 2 km left at 1 m/s plus 100 m climb: 2000 s + 600 s
-        XCTAssertEqual(FinishEstimate.secondsLeft(distanceLeft: 2000, climbLeft: 100, distanceSoFar: 1200, movingSeconds: 1200), 2600, accuracy: 1)
+        // 2 km left at 1 m/s plus 100 m climb at 30 min per 1,000 ft: 2000 s + 591 s
+        XCTAssertEqual(FinishEstimate.secondsLeft(distanceLeft: 2000, climbLeft: 100, distanceSoFar: 1200, movingSeconds: 1200), 2591, accuracy: 1)
+        // before 10 minutes of walking, the 2 mph hiking pace
+        XCTAssertEqual(FinishEstimate.secondsLeft(distanceLeft: 1609.344, climbLeft: 0, distanceSoFar: 100, movingSeconds: 60), 1800, accuracy: 1)
+        // Soldier Pass Trail, 3.6 mi and 465 ft: 1.8 h + 14 min = about 2 h 2 min (0.4.1 said 1 h 16 min)
+        XCTAssertEqual(HikingPace.minutes(lengthM: 3.6 * 1609.344, gainM: 465 / 3.28084), 122)
         let prof = [ProfilePoint(distance: 0, elevation: 1000), ProfilePoint(distance: 200, elevation: 1000),
                     ProfilePoint(distance: 400, elevation: 1060), ProfilePoint(distance: 600, elevation: 1060)]
         XCTAssertEqual(ProfileMath.grade(prof, at: 300), 0.30, accuracy: 0.01)

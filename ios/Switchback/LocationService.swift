@@ -151,7 +151,7 @@ final class HikeSession: NSObject, ObservableObject, CLLocationManagerDelegate {
         let finish: Date
         if let e = engine {
             finish = Date().addingTimeInterval(FinishEstimate.secondsLeft(distanceLeft: e.distanceLeft, climbLeft: e.climbLeft.gain,
-                                                                          distanceSoFar: recorder.distance, movingSeconds: recorder.movingSeconds))
+                                                                          distanceSoFar: recorder.distance, movingSeconds: Date().timeIntervalSince(start)))  // stops count: the sun doesn't wait
         } else {
             finish = FreeHikeSunset.backBy(now: Date(), started: start)   // no route: as long to get back as you've been out
         }

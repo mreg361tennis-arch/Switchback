@@ -37,10 +37,10 @@ struct TrailDetailView: View {
                         if let pid = trail.parkId, store.park(pid) != nil {
                             NavigationLink(value: pid) { Text(trail.place) }.font(.subheadline)
                         } else {
-                            Text(trail.place).font(.subheadline).foregroundStyle(.secondary)
+                            Text(trail.placeRepeatsCity ? trail.placeLine : trail.place).font(.subheadline).foregroundStyle(.secondary)
                         }
                     }
-                    if !trail.cityState.isEmpty { Text(trail.cityState).font(.caption).foregroundStyle(.secondary) }
+                    if !trail.cityState.isEmpty && !trail.placeRepeatsCity { Text(trail.cityState).font(.caption).foregroundStyle(.secondary) }
                     HStack { DifficultyBadge(difficulty: trail.difficulty); Text("Difficulty, time and gain are estimates from map data").font(.caption).foregroundStyle(.secondary) }
                 }
 
