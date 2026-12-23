@@ -84,7 +84,9 @@ def published_trail_count(region_id: str):
     site = os.environ.get("SITE_URL", "https://mreg361tennis-arch.github.io/Switchback")
     try:
         with urllib.request.urlopen(f"{site}/data/regions/{region_id}.meta.json", timeout=30) as r:
-            return int(json.load(r).get("trail_count") or 0) or None
+            m = json.load(r)
+            # compare like with like: listed trails, without the loops made from them
+            return int(m.get("base_trail_count") or 0) or None
     except Exception:
         return None
 
@@ -252,6 +254,7 @@ def main(argv=None):
     meta = {"id": region["id"], "name": region["name"], "bbox": region["bbox"], "built_at": now,
             "bundle": f"data/regions/{region['id']}.json", "bundle_bytes": len(raw),
             "bundle_sha1": hashlib.sha1(raw).hexdigest(), "trail_count": len(trails),
+            "base_trail_count": sum(1 for t in trails if t.get("source") != "combo"),
             "park_count": len(park_recs)}
     json.dump(meta, open(os.path.join(rdir, f"{region['id']}.meta.json"), "w"), indent=1)
     log(f"bundle {len(raw)/1e6:.1f} MB for {len(trails)} trails ({len(raw)/max(1,len(trails))/1e3:.1f} KB per trail)")
