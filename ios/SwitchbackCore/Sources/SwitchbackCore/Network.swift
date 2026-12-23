@@ -804,14 +804,19 @@ public struct Place: Codable, Hashable, Sendable, Identifiable {
 extension Search {
     public static func places(_ query: String, in all: [Place]) -> [Place] {
         // a saddle or a historic spot ranks below trailheads of the same name ("Soldier Pass Trailhead" first)
-        all.map { p in
-            let s = score(query, name: p.name, place: p.kindLabel + " " + (p.near ?? ""))
-            return (p, ["saddle", "historic"].contains(p.kind) ? s * 2 / 5 : s)
+        var scored: [(Place, Int)] = []
+        for p in all {
+            let where_: String = p.kindLabel + " " + (p.near ?? "")
+            var s: Int = score(query, name: p.name, place: where_)
+            if p.kind == "saddle" || p.kind == "historic" { s = s * 2 / 5 }
+            if s > 0 { scored.append((p, s)) }
         }
-            .filter { $0.1 > 0 }
-            .sorted { $0.1 != $1.1 ? $0.1 > $1.1 : $0.0.name.count < $1.0.name.count }
-            .map { $0.0 }
+        scored.sort { (a: (Place, Int), b: (Place, Int)) -> Bool in
+            a.1 != b.1 ? a.1 > b.1 : a.0.name.count < b.0.name.count
+        }
+        return scored.map { $0.0 }
     }
+
 }
 
 /// One way to walk from one point to another.
