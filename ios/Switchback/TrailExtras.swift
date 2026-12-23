@@ -89,6 +89,7 @@ final class TrailExtras: ObservableObject {
     func refresh(park: Park?, parts: [Trail] = []) async {
         guard !Config.isOfflineTest else { return }
         let started = Date()
+        if !(cache?.photos ?? []).isEmpty { firstPhotoSeconds = 0 }   // shown from what was saved
         let stale = cache.map { $0.version != TrailExtrasCache.currentVersion || Date().timeIntervalSince($0.fetched) > 7 * 86_400 } ?? true
         let photosDue = stale || cache?.partial == true
         if photosDue || !parts.isEmpty {
@@ -126,30 +127,33 @@ final class TrailExtras: ObservableObject {
     private func loadPhotos(park: Park?, started: Date) async {
         var names = NameMatch.words(trail.name)
         for n in [park?.name ?? ""] + (trail.landmarks ?? []).map(\.name) { names.formUnion(NameMatch.words(n)) }
-        let cands = await Self.lookup(trail: trail, names: names)
+        // nil = no answer (offline or Commons down): keep whatever was saved
+        guard let cands = await Self.lookup(trail: trail, names: names) else { return }
         var c = cache ?? TrailExtrasCache(fetched: Date())
         c.version = TrailExtrasCache.currentVersion
-        c.photos = []
-        guard let best = cands.first else { c.partial = false; cache = c; save(); return }
+        guard let best = cands.first else { c.photos = []; c.partial = false; cache = c; save(); return }
         if let p = await Self.download(best, owner: trail.id, index: 0) {
             c.photos = [p]
             cache = c
-            firstPhotoSeconds = Date().timeIntervalSince(started)
+            if firstPhotoSeconds == nil { firstPhotoSeconds = Date().timeIntervalSince(started) }
+        } else {
+            c.photos = []
         }
         // the rest, three at a time, each added as it arrives
         let rest = Array(cands.dropFirst().prefix(9).enumerated())
+        let owner = trail.id
         await withTaskGroup(of: CommonsPhoto?.self) { group in
             var next = 0
-            func addOne() {
-                guard next < rest.count else { return }
+            while next < min(3, rest.count) {
                 let (i, cand) = rest[next]; next += 1
-                let owner = trail.id
                 group.addTask { await TrailExtras.download(cand, owner: owner, index: i + 1) }
             }
-            for _ in 0..<3 { addOne() }
-            for await p in group {
+            while let p = await group.next() {
                 if let p { c.photos.append(p); cache = c }
-                addOne()
+                if next < rest.count {
+                    let (i, cand) = rest[next]; next += 1
+                    group.addTask { await TrailExtras.download(cand, owner: owner, index: i + 1) }
+                }
             }
         }
         c.partial = false
@@ -180,6 +184,24 @@ final class TrailExtras: ObservableObject {
         if !photos.isEmpty && firstPhotoSeconds == nil { firstPhotoSeconds = Date().timeIntervalSince(started) }
     }
 
+    /// Keeps saved photos and text under about 400 trails, clearing the least recently fetched first; never a
+    /// saved trail's.
+    static func prune(keep: Set<String>, max: Int = 400) {
+        let fm = FileManager.default
+        guard let files = try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: [.contentModificationDateKey])
+            .filter({ $0.pathExtension == "json" }), files.count > max else { return }
+        func date(_ u: URL) -> Date { (try? u.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast }
+        let old = files.map { ($0, date($0)) }.sorted { $0.1 < $1.1 }
+        var extra = files.count - max
+        for (u, _) in old where extra > 0 {
+            let id = u.deletingPathExtension().lastPathComponent
+            if keep.contains(id) { continue }
+            try? fm.removeItem(at: u)
+            try? fm.removeItem(at: root.appendingPathComponent(id, isDirectory: true))
+            extra -= 1
+        }
+    }
+
     static func loadCache(_ id: String) -> TrailExtrasCache? {
         guard let c = try? JSONDecoder().decode(TrailExtrasCache.self, from: Data(contentsOf: cacheURL(id))),
               c.version == TrailExtrasCache.currentVersion else { return nil }
@@ -188,8 +210,9 @@ final class TrailExtras: ObservableObject {
 
     /// The first (best) photo only, for search preloading and a loop's part trails. Saves a partial cache.
     static func fetchFirst(_ t: Trail, preload: Bool = false) async {
-        let cands = await lookup(trail: t, names: NameMatch.words(t.name), preload: preload)
-        guard !Task.isCancelled else { return }
+        // no answer (offline, Low Data Mode): save nothing, so it is tried again later
+        guard let cands = await lookup(trail: t, names: NameMatch.words(t.name), preload: preload), !Task.isCancelled
+        else { return }
         var c = TrailExtrasCache(fetched: Date())
         c.version = currentVersion
         c.partial = true
@@ -200,8 +223,9 @@ final class TrailExtras: ObservableObject {
 
     /// Geotagged Commons photos near the start and the middle of the route (both asked at once), checked by
     /// PhotoPick and best first.
-    static func lookup(trail: Trail, names: Set<String>, preload: Bool = false) async -> [(CommonsPhoto, URL, Int)] {
-        func query(_ p: LonLat) async -> [String: [String: Any]] {
+    /// nil when neither lookup got an answer.
+    static func lookup(trail: Trail, names: Set<String>, preload: Bool = false) async -> [(CommonsPhoto, URL, Int)]? {
+        func query(_ p: LonLat) async -> [String: [String: Any]]? {
             var c = URLComponents(string: "https://commons.wikimedia.org/w/api.php")!
             c.queryItems = [.init(name: "action", value: "query"), .init(name: "format", value: "json"),
                             .init(name: "generator", value: "geosearch"), .init(name: "ggscoord", value: "\(p.lat)|\(p.lon)"),
@@ -209,14 +233,16 @@ final class TrailExtras: ObservableObject {
                             .init(name: "ggslimit", value: "30"), .init(name: "prop", value: "imageinfo"),
                             .init(name: "iiprop", value: "url|extmetadata"), .init(name: "iiurlwidth", value: "640"),
                             .init(name: "iiextmetadatafilter", value: "Artist|LicenseShortName|Categories|ImageDescription|ObjectName")]
-            guard let obj = try? await Net.json(c.url!, timeout: 10, preload: preload) else { return [:] }
+            guard let obj = try? await Net.json(c.url!, timeout: 10, preload: preload) else { return nil }
             return ((obj["query"] as? [String: Any])?["pages"] as? [String: [String: Any]]) ?? [:]
         }
         let mid = trail.coords.isEmpty ? trail.start : trail.coords[trail.coords.count / 2]
         async let a = query(trail.start)
         async let b = query(mid)
+        let ra = await a, rb = await b
+        if ra == nil && rb == nil { return nil }
         var pages: [String: [String: Any]] = [:]
-        for (_, v) in (await a).merging(await b, uniquingKeysWith: { x, _ in x }) {
+        for (_, v) in (ra ?? [:]).merging(rb ?? [:], uniquingKeysWith: { x, _ in x }) {
             if let t = v["title"] as? String { pages[t] = v }
         }
         let key = NameMatch.words(trail.name)
@@ -821,10 +847,15 @@ final class PhotoPreloader: ObservableObject {
     private func fill() {
         let have = Set(queue.map(\.id))
         for (_, v) in visible.sorted(by: { $0.value.rank < $1.value.rank })
-        where !have.contains(v.trail.id) && !inFlight.contains(v.trail.id) && TrailExtras.loadCache(v.trail.id) == nil {
+        where !have.contains(v.trail.id) && !inFlight.contains(v.trail.id) && !Self.fresh(v.trail.id) {
             queue.append(v.trail)
         }
         pump()
+    }
+
+    /// Saved within a week (a saved "no photo" counts, so it isn't asked again for a while).
+    private static func fresh(_ id: String) -> Bool {
+        TrailExtras.loadCache(id).map { Date().timeIntervalSince($0.fetched) < 7 * 86_400 } ?? false
     }
 
     private func pump() {
@@ -836,6 +867,7 @@ final class PhotoPreloader: ObservableObject {
                 guard let self else { return }
                 self.inFlight.remove(t.id)
                 self.tasks[t.id] = nil
+                self.none.remove(t.id)
                 if !Task.isCancelled { self.version += 1 }
                 self.pump()
             }

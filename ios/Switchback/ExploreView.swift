@@ -345,7 +345,10 @@ struct ExploreView: View {
             if !Task.isCancelled { preloader.activate() }
         }
         .onChange(of: scenePhase) { _, p in if p != .active { preloader.stop() } }
-        .onDisappear { preloader.stop() }
+        .onDisappear {
+            preloader.stop()
+            TrailExtras.prune(keep: store.savedIds)
+        }
     }
 
     private var countRow: some View {
