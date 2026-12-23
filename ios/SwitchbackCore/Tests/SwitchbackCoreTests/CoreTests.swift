@@ -474,19 +474,35 @@ final class CoreTests: XCTestCase {
 }
 
 final class AltitudeSmootherTests: XCTestCase {
-    func testSmoothsRoundsAndGoesStale() {
+    func testGPSAloneSmoothsAndHoldsStill() {
         var a = AltitudeSmoother()
         let t0 = Date()
         XCTAssertNil(a.text(now: t0))
         a.add(altitude: 1378, verticalAccuracy: 100, at: t0)       // too rough: ignored
         XCTAssertNil(a.text(now: t0))
-        a.add(altitude: 1378, verticalAccuracy: 5, at: t0)         // 4,520.8 ft
-        XCTAssertEqual(a.text(now: t0), "4,520 ft")
-        a.add(altitude: 1388, verticalAccuracy: 5, at: t0 + 1)     // a 10 m jump moves it only a little
-        XCTAssertEqual(a.meters ?? 0, 1378.6, accuracy: 0.5)
-        for i in 2..<40 { a.add(altitude: 1378, verticalAccuracy: 30, at: t0 + Double(i)) }
+        a.add(altitude: 1378, verticalAccuracy: 5, at: t0)         // 4,520.98 ft
+        XCTAssertEqual(a.text(now: t0), "4,521 ft")
+        // standing still with a wobble of half a metre: the number doesn't change (GPS alone moves in 3 ft steps)
+        for i in 1..<20 { a.add(altitude: 1378 + (i % 2 == 0 ? 0.5 : -0.5), verticalAccuracy: 5, at: t0 + Double(i)) }
+        XCTAssertEqual(a.text(now: t0 + 20), "4,521 ft")
+        // rough readings: "~"
+        for i in 20..<60 { a.add(altitude: 1378, verticalAccuracy: 30, at: t0 + Double(i)) }
         XCTAssertTrue(a.isRough)
-        XCTAssertEqual(a.text(now: t0 + 40), "~4,500 ft")
-        XCTAssertNil(a.text(now: t0 + 40 + 121))
+        XCTAssertTrue(a.text(now: t0 + 60)?.hasPrefix("~") ?? false)
+        XCTAssertNil(a.text(now: t0 + 59 + 121))
+    }
+
+    func testBarometerCountsAFootAtATime() {
+        var a = AltitudeSmoother()
+        let t0 = Date()
+        a.add(altitude: 1378, verticalAccuracy: 5, at: t0)          // 4,521 ft
+        a.addBarometer(relative: 0, at: t0)
+        XCTAssertTrue(a.usesBarometer)
+        a.addBarometer(relative: 0.31, at: t0 + 1)                  // +1.0 ft
+        XCTAssertEqual(a.text(now: t0 + 1), "4,522 ft")
+        a.addBarometer(relative: 0.35, at: t0 + 2)                  // +0.15 ft more: no change
+        XCTAssertEqual(a.text(now: t0 + 2), "4,522 ft")
+        a.addBarometer(relative: 0.62, at: t0 + 3)                  // +2.0 ft from the start
+        XCTAssertEqual(a.text(now: t0 + 3), "4,523 ft")
     }
 }

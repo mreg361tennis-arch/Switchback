@@ -9,6 +9,7 @@ struct TrailDetailView: View {
     @StateObject private var extras: TrailExtras
     @State private var gpxURL: URL?
     @State private var scrub: Double?
+    @State private var fullMap = false
     @AppStorage("layer3DBuildings") private var buildings3D = false
     @State private var flipped = false
     @State private var extending = false
@@ -229,10 +230,20 @@ struct TrailDetailView: View {
     private func mapSection(_ trail: Trail) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("Map and elevation").font(.headline)
+            // one finger scrolls the page here; two fingers move the map; a tap opens it full screen
             TrailMap(mode: .detail, focus: trail, showsUser: true, cameraBounds: trail.bbox,
-                     pins: store.pins, landmarks: trail.landmarks ?? [], marker: scrub.map { Polyline(trail.coords).point(at: $0) }, buildings3D: buildings3D)
+                     pins: store.pins, landmarks: trail.landmarks ?? [], marker: scrub.map { Polyline(trail.coords).point(at: $0) }, buildings3D: buildings3D,
+                     twoFingerPan: true, onTapMap: { fullMap = true })
                 .frame(height: 260)
                 .clipShape(RoundedRectangle(cornerRadius: 14))
+                .overlay(alignment: .bottomLeading) {
+                    Label("Tap for full map", systemImage: "arrow.up.left.and.arrow.down.right")
+                        .font(.caption2.weight(.semibold)).padding(.horizontal, 8).padding(.vertical, 4)
+                        .background(.regularMaterial, in: Capsule()).padding(8)
+                        .allowsHitTesting(false)
+                }
+                .accessibilityIdentifier("trailPageMap")
+                .fullScreenCover(isPresented: $fullMap) { FullTrailMap(trail: trail).environmentObject(store) }
             NavElevationChart(profile: trail.profile, scrub: scrub, onScrub: { scrub = $0 }).frame(height: 160)
                 .accessibilityIdentifier("trailElevationChart")
             Group {
@@ -240,10 +251,11 @@ struct TrailDetailView: View {
                     let g = ProfileMath.grade(trail.profile, at: d) * 100
                     Text("\(Units.miles(d)) · \(Units.feet(e)) · \(String(format: "%+.0f", g))% grade")
                 } else {
-                    Text("Drag along the chart to see a spot on the map.")
+                    Text("Drag sideways along the chart, or tap it, to see a spot on the map.")
                 }
             }
             .font(.caption).foregroundStyle(.secondary)
+            .accessibilityIdentifier("scrubReadout")
             if let w = trail.eachWayText { Text("Shown one way, \(w). Climb and time above are for the round trip.").font(.caption).foregroundStyle(.secondary) }
         }
     }
@@ -415,5 +427,46 @@ struct ParkView: View {
             }
         }
         .navigationTitle(park.name)
+    }
+}
+
+/// The trail page's map, full screen: normal one-finger panning, a button to fit the trail again, and Close.
+struct FullTrailMap: View {
+    @EnvironmentObject var store: DataStore
+    @Environment(\.dismiss) private var dismiss
+    let trail: Trail
+    @State private var fitToken = 0
+    @State private var locateToken = 0
+    @AppStorage("layer3DBuildings") private var buildings3D = false
+    @AppStorage("layerSatellite") private var satellite = false
+
+    var body: some View {
+        ZStack(alignment: .topTrailing) {
+            TrailMap(mode: .detail, focus: trail, showsUser: true, locateToken: locateToken, cameraBounds: trail.bbox,
+                     pins: store.pins, landmarks: trail.landmarks ?? [], buildings3D: buildings3D, satellite: satellite,
+                     fitToken: fitToken)
+                .ignoresSafeArea()
+                .accessibilityIdentifier("fullTrailMap")
+            VStack(spacing: 10) {
+                Button { dismiss() } label: {
+                    Image(systemName: "xmark").font(.headline).frame(width: 44, height: 44).background(.regularMaterial, in: Circle())
+                }
+                .accessibilityLabel("Close map")
+                Button { fitToken += 1 } label: {
+                    Image(systemName: "arrow.down.right.and.arrow.up.left").font(.headline).frame(width: 44, height: 44)
+                        .background(.regularMaterial, in: Circle())
+                }
+                .accessibilityLabel("Fit the trail")
+                .accessibilityIdentifier("fitTrail")
+                Button { locateToken += 1 } label: {
+                    Image(systemName: "location").font(.headline).frame(width: 44, height: 44).background(.regularMaterial, in: Circle())
+                }
+                .accessibilityLabel("Show my location")
+                ElevationChip()
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.primary)
+            .padding(.trailing, 14).padding(.top, 8)
+        }
     }
 }

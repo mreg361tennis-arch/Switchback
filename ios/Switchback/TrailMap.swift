@@ -44,6 +44,12 @@ struct TrailMap: UIViewRepresentable {
     var buildings3D = false
     /// Aerial photos under the trails: USGS in the US, Sentinel-2 cloudless elsewhere.
     var satellite = false
+    /// A small map inside a scrolling page: one finger scrolls the page, two fingers move and zoom the map.
+    var twoFingerPan = false
+    /// A tap on the map (not on a control): the trail page opens the map full screen.
+    var onTapMap: (() -> Void)? = nil
+    /// Changing it fits the camera to `cameraBounds` again ("Fit trail").
+    var fitToken = 0
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -67,6 +73,21 @@ struct TrailMap: UIViewRepresentable {
             let hold = UILongPressGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.held(_:)))
             hold.minimumPressDuration = 0.5
             map.addGestureRecognizer(hold)
+        }
+        if twoFingerPan {
+            // one-finger drags go to the page; two fingers pan (pinch still zooms). Tilting is off so its
+            // two-finger drag doesn't compete with the pan.
+            map.isPitchEnabled = false
+            for g in map.gestureRecognizers ?? [] {
+                if let p = g as? UIPanGestureRecognizer, !(g is UIScreenEdgePanGestureRecognizer), p.maximumNumberOfTouches > 1 || p.minimumNumberOfTouches == 1 {
+                    p.minimumNumberOfTouches = 2
+                }
+            }
+        }
+        if onTapMap != nil {
+            let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.tappedMap(_:)))
+            for g in map.gestureRecognizers ?? [] where (g as? UITapGestureRecognizer)?.numberOfTapsRequired == 2 { tap.require(toFail: g) }
+            map.addGestureRecognizer(tap)
         }
         if mode == .navigate {
             map.userTrackingMode = northLock ? .follow : .followWithHeading
@@ -142,6 +163,10 @@ struct TrailMap: UIViewRepresentable {
             }
             if mode == .navigate && northLock { map.setDirection(0, animated: true) }
         }
+        if fitToken != c.lastFitToken {
+            c.lastFitToken = fitToken
+            c.fittedBounds = nil
+        }
         if let b = cameraBounds, b != c.fittedBounds, b.count == 4 {
             c.pendingBounds = b
             c.applyFit()
@@ -160,6 +185,9 @@ struct TrailMap: UIViewRepresentable {
         weak var map: MLNMapView?
         var styleLoaded = false
         var lastLocateToken = 0
+        var lastFitToken = 0
+
+        @objc func tappedMap(_ g: UITapGestureRecognizer) { parent.onTapMap?() }
         weak var credit: UILabel?
         var appliedLock = false
         private var shownRoute: String?

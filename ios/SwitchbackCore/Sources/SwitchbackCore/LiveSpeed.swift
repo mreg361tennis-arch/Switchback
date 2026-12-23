@@ -142,42 +142,74 @@ public enum SimWalk {
     }
 }
 
-/// Where you're standing, how high: the phone's altitude readings smoothed, shown to the nearest 10 ft, or to the
-/// nearest 50 ft with "~" while the phone says the reading is rough. Readings worse than 40 m are ignored, and
-/// nothing is shown once the last good reading is two minutes old.
+/// Where you're standing, how high, to the nearest foot. GPS altitude is smoothed (about a 10 s time constant,
+/// slower for rough readings; readings worse than 40 m are ignored). Where the barometer reports, its small
+/// changes carry the number between GPS fixes and GPS only corrects its slow drift, so walking uphill counts up
+/// a foot at a time. To keep it from flickering while she stands still, the number moves only by 1 ft or more
+/// with the barometer, 3 ft with GPS alone, or 5 ft while the reading is rough ("~"). Nothing is shown once the
+/// last good reading is two minutes old.
 public struct AltitudeSmoother: Sendable {
-    public private(set) var meters: Double?
+    /// GPS altitude, smoothed (metres)
+    public private(set) var gps: Double?
     public private(set) var accuracy: Double?
     public private(set) var lastTime: Date?
+    private var baro: Double?            // barometer, metres relative to when it started
+    private var baroTime: Date?
+    private var offset: Double?          // GPS minus barometer, corrected slowly
+    public private(set) var shownFeet: Int?
     public static let maxAccuracy = 40.0
     public static let roughAbove = 10.0
     public static let staleAfter: TimeInterval = 120
     public init() {}
 
+    /// The best estimate in metres: barometer plus its GPS offset, or GPS alone.
+    public var meters: Double? {
+        if let b = baro, let o = offset, let bt = baroTime, let lt = lastTime, abs(bt.timeIntervalSince(lt)) < Self.staleAfter { return b + o }
+        return gps
+    }
+    public var usesBarometer: Bool { baro != nil && offset != nil }
+    public var isRough: Bool { (accuracy ?? .infinity) > Self.roughAbove }
+
     public mutating func add(altitude: Double, verticalAccuracy: Double, at t: Date) {
         guard verticalAccuracy > 0, verticalAccuracy <= Self.maxAccuracy, altitude.isFinite else { return }
-        if let m = meters, let lt = lastTime, t.timeIntervalSince(lt) >= 0, t.timeIntervalSince(lt) < Self.staleAfter {
-            // about a 10 s time constant, slower still for rough readings, so a wobble of a few metres doesn't flicker
+        if let m = gps, let lt = lastTime, t.timeIntervalSince(lt) >= 0, t.timeIntervalSince(lt) < Self.staleAfter {
             let dt = max(0.5, t.timeIntervalSince(lt))
             let k = max(0.05, min(1, dt / 10) * min(1, 8 / verticalAccuracy))
-            meters = m + k * (altitude - m)
+            gps = m + k * (altitude - m)
             accuracy = (accuracy ?? verticalAccuracy) * 0.7 + verticalAccuracy * 0.3
         } else {
-            meters = altitude
+            gps = altitude
             accuracy = verticalAccuracy
         }
         lastTime = t
+        if let b = baro, let g = gps {
+            // the barometer drifts with the weather; GPS pulls the offset back, slowly
+            offset = offset.map { $0 + 0.02 * ((g - b) - $0) } ?? (g - b)
+        }
+        updateShown()
     }
 
-    public var isRough: Bool { (accuracy ?? .infinity) > Self.roughAbove }
+    /// Barometer reading: metres relative to its own start (CMAltimeter's relative altitude).
+    public mutating func addBarometer(relative: Double, at t: Date) {
+        guard relative.isFinite else { return }
+        if offset == nil, let g = gps { offset = g - relative }
+        baro = relative
+        baroTime = t
+        updateShown()
+    }
 
-    /// "4,520 ft", "~4,550 ft", or nil when there is no recent good reading.
+    private mutating func updateShown() {
+        guard let m = meters else { return }
+        let ft = Int((m * 3.28084).rounded())
+        let step = isRough ? 5 : (usesBarometer ? 1 : 3)
+        if let s = shownFeet, abs(ft - s) < step { return }
+        shownFeet = ft
+    }
+
+    /// "4,523 ft", "~4,523 ft", or nil when there is no recent good reading.
     public func text(now: Date) -> String? {
-        guard let m = meters, let lt = lastTime, now.timeIntervalSince(lt) < Self.staleAfter else { return nil }
-        let ft = m * 3.28084
-        let step = isRough ? 50.0 : 10.0
-        let rounded = Int((ft / step).rounded() * step)
+        guard let s = shownFeet, let lt = lastTime, now.timeIntervalSince(lt) < Self.staleAfter else { return nil }
         let f = NumberFormatter(); f.numberStyle = .decimal; f.locale = Locale(identifier: "en_US")
-        return (isRough ? "~" : "") + (f.string(from: NSNumber(value: rounded)) ?? "\(rounded)") + " ft"
+        return (isRough ? "~" : "") + (f.string(from: NSNumber(value: s)) ?? "\(s)") + " ft"
     }
 }

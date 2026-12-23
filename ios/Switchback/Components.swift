@@ -299,17 +299,90 @@ struct NavElevationChart: View {
         .chartOverlay { proxy in
             if let onScrub {
                 GeometryReader { g in
-                    Rectangle().fill(Color.clear).contentShape(Rectangle())
-                        .gesture(DragGesture(minimumDistance: 0)
-                            .onChanged { v in
-                                let origin = g[proxy.plotAreaFrame].origin
-                                if let mi: Double = proxy.value(atX: v.location.x - origin.x) {
-                                    onScrub(min(max(0, mi), totalMi) * Units.metersPerMile)
-                                }
-                            }
-                            .onEnded { _ in onScrub(nil) })
+                    // sideways drags and taps move the point; up and down swipes are left to the page
+                    ChartScrubber(
+                        distance: { x in
+                            let origin = g[proxy.plotAreaFrame].origin
+                            guard let mi: Double = proxy.value(atX: x - origin.x) else { return nil }
+                            return min(max(0, mi), totalMi) * Units.metersPerMile
+                        },
+                        onScrub: onScrub)
                 }
             }
+        }
+    }
+}
+
+
+/// Touch handling for the elevation chart, in UIKit so it can share the screen with a scrolling page: a drag
+/// that starts mostly sideways takes over (and holds the page still until it ends); one that starts up or down
+/// never begins, so the page scrolls. A tap places the point for a few seconds. Whenever the drag ends or is
+/// cancelled, the point is cleared, so the chart point, the map dot and the readout go away together.
+struct ChartScrubber: UIViewRepresentable {
+    var distance: (CGFloat) -> Double?
+    var onScrub: (Double?) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeUIView(context: Context) -> UIView {
+        let v = UIView()
+        v.backgroundColor = .clear
+        let pan = SidewaysPan(target: context.coordinator, action: #selector(Coordinator.panned(_:)))
+        v.addGestureRecognizer(pan)
+        let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.tapped(_:)))
+        v.addGestureRecognizer(tap)
+        v.isAccessibilityElement = true
+        v.accessibilityIdentifier = "elevationChartScrub"
+        v.accessibilityLabel = "Elevation chart. Drag sideways to see a spot on the map."
+        return v
+    }
+
+    func updateUIView(_ uiView: UIView, context: Context) { context.coordinator.parent = self }
+
+    final class SidewaysPan: UIPanGestureRecognizer {
+        /// Decided once, from the first movement: sideways begins the scrub, up or down fails so the page scrolls.
+        override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+            if state == .possible, let v = view, let t = touches.first {
+                let now = t.location(in: v), before = t.previousLocation(in: v)
+                let dx = abs(now.x - before.x), dy = abs(now.y - before.y)
+                if dy > dx { state = .failed; return }
+            }
+            super.touchesMoved(touches, with: event)
+        }
+    }
+
+    final class Coordinator: NSObject {
+        var parent: ChartScrubber
+        private var clearTask: DispatchWorkItem?
+        private weak var heldScroll: UIScrollView?
+        init(_ p: ChartScrubber) { parent = p }
+
+        @objc func panned(_ g: UIPanGestureRecognizer) {
+            guard let v = g.view else { return }
+            switch g.state {
+            case .began:
+                clearTask?.cancel()
+                // hold the page still while scrubbing
+                var s = v.superview
+                while let x = s, !(x is UIScrollView) { s = x.superview }
+                if let sv = s as? UIScrollView { heldScroll = sv; sv.isScrollEnabled = false }
+                parent.onScrub(parent.distance(g.location(in: v).x))
+            case .changed:
+                parent.onScrub(parent.distance(g.location(in: v).x))
+            default:
+                heldScroll?.isScrollEnabled = true
+                heldScroll = nil
+                parent.onScrub(nil)
+            }
+        }
+
+        @objc func tapped(_ g: UITapGestureRecognizer) {
+            guard let v = g.view else { return }
+            parent.onScrub(parent.distance(g.location(in: v).x))
+            clearTask?.cancel()
+            let w = DispatchWorkItem { [weak self] in self?.parent.onScrub(nil) }
+            clearTask = w
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4, execute: w)
         }
     }
 }
