@@ -12,6 +12,7 @@ from .geo import Coord
 
 PLACE_KINDS = {"city", "town", "village", "hamlet", "suburb", "locality"}
 TRAIL_HIGHWAYS = {"path", "footway", "track", "bridleway", "steps", "cycleway"}
+STREETS = {"residential", "unclassified", "living_street", "service", "tertiary"}   # walkable links, never listed
 PARK_TAGS = {
     ("boundary", "national_park"),
     ("boundary", "protected_area"),
@@ -151,6 +152,12 @@ class _Main(osmium.SimpleHandler):
         if not t.get("name") and not routes and t.get("access") not in ("private", "no") and t.get("foot") not in ("private", "no") \
                 and (_usable_trail(t) or (t.get("highway") == "service" and t.get("service") == "parking_aisle")):
             self.data.connectors.append(coords)
+        if t.get("highway") in STREETS and t.get("access") not in ("private", "no") and t.get("foot") not in ("private", "no") \
+                and t.get("service") not in ("driveway", "drive-through", "parking_aisle") \
+                and sum(_seg_m(a, b) for a, b in zip(coords, coords[1:])) < 600:
+            # a short quiet street can join two trailheads (Jordan Trail to the Soldier Pass lot); never listed
+            self.data.connectors.append(coords)
+            return
         if t.get("name") and _usable_trail(t) and open_to_vehicles(t, bool(routes)):
             # a road you can drive is not listed as a hike; a short one can still join trails together
             self.data.vehicle_tracks += 1
