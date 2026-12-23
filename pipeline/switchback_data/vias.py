@@ -189,13 +189,17 @@ def find(trails: List[dict], net: dict, landmarks: Sequence[Tuple[Coord, str, st
         c, name, kind = marks[0]
         dest = None
         # the trail named for it, to its end nearest the landmark
+        # (an out-and-back one: a loop named for it ends where it starts); the end nearest the landmark wins
+        best_end = None
         for t in own_trail.get(key, []):
-            ends = [tuple(t["coords"][0]), tuple(t["coords"][-1])]
-            e = min(ends, key=lambda x: min(haversine_m(x, m[0]) for m in marks))
-            if min(haversine_m(e, m[0]) for m in marks) <= 800:
-                dest = nearest_node(e, 60)
-                if dest is not None:
-                    break
+            if t.get("route_type") == "loop" or tuple(t["coords"][0]) == tuple(t["coords"][-1]):
+                continue
+            for e in (tuple(t["coords"][0]), tuple(t["coords"][-1])):
+                d = min(haversine_m(e, m[0]) for m in marks)
+                if d <= 800 and (best_end is None or d < best_end[0]):
+                    best_end = (d, e)
+        if best_end is not None:
+            dest = nearest_node(best_end[1], 60)
         if dest is None:
             for mc, _, mk in marks:
                 dest = nearest_node(mc, near_by_kind.get(mk, 150))
