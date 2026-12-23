@@ -447,7 +447,7 @@ struct RecapView: View {
                 let heading = Geo.bearing(back, head)
                 let cam = MLNMapCamera(lookingAtCenter: CLLocationCoordinate2D(latitude: head.lat, longitude: head.lon),
                                        acrossDistance: 1800, pitch: 55, heading: heading)
-                map.setCamera(cam, withDuration: 0.1, animationTimingFunction: nil)
+                map.setCamera(cam, withDuration: 0.1, animationTimingFunction: nil, completionHandler: nil)
             }
             try? await Task.sleep(nanoseconds: 33_000_000)
         }
@@ -458,7 +458,7 @@ struct RecapView: View {
             let bounds = MLNCoordinateBounds(sw: CLLocationCoordinate2D(latitude: b[1], longitude: b[0]), ne: CLLocationCoordinate2D(latitude: b[3], longitude: b[2]))
             let cam = map.cameraThatFitsCoordinateBounds(bounds, edgePadding: UIEdgeInsets(top: 80, left: 40, bottom: 220, right: 40))
             cam.pitch = 45
-            map.setCamera(cam, withDuration: 1.2, animationTimingFunction: nil)
+            map.setCamera(cam, withDuration: 1.2, animationTimingFunction: nil, completionHandler: nil)
         }
     }
 
