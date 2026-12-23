@@ -275,6 +275,7 @@ struct ExploreView: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Show my location")
+                ElevationChip()
                 Spacer()
             }
         }

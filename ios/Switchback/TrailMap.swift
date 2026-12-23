@@ -150,6 +150,13 @@ struct TrailMap: UIViewRepresentable {
 
     final class Coordinator: NSObject, MLNMapViewDelegate {
         var parent: TrailMap
+
+        /// The map already follows her location while it shows the blue dot; its readings feed the elevation
+        /// readout, so the readout costs no extra location updates.
+        func mapView(_ mapView: MLNMapView, didUpdate userLocation: MLNUserLocation?) {
+            guard let l = userLocation?.location else { return }
+            AltitudeMeter.shared.add(l)
+        }
         weak var map: MLNMapView?
         var styleLoaded = false
         var lastLocateToken = 0

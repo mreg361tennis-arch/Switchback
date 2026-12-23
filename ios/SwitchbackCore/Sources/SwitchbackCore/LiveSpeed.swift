@@ -141,3 +141,43 @@ public enum SimWalk {
         return out
     }
 }
+
+/// Where you're standing, how high: the phone's altitude readings smoothed, shown to the nearest 10 ft, or to the
+/// nearest 50 ft with "~" while the phone says the reading is rough. Readings worse than 40 m are ignored, and
+/// nothing is shown once the last good reading is two minutes old.
+public struct AltitudeSmoother: Sendable {
+    public private(set) var meters: Double?
+    public private(set) var accuracy: Double?
+    public private(set) var lastTime: Date?
+    public static let maxAccuracy = 40.0
+    public static let roughAbove = 10.0
+    public static let staleAfter: TimeInterval = 120
+    public init() {}
+
+    public mutating func add(altitude: Double, verticalAccuracy: Double, at t: Date) {
+        guard verticalAccuracy > 0, verticalAccuracy <= Self.maxAccuracy, altitude.isFinite else { return }
+        if let m = meters, let lt = lastTime, t.timeIntervalSince(lt) >= 0, t.timeIntervalSince(lt) < Self.staleAfter {
+            // about a 10 s time constant, slower still for rough readings, so a wobble of a few metres doesn't flicker
+            let dt = max(0.5, t.timeIntervalSince(lt))
+            let k = max(0.05, min(1, dt / 10) * min(1, 8 / verticalAccuracy))
+            meters = m + k * (altitude - m)
+            accuracy = (accuracy ?? verticalAccuracy) * 0.7 + verticalAccuracy * 0.3
+        } else {
+            meters = altitude
+            accuracy = verticalAccuracy
+        }
+        lastTime = t
+    }
+
+    public var isRough: Bool { (accuracy ?? .infinity) > Self.roughAbove }
+
+    /// "4,520 ft", "~4,550 ft", or nil when there is no recent good reading.
+    public func text(now: Date) -> String? {
+        guard let m = meters, let lt = lastTime, now.timeIntervalSince(lt) < Self.staleAfter else { return nil }
+        let ft = m * 3.28084
+        let step = isRough ? 50.0 : 10.0
+        let rounded = Int((ft / step).rounded() * step)
+        let f = NumberFormatter(); f.numberStyle = .decimal; f.locale = Locale(identifier: "en_US")
+        return (isRough ? "~" : "") + (f.string(from: NSNumber(value: rounded)) ?? "\(rounded)") + " ft"
+    }
+}

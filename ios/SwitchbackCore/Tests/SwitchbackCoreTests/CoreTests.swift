@@ -472,3 +472,21 @@ final class CoreTests: XCTestCase {
         XCTAssertNil(PageRatingText.read("Length 3.6 mi Elevation gain 465 ft"))
     }
 }
+
+final class AltitudeSmootherTests: XCTestCase {
+    func testSmoothsRoundsAndGoesStale() {
+        var a = AltitudeSmoother()
+        let t0 = Date()
+        XCTAssertNil(a.text(now: t0))
+        a.add(altitude: 1378, verticalAccuracy: 100, at: t0)       // too rough: ignored
+        XCTAssertNil(a.text(now: t0))
+        a.add(altitude: 1378, verticalAccuracy: 5, at: t0)         // 4,520.8 ft
+        XCTAssertEqual(a.text(now: t0), "4,520 ft")
+        a.add(altitude: 1388, verticalAccuracy: 5, at: t0 + 1)     // a 10 m jump moves it only a little
+        XCTAssertEqual(a.meters ?? 0, 1378.6, accuracy: 0.5)
+        for i in 2..<40 { a.add(altitude: 1378, verticalAccuracy: 30, at: t0 + Double(i)) }
+        XCTAssertTrue(a.isRough)
+        XCTAssertEqual(a.text(now: t0 + 40), "~4,500 ft")
+        XCTAssertNil(a.text(now: t0 + 40 + 121))
+    }
+}

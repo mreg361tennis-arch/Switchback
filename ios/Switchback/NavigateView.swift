@@ -92,6 +92,7 @@ struct NavigateView: View {
                     Button { locateToken += 1 } label: { icon("location").background(.regularMaterial, in: Circle()) }
                         .buttonStyle(.plain)
                         .accessibilityLabel("Show my location")
+                    ElevationChip()
                     Spacer()
                 }
             }
@@ -267,6 +268,7 @@ struct NavigateView: View {
                     Text("/mi").font(.caption2)
                 }
                 .foregroundStyle(.secondary)
+                ElevationLine(now: ctx.date)
             }
             .padding(.horizontal, 10).padding(.vertical, 6)
             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
