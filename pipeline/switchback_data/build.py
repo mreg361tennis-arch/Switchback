@@ -253,6 +253,9 @@ def main(argv=None):
             dropped["route: no road or car park at the start"] += 1
         elif min(haversine_m(tuple(v["coords"][-1]), tuple(c)) for c in v.get("_to_coords", [v["coords"][-1]])) > reach:
             dropped["route: doesn't end at the place"] += 1
+        elif v.get("_to_kind") in ("peak", "volcano") and v.get("_to_coord") and \
+                haversine_m(tuple(v["coords"][-1]), tuple(v["_to_coord"])) > 200:
+            dropped["route: ends below the summit"] += 1
         elif " via " in v["name"] and not any(network_short(p) in v["name"] for p in v["combo"]["parts"]):
             dropped["route: named for a trail it doesn't use"] += 1
         elif key in seen_steps:
@@ -278,7 +281,8 @@ def main(argv=None):
         sys.exit(3)
     via_recs, loops = kept_vias, kept_loops
     for v in via_recs:
-        v.pop("_own_end", None); v.pop("_to_coords", None)
+        for k in ("_own_end", "_to_coords", "_to_kind", "_to_coord"):
+            v.pop(k, None)
     vias.check(via_recs, region.get("via_checks", []), log=log)
     famous = ("cathedral", "devil", "bell rock", "soldier", "seven sacred", "birthing", "fay canyon", "vultee", "sugar loaf",
               "doe mountain", "bear mountain", "humphreys", "kachina", "subway", "boynton", "courthouse", "airport")
