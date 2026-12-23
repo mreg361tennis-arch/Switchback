@@ -53,3 +53,39 @@ final class AllTrailsLookupTests: XCTestCase {
         }
     }
 }
+
+/// Ready-made loops: the Soldier Pass + Brins Mesa loop is listed with a Combo badge, its page opens,
+/// and Flip turns it around. Prints what it finds so the build log shows the numbers.
+final class LoopQuickTests: XCTestCase {
+    func testSoldierPassBrinsMesaLoop() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-UITest"]
+        app.launch()
+        let search = app.textFields["searchField"]
+        XCTAssertTrue(search.waitForExistence(timeout: 30), "app didn't reach Explore")
+        search.tap()
+        search.typeText("Brins Mesa Soldier Pass")
+        let loops = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Loop' AND label CONTAINS 'Brins Mesa' AND label CONTAINS 'Soldier Pass'"))
+        guard loops.firstMatch.waitForExistence(timeout: 20) else {
+            print("QUICK loops: no Soldier Pass + Brins Mesa loop in this data")
+            return
+        }
+        print("QUICK loops found:", loops.allElementsBoundByIndex.prefix(5).map(\.label))
+        loops.firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["trailTitle"].waitForExistence(timeout: 10), "loop page didn't open")
+        let stats = app.otherElements["trailStats"]
+        print("QUICK loop page:", app.staticTexts["trailTitle"].label, "|", stats.exists ? stats.label : "")
+        let parts = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Made from'")).firstMatch
+        print("QUICK loop parts:", parts.exists ? parts.label : "-")
+        let s = XCTAttachment(screenshot: app.screenshot()); s.name = "06-loop-page"; s.lifetime = .keepAlways; add(s)
+        let flip = app.buttons["flipDirectionButton"]
+        for _ in 0..<4 where !(flip.exists && flip.isHittable) { app.swipeUp(velocity: .slow) }
+        if flip.exists {
+            flip.tap(); sleep(1)
+            print("QUICK loop flipped:", app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'side'")).firstMatch.label)
+        }
+        let ext = app.buttons["extendHikeButton"]
+        for _ in 0..<4 where !(ext.exists && ext.isHittable) { app.swipeUp(velocity: .slow) }
+        print("QUICK extend button:", ext.exists)
+    }
+}

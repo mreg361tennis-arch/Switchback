@@ -162,8 +162,7 @@ def main(argv=None):
             log(f"loop: {lp['name']}: {lp['length_m'] / 1609.344:.2f} mi, gain {lp['gain_m'] * 3.28084:.0f} ft, "
                 f"{lp['difficulty']}, stem {lp['combo']['stem_m']} m, cues {lp['junctions']}")
     for lp in loops:
-        lp["combo"].pop("edges", None)
-        lp.pop("_steps", None)
+        lp.pop("_steps", None)   # combo["edges"] stays: the app rebuilds the loop on the network from it
     trails = trails + loops
 
     by_park = {}

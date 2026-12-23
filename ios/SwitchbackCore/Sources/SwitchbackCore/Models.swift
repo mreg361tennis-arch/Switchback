@@ -216,9 +216,11 @@ public struct RegionBundle: Codable, Sendable {
     public var tiles: TileStats?
     /// Ids of merged duplicate listings, mapped to the trail kept, so saved items still open.
     public var aliases: [String: String]? = nil
+    /// Every trail and short link path cut at its junctions, for drawing and extending routes.
+    public var network: TrailNetwork? = nil
 
     enum CodingKeys: String, CodingKey {
-        case schema, region, trails, parks, trailheads, tiles, aliases
+        case schema, region, trails, parks, trailheads, tiles, aliases, network
         case builtAt = "built_at"
     }
 
@@ -229,6 +231,7 @@ public struct RegionBundle: Codable, Sendable {
             for i in b.trails.indices where b.trails[i].state == nil { b.trails[i].state = st }
             for i in b.parks.indices where b.parks[i].state == nil { b.parks[i].state = st }
         }
+        for i in b.trails.indices where b.trails[i].display.isEmpty { b.trails[i].display = [b.trails[i].coords] }
         return b
     }
 }

@@ -44,9 +44,11 @@ public struct Combo: Codable, Hashable, Sendable {
     public var parts: [String]
     public var stemM: Double
     public var reverseJunctions: [Junction]?
-    enum CodingKeys: String, CodingKey { case parts, stemM = "stem_m", reverseJunctions = "reverse_junctions" }
-    public init(parts: [String], stemM: Double, reverseJunctions: [Junction]?) {
-        self.parts = parts; self.stemM = stemM; self.reverseJunctions = reverseJunctions
+    /// The network stretches walked, in order: [edge index, 1 forward / 0 backward].
+    public var edges: [[Int]]?
+    enum CodingKeys: String, CodingKey { case parts, edges, stemM = "stem_m", reverseJunctions = "reverse_junctions" }
+    public init(parts: [String], stemM: Double, reverseJunctions: [Junction]?, edges: [[Int]]? = nil) {
+        self.parts = parts; self.stemM = stemM; self.reverseJunctions = reverseJunctions; self.edges = edges
     }
 }
 
@@ -113,14 +115,24 @@ extension Trail {
         if routeType == .loop { (t.gainM, t.lossM) = (lossM, gainM) }
         if let c = combo, let back = c.reverseJunctions {
             t.junctions = back
-            t.combo = Combo(parts: c.parts.reversed(), stemM: c.stemM, reverseJunctions: junctions)
+            t.combo = Combo(parts: c.parts.reversed(), stemM: c.stemM, reverseJunctions: junctions,
+                            edges: c.edges.map { es in es.reversed().map { [$0[0], $0.count > 1 && $0[1] == 1 ? 0 : 1] } })
         } else {
             let len = oneWayM
             t.junctions = junctions?.reversed().map { Junction(along: len - $0.along, turn: -$0.turn, names: $0.names) }
         }
+        t.pieces = pieces?.reversed().map(\.reversed)
         let d = t.profile.map(\.distance), e = t.profile.map(\.elevation)
         if d.count > 2 { t.minutes = Int(TrailStats.toblerMinutes(d, e).rounded()) }
         return t
+    }
+
+    /// "Loop", "Out & back" or "Point to point" (drawn routes).
+    public var routeLabel: String {
+        guard isCustom else { return routeType.label }
+        if name.hasSuffix("Out and Back") { return "Out & back" }
+        guard let a = coords.first, let b = coords.last else { return "Loop" }
+        return Geo.distance(a, b) <= max(60, 0.02 * lengthM) ? "Loop" : "Point to point"
     }
 
     public static let reverseSuffix = "~rev"
@@ -300,6 +312,23 @@ public final class RouteBuilder: @unchecked Sendable {
     }
 
     // MARK: building on a route
+
+    /// The stretches a trail, loop or saved route follows, in walking order
+    /// (out-and-back trails: the way out).
+    public func pieces(for t: Trail) -> [RoutePiece] {
+        if let p = t.pieces { return p }
+        if let es = t.combo?.edges {
+            return es.compactMap { x -> RoutePiece? in
+                guard let k = x.first, k >= 0, k < network.edges.count else { return nil }
+                let e = network.edges[k]
+                return x.count > 1 && x[1] == 0 ? RoutePiece(line: e.line, from: e.a1, to: e.a0, edge: k)
+                                               : RoutePiece(line: e.line, from: e.a0, to: e.a1, edge: k)
+            }
+        }
+        let base = t.isReversed ? String(t.id.dropLast(Trail.reverseSuffix.count)) : t.id
+        let own = pieces(alongTrail: base)
+        return t.isReversed ? own.reversed().map(\.reversed) : own
+    }
 
     /// The trail's own line, cut at its junctions, as route pieces from its start
     /// (out-and-back trails: just the way out).

@@ -9,8 +9,13 @@ struct TrailDetailView: View {
     @State private var gpxURL: URL?
     @State private var scrub: Double?
     @AppStorage("layer3DBuildings") private var buildings3D = false
+    @State private var flipped = false
+    @State private var extending = false
+    @State private var confirmDelete = false
+    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
+        let trail = flipped ? self.trail.reversed() : self.trail
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 TrailMap(mode: .detail, focus: trail, showsUser: true, cameraBounds: trail.bbox,
@@ -35,7 +40,7 @@ struct TrailDetailView: View {
                     GridRow {
                         StatTile(title: "Length", value: Units.miles(trail.lengthM))
                         StatTile(title: "Elevation gain", value: Units.feet(trail.gainM))
-                        StatTile(title: "Route type", value: trail.routeType.label)
+                        StatTile(title: "Route type", value: trail.routeLabel)
                     }
                     GridRow {
                         StatTile(title: "Est. time", value: Units.duration(minutes: trail.minutes))
@@ -46,6 +51,29 @@ struct TrailDetailView: View {
                 .accessibilityIdentifier("trailStats")
                 if trail.routeType == .outAndBack {
                     Text("Out & back: \(Units.miles(trail.oneWayM)) each way.").font(.caption).foregroundStyle(.secondary)
+                }
+                if let c = trail.combo {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Made from " + c.parts.joined(separator: ", ")).font(.subheadline)
+                        if c.stemM > 30 {
+                            Text("Includes \(Units.miles(c.stemM)) each way between the start and the loop.").font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    .accessibilityIdentifier("comboParts")
+                }
+                if trail.routeType == .loop && trail.routeLabel == "Loop" && trail.coords.count > 2 {
+                    HStack(alignment: .center, spacing: 10) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(flipped ? "Walking it the other way" : "Suggested direction").font(.subheadline.weight(.semibold))
+                            Text(directionNote).font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button { flipped.toggle() } label: { Label("Flip", systemImage: "arrow.triangle.2.circlepath") }
+                            .buttonStyle(.bordered)
+                            .accessibilityIdentifier("flipDirectionButton")
+                    }
+                    .padding(10)
+                    .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
                 }
 
                 VStack(alignment: .leading, spacing: 6) {
@@ -79,6 +107,13 @@ struct TrailDetailView: View {
                     }
                     .buttonStyle(.bordered)
                 }
+                if let b = store.routeBuilder, !b.pieces(for: trail).isEmpty {
+                    Button { extending = true } label: {
+                        Label("Extend this hike", systemImage: "point.topleft.down.to.point.bottomright.curvepath").frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                    .accessibilityIdentifier("extendHikeButton")
+                }
                 DownloadButton(kind: .trail, id: trail.id, estimate: trail.downloadBytes, bbox: trail.bbox) { offline.download(.trail(trail), layers: $0) }
                     .accessibilityIdentifier("downloadTrailButton")
                 if let url = gpxURL {
@@ -87,7 +122,10 @@ struct TrailDetailView: View {
                 if let link = officialLink {
                     Link(destination: link) { Label("Official page", systemImage: "safari") }
                 }
-                ReviewsSection(trail: trail)
+                if !trail.isCustom && !trail.isCombo { ReviewsSection(trail: trail) }
+                if trail.isCustom {
+                    Button(role: .destructive) { confirmDelete = true } label: { Label("Delete this route", systemImage: "trash") }
+                }
                 Text("Trail line from \(sourceName). Stats computed from USGS elevation data.")
                     .font(.caption).foregroundStyle(.secondary)
             }
@@ -95,13 +133,27 @@ struct TrailDetailView: View {
         }
         .navigationTitle(trail.name)
         .navigationBarTitleDisplayMode(.inline)
-        .task { gpxURL = writeGPX(); store.viewed(trail) }
+        .task { gpxURL = writeGPX(); store.viewed(self.trail) }
+        .fullScreenCover(isPresented: $extending) { RouteEditorView(mode: .extend(trail)).environmentObject(store) }
+        .confirmationDialog("Delete \(self.trail.name)?", isPresented: $confirmDelete, titleVisibility: .visible) {
+            Button("Delete", role: .destructive) { store.deleteRoute(self.trail); dismiss() }
+        }
+    }
+
+    private var directionNote: String {
+        if trail.isCombo {
+            return flipped ? "Climbs the gentler side and comes down the steeper side."
+                           : "Climbs the steeper side and comes down the gentler side."
+        }
+        return "The map arrows, chart and turns follow the direction you pick."
     }
 
     private var sourceName: String {
         switch trail.source {
         case "nps": return "the National Park Service"
         case "usfs": return "the USDA Forest Service"
+        case "combo": return "OpenStreetMap and Forest Service trails joined into a loop"
+        case "custom": return "the trails you picked"
         default: return "OpenStreetMap"
         }
     }

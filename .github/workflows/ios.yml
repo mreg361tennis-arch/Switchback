@@ -101,7 +101,7 @@ jobs:
           set -o pipefail
           xcodebuild build-for-testing -project Switchback.xcodeproj -scheme Switchback -derivedDataPath build-sim \
             -destination "id=$DEV" CODE_SIGNING_ALLOWED=NO 2>&1 | grep -E "error:|BUILD" | tail -20
-          ONLY="-only-testing:SwitchbackUITests/QuickTests -only-testing:SwitchbackUITests/AllTrailsLookupTests"
+          ONLY="-only-testing:SwitchbackUITests/QuickTests -only-testing:SwitchbackUITests/AllTrailsLookupTests -only-testing:SwitchbackUITests/LoopQuickTests"
           [ "$FULL" = "true" ] && ONLY=""
           xcodebuild test-without-building -project Switchback.xcodeproj -scheme Switchback -derivedDataPath build-sim \
             -destination "id=$DEV" -resultBundlePath "$RUNNER_TEMP/ui.xcresult" $ONLY 2>&1 \

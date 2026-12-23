@@ -81,6 +81,11 @@ final class DataStore: ObservableObject {
     @Published private(set) var pins: [UserPin] = []
     /// Trails opened most recently, newest first (at most 30).
     @Published private(set) var recentIds: [String] = []
+    /// Routes drawn or extended on the phone. Kept on the phone, work offline.
+    @Published private(set) var myRoutes: [Trail] = []
+    /// Builds routes on the trail network shipped with the data (nil until the data has a network).
+    private(set) var routeBuilder: RouteBuilder?
+    private var bundleTrails: [Trail] = []
 
     private(set) var trailById: [String: Trail] = [:]
     private(set) var parkById: [String: Park] = [:]
@@ -96,6 +101,7 @@ final class DataStore: ObservableObject {
         savedIds = Set(UserDefaults.standard.stringArray(forKey: "savedTrailIds") ?? [])
         recentIds = UserDefaults.standard.stringArray(forKey: "recentTrailIds") ?? []
         if let d = try? Data(contentsOf: pinsURL), let p = try? JSONDecoder().decode([UserPin].self, from: d) { pins = p }
+        if let d = try? Data(contentsOf: routesURL), let r = try? JSONDecoder().decode([Trail].self, from: d) { myRoutes = r }
         loadHikes()
     }
 
@@ -103,7 +109,11 @@ final class DataStore: ObservableObject {
 
     /// Old ids of merged duplicate listings point to the trail kept.
     private(set) var aliases: [String: String] = [:]
-    func trail(_ id: String) -> Trail? { trailById[id] ?? aliases[id].flatMap { trailById[$0] } }
+    func trail(_ id: String) -> Trail? {
+        if id.hasSuffix(Trail.reverseSuffix) { return trail(String(id.dropLast(Trail.reverseSuffix.count)))?.reversed() }
+        return trailById[id] ?? aliases[id].flatMap { trailById[$0] }
+    }
+    var loops: [Trail] { bundleTrails.filter(\.isCombo) }
     func park(_ id: String) -> Park? { parkById[id] }
     func trails(in park: Park) -> [Trail] { park.trailIds.compactMap { trailById[$0] } }
     func viewed(_ t: Trail) {
@@ -144,6 +154,11 @@ final class DataStore: ObservableObject {
         var ts: [Trail] = [], ps: [Park] = []
         for b in bundles { ts += b.trails; ps += b.parks; tileStats = b.tiles ?? tileStats }
         regionInfos = bundles.map(\.region)
+        bundleTrails = ts
+        if let net = bundles.first(where: { $0.network != nil })?.network {
+            routeBuilder = RouteBuilder(network: net, trails: ts)
+        }
+        ts += myRoutes
         trails = ts.sorted { $0.name < $1.name }
         parks = ps.sorted { $0.trailIds.count > $1.trailIds.count }
         trailById = Dictionary(ts.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
@@ -182,6 +197,43 @@ final class DataStore: ObservableObject {
             changed = true
         }
         if changed || trails.isEmpty { loadLocal() }
+    }
+
+    // MARK: my routes
+
+    private var routesURL: URL { dir.appendingPathComponent("routes.json") }
+
+    func saveRoute(_ t: Trail) {
+        myRoutes.removeAll { $0.id == t.id }
+        myRoutes.insert(t, at: 0)
+        persistRoutes()
+    }
+
+    func deleteRoute(_ t: Trail) {
+        let id = t.isReversed ? String(t.id.dropLast(Trail.reverseSuffix.count)) : t.id
+        myRoutes.removeAll { $0.id == id }
+        savedIds.remove(id)
+        persistRoutes()
+    }
+
+    private func persistRoutes() {
+        if let d = try? JSONEncoder().encode(myRoutes) { try? d.write(to: routesURL, options: .atomic) }
+        var ts = bundleTrails + myRoutes
+        ts.sort { $0.name < $1.name }
+        trails = ts
+        trailById = Dictionary(ts.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+    }
+
+    /// Spreadsheet of every ready-made loop, to share or keep.
+    func loopsCSV() -> String {
+        func q(_ s: String) -> String { "\"" + s.replacingOccurrences(of: "\"", with: "\"\"") + "\"" }
+        var rows = ["Name,Miles,Gain (ft),Difficulty,Est. time (min),Trails,Start latitude,Start longitude"]
+        for t in loops.sorted(by: { $0.name < $1.name }) {
+            rows.append([q(t.name), String(format: "%.1f", t.lengthM / 1609.344), String(format: "%.0f", t.gainM * 3.28084),
+                         t.difficulty.label, "\(t.minutes)", q((t.combo?.parts ?? []).joined(separator: "; ")),
+                         String(format: "%.5f", t.start.lat), String(format: "%.5f", t.start.lon)].joined(separator: ","))
+        }
+        return rows.joined(separator: "\n")
     }
 
     // MARK: pins

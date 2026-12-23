@@ -50,6 +50,7 @@ struct ExploreView: View {
     @State private var headerHeight: CGFloat = 150
     @State private var locateToken = 0
     @State private var path = NavigationPath()
+    @State private var drawing = false
     @State private var handle = MapHandle()
     // area downloads
     @State private var selecting = false
@@ -96,6 +97,7 @@ struct ExploreView: View {
                 else if let p = store.park(id) { ParkView(park: p) }
             }
             .toolbar(.hidden, for: .navigationBar)
+            .fullScreenCover(isPresented: $drawing) { RouteEditorView(mode: .draw).environmentObject(store) }
             .sheet(item: $plan, onDismiss: { plan = nil }) { p in
                 AreaPartsSheet(plan: p).environmentObject(offline).environmentObject(store)
                     .presentationDetents([.fraction(0.45), .large])
@@ -185,6 +187,10 @@ struct ExploreView: View {
                     Button { startSelecting(geo) } label: { circleIcon("square.dashed") }
                         .accessibilityIdentifier("selectAreaButton")
                         .accessibilityLabel("Draw a box to download")
+                    Divider().frame(width: 30)
+                    Button { drawing = true } label: { circleIcon("scribble.variable") }
+                        .accessibilityIdentifier("drawRouteButton")
+                        .accessibilityLabel("Draw a route")
                 }
                 .buttonStyle(.plain)
                 .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 24))
@@ -622,7 +628,7 @@ struct TrailCard: View {
                     .background(TrailShape.background)
                     .clipShape(RoundedRectangle(cornerRadius: 18))
                     .padding(.bottom, 4)
-                Text(trail.name).font(.title3.weight(.semibold)).lineLimit(2)
+                HStack(alignment: .firstTextBaseline) { Text(trail.name).font(.title3.weight(.semibold)).lineLimit(2); KindBadge(trail: trail) }
                 if !trail.placeLine.isEmpty { Text(trail.placeLine).foregroundStyle(.secondary).lineLimit(1) }
                 HStack(spacing: 6) {
                     RoundedRectangle(cornerRadius: 3).fill(trail.difficulty.color).frame(width: 11, height: 11)
@@ -631,7 +637,7 @@ struct TrailCard: View {
                     Text("·"); Text("Est. \(Units.duration(minutes: trail.minutes))")
                 }
                 .font(.subheadline)
-                Text("\(Units.feet(trail.gainM)) gain · \(trail.routeType.label)").font(.subheadline).foregroundStyle(.secondary)
+                Text("\(Units.feet(trail.gainM)) gain · \(trail.routeLabel)").font(.subheadline).foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())

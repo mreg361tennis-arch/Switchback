@@ -57,6 +57,7 @@ struct TrailRow: View {
         VStack(alignment: .leading, spacing: 4) {
             HStack {
                 Text(trail.name).font(.headline).lineLimit(1)
+                KindBadge(trail: trail)
                 if saved { Image(systemName: "heart.fill").foregroundStyle(.pink).font(.caption) }
             }
             if !trail.placeLine.isEmpty { Text(trail.placeLine).font(.subheadline).foregroundStyle(.secondary).lineLimit(1) }
@@ -66,7 +67,7 @@ struct TrailRow: View {
                 Text("·")
                 Text(Units.feet(trail.gainM) + " gain")
                 Text("·")
-                Text(trail.routeType.label)
+                Text(trail.routeLabel)
             }
             .font(.caption).foregroundStyle(.secondary)
         }

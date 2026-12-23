@@ -82,7 +82,8 @@ public enum Search {
     public static func trails(_ query: String, in all: [Trail]) -> [Trail] {
         let scored: [(Trail, Int)] = all.map { t in
             // other spellings it was listed under still find it, ranked a little lower
-            let alt = (t.aka ?? []).map { score(query, name: $0, place: t.place) - 1 }.max() ?? 0
+            // so do the trails a loop is made of
+            let alt = ((t.aka ?? []) + (t.combo?.parts ?? [])).map { score(query, name: $0, place: t.place) - 1 }.max() ?? 0
             let place = t.place + " " + (t.city ?? "")
             return (t, max(score(query, name: t.name, place: place), alt))
         }

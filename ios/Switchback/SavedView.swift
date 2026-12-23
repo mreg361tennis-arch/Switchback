@@ -61,6 +61,13 @@ struct SavedView: View {
                 NavigationLink(value: SavedList.recent) {
                     ListTile(title: "Recently viewed", subtitle: "\(store.recentTrails.count) trails", trails: store.recentTrails, icon: "clock")
                 }
+                NavigationLink(value: SavedList.myRoutes) {
+                    ListTile(title: "My routes", subtitle: "\(store.myRoutes.count) drawn", trails: store.myRoutes, icon: "scribble.variable")
+                }
+                .accessibilityIdentifier("myRoutesTile")
+                NavigationLink(value: SavedList.loops) {
+                    ListTile(title: "Ready-made loops", subtitle: "\(store.loops.count) loops", trails: Array(store.loops.prefix(4)), icon: "arrow.triangle.capsulepath")
+                }
             }
             .buttonStyle(.plain)
             .padding(20)
@@ -184,7 +191,7 @@ extension DownloadInfo.Kind {
     var title: String { self == .trail ? "Trails" : self == .park ? "Parks" : "Areas" }
 }
 
-enum SavedList: Hashable { case favorites, recent }
+enum SavedList: Hashable { case favorites, recent, myRoutes, loops }
 
 struct ListTile: View {
     var title: String
@@ -223,20 +230,64 @@ struct ListTile: View {
 struct TrailListPage: View {
     @EnvironmentObject var store: DataStore
     var list: SavedList
+    @State private var drawing = false
+    @State private var csvURL: URL?
+
+    private var trails: [Trail] {
+        switch list {
+        case .favorites: return store.savedTrails
+        case .recent: return store.recentTrails
+        case .myRoutes: return store.myRoutes
+        case .loops: return store.loops.sorted { $0.name < $1.name }
+        }
+    }
+
+    private var title: String {
+        switch list {
+        case .favorites: return "Favorites"
+        case .recent: return "Recently viewed"
+        case .myRoutes: return "My routes"
+        case .loops: return "Ready-made loops"
+        }
+    }
+
+    private var emptyText: String {
+        switch list {
+        case .favorites: return "Tap the heart on a trail to add it here."
+        case .recent: return "Trails you open show up here."
+        case .myRoutes: return "Draw a route with the button above, or use Extend this hike on a trail page."
+        case .loops: return "Loops appear once the trail data has been updated."
+        }
+    }
 
     var body: some View {
-        let trails = list == .favorites ? store.savedTrails : store.recentTrails
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 22) {
-                if trails.isEmpty {
-                    Text(list == .favorites ? "Tap the heart on a trail to add it here." : "Trails you open show up here.")
-                        .foregroundStyle(.secondary)
+                if list == .loops {
+                    Text("Loops made by joining trails that meet, 1 to 15 miles. Each is walked in the direction that comes down the gentler side; you can flip it on its page.")
+                        .font(.caption).foregroundStyle(.secondary)
                 }
+                if trails.isEmpty { Text(emptyText).foregroundStyle(.secondary) }
                 ForEach(trails) { t in TrailCard(trail: t) }
             }
             .padding(16)
         }
-        .navigationTitle(list == .favorites ? "Favorites" : "Recently viewed")
+        .navigationTitle(title)
+        .toolbar {
+            if list == .myRoutes {
+                Button { drawing = true } label: { Label("Draw a route", systemImage: "plus") }
+                    .accessibilityIdentifier("drawRouteFromSaved")
+            }
+            if list == .loops, let csvURL {
+                ShareLink(item: csvURL) { Label("Export list", systemImage: "square.and.arrow.up") }
+            }
+        }
+        .fullScreenCover(isPresented: $drawing) { RouteEditorView(mode: .draw).environmentObject(store) }
+        .task {
+            guard list == .loops else { return }
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent("Switchback loops.csv")
+            if (try? store.loopsCSV().write(to: url, atomically: true, encoding: .utf8)) != nil { csvURL = url }
+        }
     }
 }
 
