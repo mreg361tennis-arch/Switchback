@@ -11,6 +11,9 @@ on:
         default: ""
   schedule:
     - cron: "47 9 * * 1"   # Mondays, after the Sedona data run
+  push:
+    branches: [next]
+    paths: [".github/workflows/areas.yml", "pipeline/areas/**"]
 
 permissions:
   contents: write
