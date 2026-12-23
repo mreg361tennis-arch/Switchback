@@ -2,6 +2,10 @@ name: Compile check (work in progress)
 
 on:
   workflow_dispatch:   # by hand only: this account gets one Mac at a time, and the IPA build comes first
+    inputs:
+      runner:
+        description: "Mac runner label (macos-26, macos-15) when one queue is stuck"
+        default: macos-26
 
 concurrency:
   group: check-${{ github.ref }}
@@ -9,7 +13,7 @@ concurrency:
 
 jobs:
   build:
-    runs-on: macos-26   # macos-15 jobs sat in the queue and were cancelled after 15 min, Dec 22 2026
+    runs-on: ${{ github.event.inputs.runner || 'macos-26' }}   # macos-15 jobs sat in the queue and were cancelled after 15 min, Dec 22 2026
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
