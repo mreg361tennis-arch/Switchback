@@ -1,0 +1,46 @@
+name: Publish an IPA already built
+
+# Puts the IPA from a finished iPhone app run on the release page, on a Linux runner, so a
+# build that is already made doesn't wait for a Mac again.
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "Run id of the iPhone app build whose IPA to publish"
+        required: true
+      version:
+        description: "Version shown on the release, e.g. 0.4.1 (9)"
+        required: true
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Download the IPA
+        run: |
+          gh run download "${{ inputs.run_id }}" -n Switchback-ipa -D ipa
+          ls -la ipa
+      - name: Publish
+        run: |
+          V="${{ inputs.version }}"
+          SHA=$(gh api "repos/$GH_REPO/actions/runs/${{ inputs.run_id }}" --jq .head_sha)
+          FILES="ipa/Switchback.ipa"; [ -f ipa/Switchback-no-widget.ipa ] && FILES="$FILES ipa/Switchback-no-widget.ipa"
+          rm -rf prev && mkdir prev
+          if gh release download app-latest -D prev 2>/dev/null && ls prev/*.ipa >/dev/null 2>&1; then
+            PN=$(gh release view app-latest --json name --jq .name 2>/dev/null || echo "previous build")
+            gh release delete previous -y --cleanup-tag 2>/dev/null || true
+            gh release create previous prev/*.ipa --prerelease --latest=false --title "Previous: $PN" \
+              --notes "The build that was on app-latest before $(date -u +%Y-%m-%d), kept so it can be reinstalled." || true
+          fi
+          gh release delete app-latest -y --cleanup-tag 2>/dev/null || true
+          gh release create app-latest $FILES --title "Switchback $V (latest build)" \
+            --notes "Unsigned build of ${SHA::7} (version $V), $(date -u +%Y-%m-%d). Sign and install Switchback.ipa with Feather. If the Lock Screen widget stops it installing, use Switchback-no-widget.ipa." --latest
+          gh release view app-latest --json name,assets --jq '.name, (.assets[] | .name + " " + (.size|tostring))'
