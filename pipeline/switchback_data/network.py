@@ -289,7 +289,9 @@ def loop_name(trails: List[dict], net: dict, steps) -> Tuple[str, List[str]]:
             order.append(nm)
     keep = [n for n in order if share[n] >= 0.1 * total][:3]
     short = [n.replace(" Trail", "").replace(" trail", "").strip() for n in keep]
-    return " to ".join(short) + " Loop", keep
+    joined = " to ".join(short)
+    # "Tea Cup to Sugar Loaf Loop", not "... Loop Loop"
+    return (joined if joined.lower().endswith(" loop") else joined + " Loop"), keep
 
 
 ROAD = re.compile(r"^(fr|fs|nfr|co|forest (service )?road|forest road|county)\b|\broad\b|\brd\b|\bstreet\b|\bdrive\b|^[a-z]{1,3} ?\d", re.I)
@@ -436,6 +438,7 @@ def find_loops(trails: List[dict], net: dict, max_loops: Optional[int] = None, t
 
 
 SPUR_MAX_M = 1300.0   # a side path up to a summit or viewpoint, walked out and back
+SPUR_MIN_M = 150.0    # shorter is a step off the trail, not a side trip
 SUMMIT_NEAR_M = 150.0
 
 
@@ -465,7 +468,7 @@ def add_summit_spurs(loops: List[dict], trails: List[dict], net: dict, summits: 
                 while len(adj[cur]) == 2 and dist < SPUR_MAX_M:
                     nn, kk, l2 = next(x for x in adj[cur] if x[1] != prev)
                     path.append(kk); cur, prev, dist = nn, kk, dist + l2
-                if len(adj[cur]) != 1 or dist > SPUR_MAX_M or set(path) & on_loop:
+                if len(adj[cur]) != 1 or dist > SPUR_MAX_M or dist < SPUR_MIN_M or set(path) & on_loop:
                     continue
                 p = Point(proj.fwd([tuple(net["nodes"][cur])])[0])
                 hits = tree.query(p, predicate="dwithin", distance=SUMMIT_NEAR_M)

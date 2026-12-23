@@ -161,7 +161,7 @@ def main(argv=None):
     log(f"network: {len(net['nodes'])} junctions, {len(net['edges'])} trail stretches")
     loops = combos.build(trails, net, sampler, parks, od.places, log=log,
                          trailheads=[c for c, _ in od.trailheads] + list(od.parking),
-                         summits=[(c, n) for c, n, k in od.landmarks if n and k in ("peak", "viewpoint", "rock")],
+                         summits=[(c, n) for c, n, k in od.landmarks if n and k in ("peak", "viewpoint")],
                          named_starts=[(c, n) for c, n in od.trailheads if n] + [(c, n) for c, n in od.public_parking if n],
                          watch=region.get("watch_loops", []))
     junctions.add_junctions(trails)
