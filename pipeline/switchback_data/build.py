@@ -223,10 +223,26 @@ def main(argv=None):
     park_tree = shapely.STRtree(shapely.points(np.array(park_pts_all))) if park_pts_all else None
     street_tree_all = shapely.STRtree([shapely.LineString(x) for x in od.streets if len(x) > 1]) if od.streets else None
 
-    def drivable(c):
+    def drivable_at(c, park_m=300, street_m=50):
         p = shapely.Point(c)
-        return bool((park_tree is not None and len(park_tree.query(p, predicate="dwithin", distance=300 / 100_000.0)))
-                    or (street_tree_all is not None and len(street_tree_all.query(p, predicate="dwithin", distance=50 / 100_000.0))))
+        return bool((park_tree is not None and len(park_tree.query(p, predicate="dwithin", distance=park_m / 100_000.0)))
+                    or (street_tree_all is not None and len(street_tree_all.query(p, predicate="dwithin", distance=street_m / 100_000.0))))
+
+    # a start counts as reachable when a car park or street is close, or a mapped trailhead that is itself
+    # by a car park or street is within 200 m (a trail's network start is often a short walk in from the road)
+    good_th = [c for c, _ in od.trailheads if drivable_at(c)]
+    th_tree = shapely.STRtree(shapely.points(np.array(good_th))) if good_th else None
+
+    def drivable(c):
+        if drivable_at(c, 400, 100):
+            return True
+        return bool(th_tree is not None and len(th_tree.query(shapely.Point(c), predicate="dwithin", distance=200 / 100_000.0)))
+
+    def street_gap(c):
+        if street_tree_all is None:
+            return float("inf")
+        i = street_tree_all.nearest(shapely.Point(c))
+        return round(shapely.Point(c).distance(street_tree_all.geometries[i]) * 100_000)
 
     dropped = Counter()
     kept_vias, seen_steps = [], set()
@@ -250,6 +266,9 @@ def main(argv=None):
             dropped["loop: no road or car park at the start"] += 1
         else:
             kept_loops.append(lp)
+    bad = [lp for lp in loops if lp not in kept_loops][:6]
+    for lp in bad:
+        log(f"check dropped loop: {lp['name']} ({lp.get('subtitle')}) start {lp['start']}, nearest street ~{street_gap(lp['start'])} m")
     total = len(via_recs) + len(loops)
     log(f"checks: kept {len(kept_vias)} of {len(via_recs)} suggested routes and {len(kept_loops)} of {len(loops)} loops; "
         f"dropped: {dict(dropped) or 'none'}")
