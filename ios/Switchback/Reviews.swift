@@ -154,16 +154,8 @@ struct PageRating: Equatable {
 }
 
 enum RatingReader {
-    /// Google shows a place's score as "4.8" followed by the count in brackets, "(276)".
     static func read(_ text: String) -> PageRating? {
-        let pattern = #"\b([1-5][.,]\d)\s*(?:stars?)?\s*\n?\s*\(([\d,.]+)\)"#
-        guard let re = try? NSRegularExpression(pattern: pattern),
-              let m = re.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
-              let r1 = Range(m.range(at: 1), in: text), let r2 = Range(m.range(at: 2), in: text),
-              let rating = Double(text[r1].replacingOccurrences(of: ",", with: ".")),
-              let count = Int(text[r2].replacingOccurrences(of: ",", with: "").replacingOccurrences(of: ".", with: ""))
-        else { return nil }
-        return PageRating(rating: rating, count: count)
+        PageRatingText.read(text).map { PageRating(rating: $0.rating, count: $0.count) }
     }
 }
 
@@ -177,6 +169,7 @@ struct ModelResult: Identifiable {
     var count: Int?
     var summary: String
     var error: String?
+    var basis: String? = nil
 }
 
 enum OpenRouter {
@@ -200,19 +193,24 @@ enum OpenRouter {
         .sorted { $0.context > $1.context }
     }
 
-    static func summarize(model: String, key: String, trail: String, page: String) async -> ModelResult {
+    /// Fastest free model in Sharon's comparison (Dec 22, 2026): 11-17 s with a useful summary.
+    static let defaultModel = "nvidia/nemotron-3.5-super-vl:free"
+
+    static func summarize(model: String, key: String, trail: String, page: String, timeout: TimeInterval = 30) async -> ModelResult {
         let started = Date()
         let prompt = """
         Below is the text of a Google Maps or AllTrails page for the hiking trail "\(trail)". \
-        Reply with JSON only: {"rating": number or null, "count": integer or null, "summary": string}. \
+        Reply with JSON only: {"rating": number or null, "count": integer or null, "basis": "reviews" or "description" or "none", "summary": string}. \
         rating is the average star rating out of 5 shown on the page, count is the number of reviews shown. \
-        summary is at most 3 short sentences on what reviewers say about the trail (views, difficulty, crowds, \
-        parking, hazards), using only the page text. If the page has no reviews, say so.
+        basis says what the summary draws on: "reviews" only if the text holds reviews written by visitors; \
+        "description" if it only holds the site's own description of the trail; "none" if neither. \
+        summary is at most 3 short sentences on views, difficulty, crowds, parking and hazards, using only the page text. \
+        Only say "reviewers" when basis is "reviews". When basis is "none", summary is an empty string.
 
         PAGE TEXT:
         \(page.prefix(12_000))
         """
-        var req = URLRequest(url: URL(string: "https://openrouter.ai/api/v1/chat/completions")!, timeoutInterval: 90)
+        var req = URLRequest(url: URL(string: "https://openrouter.ai/api/v1/chat/completions")!, timeoutInterval: timeout)
         req.httpMethod = "POST"
         req.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -232,7 +230,9 @@ enum OpenRouter {
             let content = (((obj?["choices"] as? [[String: Any]])?.first?["message"] as? [String: Any])?["content"] as? String) ?? ""
             return parse(content, model: model, seconds: secs)
         } catch {
-            return ModelResult(model: model, seconds: Date().timeIntervalSince(started), summary: "", error: error.localizedDescription)
+            let timedOut = (error as? URLError)?.code == .timedOut
+            return ModelResult(model: model, seconds: Date().timeIntervalSince(started), summary: "",
+                               error: timedOut ? "No answer within \(Int(timeout)) seconds. Try again." : error.localizedDescription)
         }
     }
 
@@ -242,7 +242,9 @@ enum OpenRouter {
            let obj = try? JSONSerialization.jsonObject(with: Data(content[a...b].utf8)) as? [String: Any] {
             r.rating = (obj["rating"] as? NSNumber)?.doubleValue
             r.count = (obj["count"] as? NSNumber)?.intValue
+            r.basis = obj["basis"] as? String
             if let s = obj["summary"] as? String { r.summary = s }
+            if r.basis == "none" { r.summary = "" }
         }
         return r
     }
@@ -278,9 +280,9 @@ struct ReviewCard: View {
                     }
                 }
             } else {
-                Text("No rating on this page").font(.subheadline).foregroundStyle(.secondary)
+                Text("Rating not read from the page").font(.subheadline).foregroundStyle(.secondary)
             }
-            Text(summary).font(.body)
+            if !summary.isEmpty { Text(summary).font(.body) }
         }
         .padding(14)
         .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 14))
@@ -299,6 +301,7 @@ struct SavedSummary: Codable, Hashable {
     var url: String
     var read: Date
     var mismatch: Bool
+    var basis: String? = nil
 }
 
 enum SummaryStore {
@@ -322,6 +325,7 @@ struct ReviewsSection: View {
     @State private var summarizing = false
     @State private var summary: SavedSummary?
     @State private var summaryError: String?
+    @State private var pageRating: PageRating?
 
     private static let mine = "Mine"
     private var source: ReviewSource? { ReviewSource(rawValue: tab) }
@@ -364,7 +368,13 @@ struct ReviewsSection: View {
                             .accessibilityIdentifier("inlineLoadTime")
                             .accessibilityValue(page.shownPage)
                     }
-                    summarizeButton(source)
+                    if source != .alltrails, let pr = pageRating {
+                        // Google's score straight from the page: no model, no wait
+                        Text("\(String(format: "%.1f", pr.rating)) ★ · \(pr.count) review\(pr.count == 1 ? "" : "s")\(pr.count < 10 ? " (few)" : ""), read from the page")
+                            .font(.subheadline.weight(.semibold))
+                            .accessibilityIdentifier("pageRating")
+                    }
+                    if source == .alltrails { summarizeButton(source) }
                 } else {
                     Button { start() } label: { Label("Load \(source.rawValue) reviews", systemImage: "star.bubble") }
                         .accessibilityIdentifier("loadReviews")
@@ -378,6 +388,17 @@ struct ReviewsSection: View {
             .accessibilityIdentifier("compareReviews")
         }
         .onAppear { summary = source.flatMap { SummaryStore.load(trail, $0.rawValue) } }
+        .onChange(of: page.loadSeconds) { _, secs in
+            guard secs != nil else { pageRating = nil; return }
+            Task {
+                let text = await page.pageText()
+                pageRating = RatingReader.read(text)
+                // AllTrails: summarize once per trail in the background; the card is kept on the phone
+                if source == .alltrails, summary == nil, page.notFound == nil, KeyStore.load() != nil, !summarizing {
+                    await summarize(.alltrails)
+                }
+            }
+        }
         .background(GeometryReader { g in
             Color.clear.onChange(of: g.frame(in: .global).minY, initial: true) { _, y in
                 if loadingMode == ReviewLoading.automatic.rawValue, !started, source != nil, y < UIScreen.main.bounds.height { start() }
@@ -396,8 +417,11 @@ struct ReviewsSection: View {
         VStack(alignment: .leading, spacing: 4) {
             ReviewCard(source: s.source, rating: s.rating, count: s.count, summary: s.summary,
                        note: s.mismatch ? "May be another place" : nil)
+            if s.basis == "description" {
+                Text("From AllTrails' own description of the trail; the page text held no visitor reviews.").font(.caption).foregroundStyle(.secondary)
+            }
             HStack {
-                Text("Read \(s.read.formatted(date: .abbreviated, time: .omitted))")
+                Text("Summary made \(s.read.formatted(date: .abbreviated, time: .omitted))")
                 if let u = URL(string: s.url) { Link("Open page", destination: u) }
             }
             .font(.caption).foregroundStyle(.secondary)
@@ -408,7 +432,8 @@ struct ReviewsSection: View {
     @ViewBuilder private func summarizeButton(_ source: ReviewSource) -> some View {
         if KeyStore.load() != nil {
             Button { Task { await summarize(source) } } label: {
-                if summarizing { HStack { ProgressView(); Text("Summarizing…") } } else { Label("Summarize reviews", systemImage: "text.badge.star") }
+                if summarizing { HStack { ProgressView(); Text("Summarizing… (up to 30 s)") } }
+                else { Label(summary == nil ? "Summarize reviews" : (summaryError == nil ? "Refresh summary" : "Try again"), systemImage: "text.badge.star") }
             }
             .disabled(summarizing || page.loading)
             .accessibilityIdentifier("summarizeReviews")
@@ -425,19 +450,20 @@ struct ReviewsSection: View {
         summarizing = true; summaryError = nil
         defer { summarizing = false }
         let text = await page.pageText()
-        var model = summaryModel
-        if model.isEmpty {
-            model = (try? await OpenRouter.freeModels())?.first?.id ?? ""
-            if model.isEmpty { summaryError = "Couldn't get OpenRouter's list of free models."; return }
+        let model = summaryModel.isEmpty ? OpenRouter.defaultModel : summaryModel
+        var r = await OpenRouter.summarize(model: model, key: key, trail: trail.name, page: text)
+        if let e = r.error, e.lowercased().contains("not a valid model") || e.lowercased().contains("no endpoints"),
+           let other = (try? await OpenRouter.freeModels())?.first?.id {
+            r = await OpenRouter.summarize(model: other, key: key, trail: trail.name, page: text)   // the model was retired
         }
-        let r = await OpenRouter.summarize(model: model, key: key, trail: trail.name, page: text)
         if let e = r.error { summaryError = e; return }
+        // the rating and count shown are only ever the ones read from the page itself
         let fromPage = RatingReader.read(text)
         let words = NameMatch.words(trail.name)
         let mismatch = !words.isEmpty && words.isDisjoint(with: NameMatch.words(String(text.prefix(4000))))
-        let s = SavedSummary(source: source.rawValue, rating: fromPage?.rating ?? r.rating, count: fromPage?.count ?? r.count,
+        let s = SavedSummary(source: source.rawValue, rating: fromPage?.rating, count: fromPage?.count,
                              summary: r.summary, url: page.web.url?.absoluteString ?? source.url(for: trail).absoluteString,
-                             read: Date(), mismatch: mismatch)
+                             read: Date(), mismatch: mismatch, basis: r.basis)
         SummaryStore.save(s, trail)
         summary = s
     }

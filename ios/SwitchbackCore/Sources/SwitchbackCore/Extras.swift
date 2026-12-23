@@ -279,3 +279,26 @@ public enum TrailDescription {
         }
     }
 }
+
+// MARK: - star rating read from a review page's own text
+
+public enum PageRatingText {
+    /// Google: "4.9" then the count in brackets, "(20)". AllTrails: "4.7" near "6,395 reviews"
+    /// (with stars or a line break in between). nil when the page doesn't show both.
+    public static func read(_ text: String) -> (rating: Double, count: Int)? {
+        let patterns = [
+            #"\b([1-5][.,]\d)\s*(?:stars?)?\s*\n?\s*\(([\d,.]+)\)"#,
+            #"\b([1-5][.,]\d)\b[^\d]{0,60}?\b(\d{1,3}(?:,\d{3})*|\d+)\s+reviews?\b"#,
+        ]
+        for p in patterns {
+            guard let re = try? NSRegularExpression(pattern: p, options: [.caseInsensitive]),
+                  let m = re.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+                  let r1 = Range(m.range(at: 1), in: text), let r2 = Range(m.range(at: 2), in: text),
+                  let rating = Double(text[r1].replacingOccurrences(of: ",", with: ".")),
+                  let count = Int(text[r2].replacingOccurrences(of: ",", with: "").replacingOccurrences(of: ".", with: ""))
+            else { continue }
+            return (rating, count)
+        }
+        return nil
+    }
+}

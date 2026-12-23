@@ -440,4 +440,16 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(p.landmarks[0].title, "Viewpoint")
         XCTAssertEqual(p.parking.distM, 120)
     }
+
+    func testRatingReadFromGoogleAndAllTrailsPageText() {
+        let g = PageRatingText.read("Soldier Pass Trailhead\n4.9\n(20)\nHiking area")
+        XCTAssertEqual(g?.rating, 4.9); XCTAssertEqual(g?.count, 20)
+        let a = PageRatingText.read("Soldier Pass Trail\nModerate • 4.7(6,395)\nRed Rock")
+        XCTAssertEqual(a?.rating, 4.7); XCTAssertEqual(a?.count, 6395)
+        let b = PageRatingText.read("4.7\n\n6,395 reviews")
+        XCTAssertEqual(b?.rating, 4.7); XCTAssertEqual(b?.count, 6395)
+        let c = PageRatingText.read("Moderate · 4.7 ★★★★★ 6,395 reviews")
+        XCTAssertEqual(c?.count, 6395)
+        XCTAssertNil(PageRatingText.read("Length 3.6 mi Elevation gain 465 ft"))
+    }
 }
