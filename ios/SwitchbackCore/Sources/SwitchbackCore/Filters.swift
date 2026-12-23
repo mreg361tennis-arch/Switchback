@@ -83,9 +83,12 @@ public enum Search {
         let scored: [(Trail, Int)] = all.map { t in
             // other spellings it was listed under still find it, ranked a little lower
             // so do the trails a loop is made of
+            // and the named landmarks along it (Seven Sacred Pools finds the loops that pass them)
+            let marks = (t.landmarks ?? []).map(\.name).filter { !$0.isEmpty }
             let alt = ((t.aka ?? []) + (t.combo?.parts ?? [])).map { score(query, name: $0, place: t.place) - 1 }.max() ?? 0
+            let byMark = marks.map { score(query, name: $0, place: t.place) - 2 }.max() ?? 0
             let place = t.place + " " + (t.city ?? "")
-            return (t, max(score(query, name: t.name, place: place), alt))
+            return (t, max(score(query, name: t.name, place: place), alt, byMark))
         }
         return scored.filter { $0.1 > 0 }.sorted(by: before).map { $0.0 }
     }
