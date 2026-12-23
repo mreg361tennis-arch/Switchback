@@ -123,6 +123,8 @@ final class DataStore: ObservableObject {
     @Published private(set) var recentIds: [String] = []
     /// Routes drawn or extended on the phone. Kept on the phone, work offline.
     @Published private(set) var myRoutes: [Trail] = []
+    /// Routes opened from .gpx files (AllTrails exports and others), newest first. Kept on the phone only.
+    @Published private(set) var imports: [Trail] = []
     /// Builds routes on the trail network shipped with the data (nil until the data has a network): the
     /// first region's. Use routeBuilder(at:) for the region or square a route is in.
     private(set) var routeBuilder: RouteBuilder?
@@ -163,6 +165,7 @@ final class DataStore: ObservableObject {
         recentIds = UserDefaults.standard.stringArray(forKey: "recentTrailIds") ?? []
         if let d = try? Data(contentsOf: pinsURL), let p = try? JSONDecoder().decode([UserPin].self, from: d) { pins = p }
         if let d = try? Data(contentsOf: routesURL), let r = try? JSONDecoder().decode([Trail].self, from: d) { myRoutes = r }
+        if let d = try? Data(contentsOf: importsURL), let r = try? JSONDecoder().decode([Trail].self, from: d) { imports = r }
         loadHikes()
         // a hike that was being recorded when the app last closed (crash, battery, iOS): keep what was walked
         if var cut = HikeCheckpoint.load() {
@@ -483,7 +486,7 @@ final class DataStore: ObservableObject {
         builderCache = builderCache.filter { live.contains($0.key) }
         builders = made
         routeBuilder = made.first?.1
-        ts += myRoutes
+        ts += myRoutes + imports
         trails = ts.sorted { $0.name < $1.name }
         parks = ps.sorted { $0.trailIds.count > $1.trailIds.count }
         trailById = Dictionary((ts + vias).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
@@ -565,7 +568,7 @@ final class DataStore: ObservableObject {
 
     private func persistRoutes() {
         if let d = try? JSONEncoder().encode(myRoutes) { try? d.write(to: routesURL, options: .atomic) }
-        var ts = bundleTrails + myRoutes
+        var ts = bundleTrails + myRoutes + imports
         ts.sort { $0.name < $1.name }
         trails = ts
         trailById = Dictionary((ts + vias).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
@@ -693,6 +696,8 @@ struct BackupFile: Codable {
     var settings: Data?
     /// Review photos, by file name.
     var photos: [String: Data]
+    /// Routes opened from .gpx files (AllTrails exports and others).
+    var imports: [Trail]? = nil
 }
 
 extension DataStore {
@@ -705,7 +710,8 @@ extension DataStore {
             settings = try? PropertyListSerialization.data(fromPropertyList: d, format: .binary, options: 0)
         }
         let b = BackupFile(made: Date(), hikes: hikes, pins: pins, routes: myRoutes, reviews: myReviews,
-                           saved: Array(savedIds), recent: recentIds, external: external, settings: settings, photos: photos)
+                           saved: Array(savedIds), recent: recentIds, external: external, settings: settings, photos: photos,
+                           imports: imports)
         let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("Switchback backup \(f.string(from: Date())).json")
         try JSONEncoder().encode(b).write(to: url, options: .atomic)
@@ -722,10 +728,13 @@ extension DataStore {
         let newPins = b.pins.filter { p in !pins.contains { $0.id == p.id } }
         let newRoutes = b.routes.filter { r in !myRoutes.contains { $0.id == r.id } }
         let newReviews = b.reviews.filter { r in !myReviews.contains { $0.id == r.id } }
+        let newImports = (b.imports ?? []).filter { r in !imports.contains { $0.id == r.id } }
         hikes = (hikes + newHikes).sorted { $0.start > $1.start }
         writeHikes()
         pins += newPins; savePins()
         myRoutes += newRoutes
+        imports += newImports
+        if let d = try? JSONEncoder().encode(imports) { try? d.write(to: importsURL, options: .atomic) }
         persistRoutes()
         try? fm.createDirectory(at: reviewPhotosDir, withIntermediateDirectories: true)
         for (name, data) in b.photos where !fm.fileExists(atPath: reviewPhotosDir.appendingPathComponent(name).path) {
@@ -740,6 +749,58 @@ extension DataStore {
             for (k, v) in d where ud.object(forKey: k) == nil { ud.set(v, forKey: k) }
         }
         return "Added \(newHikes.count) hike\(newHikes.count == 1 ? "" : "s"), \(newReviews.count) review\(newReviews.count == 1 ? "" : "s"), "
-            + "\(newRoutes.count) route\(newRoutes.count == 1 ? "" : "s") and \(newPins.count) pin\(newPins.count == 1 ? "" : "s")."
+            + "\(newRoutes.count + newImports.count) route\(newRoutes.count + newImports.count == 1 ? "" : "s") and \(newPins.count) pin\(newPins.count == 1 ? "" : "s")."
+    }
+}
+
+
+// MARK: routes opened from .gpx files
+
+extension DataStore {
+    var importsURL: URL { dir.appendingPathComponent("imports.json") }
+
+    enum ImportResult { case opened(Trail, isNew: Bool), routeOnly(Int), unreadable }
+
+    /// Opens a .gpx file as a full trail: its own line, climb, chart, turns where it follows trails we know.
+    /// The same file opened again opens the same trail. Every import is saved (Saved > Imported).
+    func importGPX(_ data: Data) async -> ImportResult {
+        guard let f = GPXFile.parse(data) else { return .unreadable }
+        // a few route points rather than the walked line: drawing straight lines between them would mislead
+        if f.isRouteOnly && f.points.count < 100 { return .routeOnly(f.points.count) }
+        let id = Self.importId(f)
+        if let t = imports.first(where: { $0.id == id }) { return .opened(t, isNew: false) }
+        // load the trails where it starts, for turn names and the park
+        if let a = area(at: f.points[0]) { await openArea(a.id) }
+        guard var t = GPXImport.makeTrail(f, id: id, builder: routeBuilder(at: f.points[0])) else { return .unreadable }
+        if t.parkName == nil { t.subtitle = f.fromAllTrails ? "Imported from AllTrails" : "Imported" }
+        imports.insert(t, at: 0)
+        saveImports()
+        savedIds.insert(t.id)
+        return .opened(t, isNew: true)
+    }
+
+    /// Removes an imported route and its offline map; her reviews and recorded hikes stay.
+    func deleteImport(_ t: Trail) {
+        imports.removeAll { $0.id == t.id }
+        savedIds.remove(t.id)
+        savedCopies[t.id] = nil
+        saveCopies()
+        saveImports()
+    }
+
+    private func saveImports() {
+        if let d = try? JSONEncoder().encode(imports) { try? d.write(to: importsURL, options: .atomic) }
+        persistRoutes()
+    }
+
+    /// Same file, same id: the creator, the point count and the rounded ends and length.
+    static func importId(_ f: GPXFile) -> String {
+        let a = f.points[0], b = f.points[f.points.count - 1]
+        var len = 0.0
+        for i in 1..<f.points.count { len += Geo.distance(f.points[i - 1], f.points[i]) }
+        let key = String(format: "%@|%d|%.4f,%.4f|%.4f,%.4f|%.0f", f.creator, f.points.count, a.lon, a.lat, b.lon, b.lat, len)
+        var h: UInt64 = 1469598103934665603
+        for c in key.utf8 { h = (h ^ UInt64(c)) &* 1099511628211 }
+        return "import-" + String(h, radix: 36)
     }
 }

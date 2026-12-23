@@ -141,6 +141,8 @@ struct ExploreView: View {
                 }
             }
             .toolbar(.hidden, for: .navigationBar)
+            .onChange(of: app.openTrailId) { _, id in openFromElsewhere(id) }
+            .onAppear { openFromElsewhere(app.openTrailId) }
             .fullScreenCover(isPresented: $drawing) { RouteEditorView(mode: .draw).environmentObject(store) }
             .fullScreenCover(item: $directionsTo) { p in DirectionsView(to: p).environmentObject(store).environmentObject(app) }
             .sheet(item: $plan, onDismiss: { plan = nil }) { p in
@@ -638,6 +640,16 @@ struct ExploreView: View {
             ForEach(elsewhere.prefix(15)) { n in areaNameRow(n) }
         }
         TrailSplitsSearch(query: query)
+    }
+
+    /// A trail sent here from elsewhere (an imported .gpx): back to the map, its line drawn, its card up.
+    private func openFromElsewhere(_ id: String?) {
+        guard let id, store.trail(id) != nil else { return }
+        path = NavigationPath()
+        query = ""
+        selectedId = id
+        withAnimation(.snappy) { detent = .peek }
+        app.openTrailId = nil
     }
 
     /// A trail or place in a square not loaded yet: shows where it is; tapping loads the square and opens it.

@@ -8,6 +8,10 @@ final class AppState: ObservableObject {
     enum Tab: Hashable { case explore, navigate, saved, activity }
     @Published var tab: Tab = .explore
     @Published var pendingNavigationTrail: Trail?
+    /// A trail to show on Explore's map with its card (an imported .gpx, for one).
+    @Published var openTrailId: String?
+    /// A plain message about a file that couldn't be opened.
+    @Published var importNote: String?
 }
 
 /// Used only by the offline UI test: every map request fails as if the phone had no signal.
@@ -53,6 +57,7 @@ struct SwitchbackApp: App {
 struct RootView: View {
     @EnvironmentObject var app: AppState
     @EnvironmentObject var hike: HikeSession
+    @EnvironmentObject var store: DataStore
 
     var body: some View {
         TabView(selection: $app.tab) {
@@ -71,9 +76,38 @@ struct RootView: View {
         }
         .tint(Color.brand)
         .onAppear { if !Config.isUITest { hike.requestPermission() } }
+        // a .gpx shared or opened to Switchback (the AllTrails app's export, Files, Mail): straight to its card
+        .onOpenURL { url in
+            Task { @MainActor in
+                let scoped = url.startAccessingSecurityScopedResource()
+                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                guard let data = try? Data(contentsOf: url) else { app.importNote = "Switchback couldn't read that file."; return }
+                await GPXOpener.open(data, store: store, app: app)
+            }
+        }
+        .alert("Can't open this route", isPresented: Binding(get: { app.importNote != nil }, set: { if !$0 { app.importNote = nil } })) {
+            Button("OK", role: .cancel) { app.importNote = nil }
+        } message: { Text(app.importNote ?? "") }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in hike.appWillResignActive() }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
             if !Config.isUITest { hike.appDidBecomeActive() }
+        }
+    }
+}
+
+
+/// Opens a .gpx on Explore with its card, or says plainly why it can't.
+@MainActor
+enum GPXOpener {
+    static func open(_ data: Data, store: DataStore, app: AppState) async {
+        switch await store.importGPX(data) {
+        case .opened(let t, _):
+            app.tab = .explore
+            app.openTrailId = t.id
+        case .routeOnly(let n):
+            app.importNote = "This file has only \(n) route points, not the walked line, so Switchback would have to guess the path between them. In the AllTrails app, export it again and pick GPX Track."
+        case .unreadable:
+            app.importNote = "Switchback couldn't find a route in this file. It opens GPX files with a track or route in them."
         }
     }
 }

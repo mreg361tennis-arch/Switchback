@@ -140,7 +140,7 @@ extension Trail {
 
     public var routeLabel: String {
         if routeType == .outAndBack { return RouteType.outAndBack.label }
-        guard isCustom else { return routeType.label }
+        guard isCustom || isImported else { return routeType.label }
         if name.hasSuffix("Out and Back") { return "Out & back" }
         guard let a = coords.first, let b = coords.last else { return "Loop" }
         return Geo.distance(a, b) <= max(60, 0.02 * lengthM) ? "Loop" : "Point to point"
@@ -152,6 +152,9 @@ extension Trail {
     /// A suggested out-and-back to a landmark; shown in Directions and map taps, not in Explore's list.
     public var isVia: Bool { routeKind == "via" }
     public var isCustom: Bool { routeKind == "custom" }
+    /// A route opened from a .gpx file (an AllTrails export, or any other app's).
+    public var isImported: Bool { routeKind == "import" }
+    public var isFromAllTrails: Bool { isImported && source == "alltrails" }
 }
 
 // MARK: - Routing on the network

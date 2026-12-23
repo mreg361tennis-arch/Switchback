@@ -68,6 +68,18 @@ struct SavedView: View {
                 NavigationLink(value: SavedList.loops) {
                     ListTile(title: "Ready-made loops", subtitle: "\(store.loops.count) loops", trails: Array(store.loops.prefix(4)), icon: "arrow.triangle.capsulepath")
                 }
+                let fromAT = store.imports.filter(\.isFromAllTrails), other = store.imports.filter { !$0.isFromAllTrails }
+                if !fromAT.isEmpty {
+                    NavigationLink(value: SavedList.importedAllTrails) {
+                        ListTile(title: "Imported from AllTrails", subtitle: "\(fromAT.count) route\(fromAT.count == 1 ? "" : "s")", trails: fromAT, icon: "square.and.arrow.down")
+                    }
+                    .accessibilityIdentifier("importedAllTrailsTile")
+                }
+                if !other.isEmpty {
+                    NavigationLink(value: SavedList.imported) {
+                        ListTile(title: "Imported", subtitle: "\(other.count) route\(other.count == 1 ? "" : "s")", trails: other, icon: "square.and.arrow.down")
+                    }
+                }
             }
             .buttonStyle(.plain)
             .padding(20)
@@ -191,7 +203,7 @@ extension DownloadInfo.Kind {
     var title: String { self == .trail ? "Trails" : self == .park ? "Parks" : "Areas" }
 }
 
-enum SavedList: Hashable { case favorites, recent, myRoutes, loops }
+enum SavedList: Hashable { case favorites, recent, myRoutes, loops, importedAllTrails, imported }
 
 struct ListTile: View {
     var title: String
@@ -239,8 +251,12 @@ struct TrailListPage: View {
         case .recent: return store.recentTrails
         case .myRoutes: return store.myRoutes
         case .loops: return store.loops.sorted { $0.name < $1.name }
+        case .importedAllTrails: return store.imports.filter(\.isFromAllTrails)
+        case .imported: return store.imports.filter { !$0.isFromAllTrails }
         }
     }
+
+    private var isImports: Bool { list == .importedAllTrails || list == .imported }
 
     private var title: String {
         switch list {
@@ -248,6 +264,8 @@ struct TrailListPage: View {
         case .recent: return "Recently viewed"
         case .myRoutes: return "My routes"
         case .loops: return "Ready-made loops"
+        case .importedAllTrails: return "Imported from AllTrails"
+        case .imported: return "Imported"
         }
     }
 
@@ -257,10 +275,41 @@ struct TrailListPage: View {
         case .recent: return "Trails you open show up here."
         case .myRoutes: return "Draw a route with the button above, or use Extend this hike on a trail page."
         case .loops: return "Loops appear once the trail data has been updated."
+        case .importedAllTrails, .imported: return "Share a GPX file to Switchback, from the AllTrails app or Files, and it shows up here."
         }
     }
 
     var body: some View {
+        if isImports { importsList } else { regularList }
+    }
+
+    /// Imported routes: swipe left to delete one (the route and its offline map; reviews and hikes stay).
+    private var importsList: some View {
+        List {
+            Section {
+                ForEach(trails) { t in
+                    TrailCard(trail: t)
+                        .listRowSeparator(.hidden)
+                        .swipeActions(edge: .trailing) {
+                            Button(role: .destructive) { delete(t) } label: { Label("Delete", systemImage: "trash") }
+                        }
+                }
+            } footer: {
+                Text("Swipe left on a route to delete it from this phone, with its offline map. Your reviews and recorded hikes on it stay.")
+            }
+        }
+        .listStyle(.plain)
+        .overlay { if trails.isEmpty { Text(emptyText).foregroundStyle(.secondary).padding(30) } }
+        .navigationTitle(title)
+    }
+
+    @EnvironmentObject private var offline: OfflineManager
+    private func delete(_ t: Trail) {
+        for g in offline.groups where g.kind == .trail && g.id == t.id { offline.delete(g) }
+        store.deleteImport(t)
+    }
+
+    private var regularList: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 22) {
                 if list == .loops {

@@ -545,3 +545,57 @@ extension CoreTests {
         }
     }
 }
+
+extension CoreTests {
+    /// A made-up out-and-back export shaped like AllTrails' GPX Track: one track, elevation on every point,
+    /// names in CDATA, the way back the same as the way out.
+    func makeGPX(points: [LonLat], eles: [Double], creator: String = "AllTrails.com", route: Bool = false) -> Data {
+        let tag = route ? "rtept" : "trkpt"
+        let body = zip(points, eles).map { p, e in
+            String(format: "<%@ lat=\"%.5f\" lon=\"%.5f\"><ele>%.1f</ele></%@>", tag, p.lat, p.lon, e, tag)
+        }.joined(separator: "\n")
+        let wrapOpen = route ? "<rte><name><![CDATA[Test Peak via Test Trail]]></name>" : "<trk><name><![CDATA[Test Peak via Test Trail]]></name><trkseg>"
+        let wrapClose = route ? "</rte>" : "</trkseg></trk>"
+        return Data("""
+        <?xml version="1.0" encoding="UTF-8"?>
+        <gpx version="1.1" creator="\(creator)" xmlns="http://www.topografix.com/GPX/1/1">
+        <metadata><name><![CDATA[Test Peak via Test Trail]]></name></metadata>
+        \(wrapOpen)
+        \(body)
+        \(wrapClose)
+        </gpx>
+        """.utf8)
+    }
+
+    func testGPXOutAndBackImport() {
+        let out = (0...200).map { P(Double($0) * 10, 0) }                    // 2 km out
+        let outEle = (0...200).map { 1000 + Double($0) * 1.0 + ($0 % 2 == 0 ? 1.5 : -1.5) }   // 200 m up, with noise
+        let pts = out + out.reversed().dropFirst()
+        let eles = outEle + outEle.reversed().dropFirst()
+        guard let f = GPXFile.parse(makeGPX(points: pts, eles: eles)) else { return XCTFail("not parsed") }
+        XCTAssertEqual(f.name, "Test Peak via Test Trail")
+        XCTAssertTrue(f.fromAllTrails)
+        XCTAssertFalse(f.isRouteOnly)
+        XCTAssertEqual(f.points.count, 401)
+        guard let t = GPXImport.makeTrail(f, id: "import-x") else { return XCTFail("no trail") }
+        XCTAssertEqual(t.routeType, .outAndBack)
+        XCTAssertEqual(t.oneWayM, 2000, accuracy: 30)
+        XCTAssertEqual(t.lengthM, 4000, accuracy: 60)
+        // 200 m up and 200 m back down; the ±1.5 m noise mustn't add climb
+        XCTAssertEqual(t.gainM, 400, accuracy: 40)
+        XCTAssertTrue(t.isImported && t.isFromAllTrails)
+        XCTAssertEqual(t.source, "alltrails")
+    }
+
+    func testGPXPointToPointAndRouteOnly() {
+        let pts = (0...100).map { P(Double($0) * 20, Double($0) * 5) }
+        let eles = pts.map { _ in 1500.0 }
+        guard let f = GPXFile.parse(makeGPX(points: pts, eles: eles, creator: "Other app")),
+              let t = GPXImport.makeTrail(f, id: "import-y") else { return XCTFail("no trail") }
+        XCTAssertEqual(t.routeLabel, "Point to point")
+        XCTAssertFalse(t.isFromAllTrails)
+        let few = GPXFile.parse(makeGPX(points: Array(pts.prefix(6)), eles: Array(eles.prefix(6)), route: true))
+        XCTAssertEqual(few?.isRouteOnly, true)
+        XCTAssertNil(GPXFile.parse(Data("not xml".utf8)))
+    }
+}

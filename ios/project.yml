@@ -41,6 +41,20 @@ targets:
         ITSAppUsesNonExemptEncryption: false
         NSSupportsLiveActivities: true
         LSApplicationQueriesSchemes: [comgooglemaps]
+        # open .gpx files: shared from the AllTrails app, Files or Mail ("Open in Switchback")
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: GPS route
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes: [com.topografix.gpx]
+        UTImportedTypeDeclarations:
+          - UTTypeIdentifier: com.topografix.gpx
+            UTTypeDescription: GPS Exchange Format
+            UTTypeConformsTo: [public.xml, public.data]
+            UTTypeTagSpecification:
+              public.filename-extension: [gpx, GPX]
+              public.mime-type: [application/gpx+xml]
+        LSSupportsOpeningDocumentsInPlace: false
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.github.mreg361tennis-arch.switchback
