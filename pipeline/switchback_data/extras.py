@@ -208,3 +208,28 @@ def add_good_to_know(trails, way_info, facilities, log=print) -> None:
     plain = [t for t in trails if t.get("source") not in ("combo", "via")]
     log(f"good to know, of {len(plain)} trails: " + ", ".join(
         f"{k} {sum(1 for t in plain if k in t.get('info', {}))}" for k in ("surface", "dogs", "wheelchair", "fee", "toilets", "water")))
+
+
+def mark_side_trails(trails, landmarks, log=print) -> int:
+    """t["side_to"]: a short trail named for a landmark that ends at it ("Soldier Pass Cave Trail" ends at
+    Soldier Pass Cave), so the app can say it is a side trail to that place, not the place itself."""
+    from .geo import haversine_m
+    from .vias import _core
+    by_core = {}
+    for c, n, k in landmarks:
+        if n and _core(n):
+            by_core.setdefault(_core(n), []).append((c, n))
+    count = 0
+    for t in trails:
+        if t.get("source") in ("combo", "via") or t.get("length_m", 1e9) > 2 * 1609.344:
+            continue
+        marks = by_core.get(_core(t["name"]))
+        if not marks:
+            continue
+        ends = [tuple(t["coords"][0]), tuple(t["coords"][-1])]
+        hit = next((n for c, n in marks for e in ends if haversine_m(c, e) <= 200), None)
+        if hit:
+            t["side_to"] = hit
+            count += 1
+    log(f"trails named for the place they lead to: {count}")
+    return count

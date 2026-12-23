@@ -206,6 +206,7 @@ struct DirectionsView: View {
                         if i == selected { Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.brand) }
                     }
                     Text(o.title).font(.headline).foregroundStyle(.primary)
+                    if let r = o.reason { Text(r).font(.subheadline).foregroundStyle(Color.brand) }
                     HStack(spacing: 8) {
                         DifficultyBadge(difficulty: o.trail.difficulty)
                         Text(Units.feet(o.trail.gainM) + " climb"); Text("·")
@@ -305,7 +306,7 @@ struct DirectionsView: View {
             problem = startCoord == nil ? "Choose a start, or allow location." : "No trailhead with a trail to \(to.name) was found nearby."
             return
         }
-        let marks = store.places.filter { ["viewpoint", "peak", "arch", "waterfall", "spring"].contains($0.kind) }.map(\.coord)
+        let marks = store.places.filter { ["viewpoint", "peak", "arch", "waterfall", "spring", "cave", "pool", "rock"].contains($0.kind) && $0.id != to.id }
         options = b.directions(from: a, to: toPt, landmarks: marks, alternatives: alternatives)
         if options.isEmpty {
             if Geo.distance(a.point, toPt.point) < 60 { problem = "\(walkStart?.name ?? "The start") is already at \(to.name)." }

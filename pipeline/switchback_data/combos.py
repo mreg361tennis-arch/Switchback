@@ -174,6 +174,7 @@ def build_vias(vias: List[dict], trails: List[dict], net: dict, sampler, parks, 
             "combo": {"parts": v["parts"], "stem_m": 0, "edges": [[k, 1 if f else 0] for k, f in steps]},
             "via_to": v["to"],
             "wet_crossing": v.get("wet"),
+            "_own_end": v.get("own_end"), "_to_coords": v.get("to_coords", []),
             "_raw": raw,
         }
         rec["junctions"] = _cues(trails, net, steps, raw)

@@ -60,6 +60,7 @@ struct TrailRow: View {
                 KindBadge(trail: trail)
                 if saved { Image(systemName: "heart.fill").foregroundStyle(.pink).font(.caption) }
             }
+            if let side = trail.sideLine { Label(side, systemImage: "arrow.turn.up.right").font(.subheadline).foregroundStyle(.secondary).lineLimit(1) }
             if !trail.placeLine.isEmpty { Text(trail.placeLine).font(.subheadline).foregroundStyle(.secondary).lineLimit(1) }
             HStack(spacing: 8) {
                 DifficultyBadge(difficulty: trail.difficulty)

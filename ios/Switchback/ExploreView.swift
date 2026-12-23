@@ -81,6 +81,12 @@ struct ExploreView: View {
             t.start.lon >= visible[0] && t.start.lon <= visible[2] && t.start.lat >= visible[1] && t.start.lat <= visible[3]
         }
     }
+    /// Named places on the map as single pins (caves, peaks, arches, pools...), shown from zoom 12.
+    private var mapPlaces: [Landmark] {
+        store.places.filter { $0.kind != "trailhead" && $0.kind != "saved" }
+            .map { Landmark(along: 0, kind: $0.kind, name: $0.name, coord: $0.coord) }
+    }
+
     /// The town most trails in view belong to, with its state.
     private var mainTown: (String, String)? {
         let c = Dictionary(grouping: inView.compactMap { t in t.city.map { ($0, t.state ?? "") } }, by: { $0.0 })
@@ -193,8 +199,12 @@ struct ExploreView: View {
                          withAnimation(.snappy) { detent = .peek }
                      },
                      onLongPress: { p in directionsTo = Place(name: "Dropped pin", kind: "pin", coord: p) },
+                     onSelectPlace: { name, kind, p in
+                         directionsTo = store.places.first { $0.name == name && $0.kind == kind } ?? Place(name: name, kind: kind, coord: p)
+                     },
                      onRegionChange: { b, z in visible = b; zoom = z },
-                     onMapReady: { handle.map = $0 }, pins: store.pins, buildings3D: buildings3D, satellite: satellite)
+                     onMapReady: { handle.map = $0 }, pins: store.pins, landmarks: mapPlaces,
+                     buildings3D: buildings3D, satellite: satellite)
                 .ignoresSafeArea(edges: .top)
                 .accessibilityIdentifier("exploreMap")
                 .onAppear {

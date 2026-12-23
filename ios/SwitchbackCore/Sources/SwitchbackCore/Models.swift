@@ -221,13 +221,19 @@ public struct Trail: Codable, Identifiable, Hashable, Sendable {
     public var info: [String: String]? = nil
     /// A suggested route that crosses a creek with no bridge mapped: "Crosses Oak Creek, no bridge mapped".
     public var wetCrossing: String? = nil
+    /// A short trail named for the place it leads to ("Soldier Pass Cave Trail" -> "Soldier Pass Cave").
+    public var sideTo: String? = nil
+    /// "0.3 mi side trail to Soldier Pass Cave"
+    public var sideLine: String? {
+        sideTo.map { "\(Units.miles(routeType == .outAndBack ? oneWayM : lengthM)) side trail to \($0)" }
+    }
 
     enum CodingKeys: String, CodingKey {
         case id, name, subtitle, source, areas, locality, start, coords, display, profile, bbox, difficulty, minutes
         case parkId = "park_id", parkName = "park_name", routeKind = "route_kind"
         case lengthM = "length_m", oneWayM = "one_way_m", gainM = "gain_m", lossM = "loss_m"
         case routeType = "route_type", maxEleM = "max_ele_m", minEleM = "min_ele_m", startEleM = "start_ele_m"
-        case downloadBytes = "download_bytes", junctions, aka, city, state, combo, pieces, landmarks, parking, external, scenic, viaTo = "via_to", info, wetCrossing = "wet_crossing"
+        case downloadBytes = "download_bytes", junctions, aka, city, state, combo, pieces, landmarks, parking, external, scenic, viaTo = "via_to", info, wetCrossing = "wet_crossing", sideTo = "side_to"
     }
 
     /// "Good to know" rows in reading order: (label, value).

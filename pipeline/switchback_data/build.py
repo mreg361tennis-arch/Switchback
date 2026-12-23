@@ -14,6 +14,7 @@ import os
 import sys
 import time
 
+import numpy as np
 import shapely
 
 from . import geo as geo
@@ -53,6 +54,10 @@ def trim_loops(trails: list, log) -> list:
     for t in kept:
         t.get("combo", {}).pop("spur_of", None)
     return base + kept
+
+
+def network_short(name: str) -> str:
+    return re.sub(r"\s+trail$", "", name, flags=re.I).strip()
 
 
 def kind_watch(p) -> bool:
@@ -213,6 +218,48 @@ def main(argv=None):
     found = vias.find(trails, net, od.landmarks, starts, extras.NEAR_BY_KIND, log=log, wet=wet)
     via_recs = combos.build_vias(found, trails, net, sampler, parks, od.places,
                                  named_starts=[(c, n) for c, n in od.trailheads if n] + [(c, n) for c, n in od.public_parking if n])
+    # every suggested route and loop is checked the same way in every region; failures are dropped, not published
+    park_pts_all = list(od.parking) + [c for c, _ in od.public_parking]
+    park_tree = shapely.STRtree(shapely.points(np.array(park_pts_all))) if park_pts_all else None
+    street_tree_all = shapely.STRtree([shapely.LineString(x) for x in od.streets if len(x) > 1]) if od.streets else None
+
+    def drivable(c):
+        p = shapely.Point(c)
+        return bool((park_tree is not None and len(park_tree.query(p, predicate="dwithin", distance=300 / 100_000.0)))
+                    or (street_tree_all is not None and len(street_tree_all.query(p, predicate="dwithin", distance=50 / 100_000.0))))
+
+    dropped = Counter()
+    kept_vias, seen_steps = [], set()
+    for v in via_recs:
+        key = frozenset(k for k, _ in v["combo"]["edges"])
+        reach = 800 if v.get("_own_end") else 400
+        if not drivable(v["start"]):
+            dropped["route: no road or car park at the start"] += 1
+        elif min(haversine_m(tuple(v["coords"][-1]), tuple(c)) for c in v.get("_to_coords", [v["coords"][-1]])) > reach:
+            dropped["route: doesn't end at the place"] += 1
+        elif " via " in v["name"] and not any(network_short(p) in v["name"] for p in v["combo"]["parts"]):
+            dropped["route: named for a trail it doesn't use"] += 1
+        elif key in seen_steps:
+            dropped["route: duplicate"] += 1
+        else:
+            seen_steps.add(key)
+            kept_vias.append(v)
+    kept_loops = []
+    for lp in loops:
+        if not drivable(lp["start"]):
+            dropped["loop: no road or car park at the start"] += 1
+        else:
+            kept_loops.append(lp)
+    total = len(via_recs) + len(loops)
+    log(f"checks: kept {len(kept_vias)} of {len(via_recs)} suggested routes and {len(kept_loops)} of {len(loops)} loops; "
+        f"dropped: {dict(dropped) or 'none'}")
+    if total and sum(dropped.values()) > 0.4 * total and not os.environ.get("ALLOW_SHRINK"):
+        log(f"STOP: the checks dropped {sum(dropped.values())} of {total} routes and loops, more than 40%. "
+            "Something in this region's data is off; keeping the published data. Set ALLOW_SHRINK=1 to publish anyway.")
+        sys.exit(3)
+    via_recs, loops = kept_vias, kept_loops
+    for v in via_recs:
+        v.pop("_own_end", None); v.pop("_to_coords", None)
     vias.check(via_recs, region.get("via_checks", []), log=log)
     famous = ("cathedral", "devil", "bell rock", "soldier", "seven sacred", "birthing", "fay canyon", "vultee", "sugar loaf",
               "doe mountain", "bear mountain", "humphreys", "kachina", "subway", "boynton", "courthouse", "airport")
@@ -224,6 +271,7 @@ def main(argv=None):
     extras.add_landmarks(trails, od.landmarks)
     extras.add_parking(trails, od.public_parking)
     extras.add_good_to_know(trails, od.way_info, od.facilities, log=log)
+    extras.mark_side_trails(trails, od.landmarks, log=log)
     log(f"landmarks on side trails added to the trails they leave from: {extras.add_side_landmarks(trails, net, od.landmarks)}")
     t0 = time.time()
     grid = scenic.Grid(TerrainSampler, os.path.join(args.cache, "terrain12"), bbox)

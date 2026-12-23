@@ -29,6 +29,8 @@ struct TrailMap: UIViewRepresentable {
     /// where the tap was. When set, used instead of onSelectTrail.
     var onSelectTrails: (([String], LonLat) -> Void)? = nil
     var onLongPress: ((LonLat) -> Void)? = nil  // explore: press and hold drops a pin
+    /// explore: a named place (cave, peak, arch...) was tapped: its name, kind and point
+    var onSelectPlace: ((String, String, LonLat) -> Void)? = nil
     var onRegionChange: ([Double], Double) -> Void = { _, _ in }
     var onMapReady: (MLNMapView) -> Void = { _ in }
     var northLock = false                     // navigate: false turns the map with the phone, true keeps north up
@@ -629,6 +631,13 @@ struct TrailMap: UIViewRepresentable {
             guard let map else { return }
             let pt = g.location(in: map)
             let rect = CGRect(x: pt.x - 22, y: pt.y - 22, width: 44, height: 44)
+            // a named place is one point: tapping it opens that place, not the trails around it
+            if let cb = parent.onSelectPlace,
+               let f = map.visibleFeatures(in: rect, styleLayerIdentifiers: ["sb-landmarks"]).first,
+               let name = f.attribute(forKey: "name") as? String, !name.isEmpty {
+                cb(name, f.attribute(forKey: "kind") as? String ?? "", LonLat(f.coordinate.longitude, f.coordinate.latitude))
+                return
+            }
             let clusters = map.visibleFeatures(in: rect, styleLayerIdentifiers: ["sb-clusters"])
             if let c = clusters.first {
                 map.setCenter(c.coordinate, zoomLevel: min(map.zoomLevel + 2, 15), animated: true)

@@ -270,6 +270,7 @@ def find(trails: List[dict], net: dict, landmarks: Sequence[Tuple[Coord, str, st
             taken.append((score, n, skind, sname, path, one_way, early))
             out.append({"to": name, "kind": kind, "to_coord": c, "start_kind": skind, "start_name": sname,
                         "steps": steps, "one_way": one_way, "parts": parts, "name": title,
+                        "own_end": best_end is not None, "to_coords": [m[0] for m in marks],
                         "wet": (f"Crosses {crossing[0]} at a ford" if crossing[1] else f"Crosses {crossing[0]}, no bridge mapped")
                                if crossing else None})
     log(f"suggested hikes to landmarks: {len(out)} to {len({v['to'] for v in out})} places "

@@ -798,6 +798,8 @@ extension Search {
 
 /// One way to walk from one point to another.
 public struct DirectionOption: Sendable, Identifiable {
+    /// Why it's offered beside the direct way ("200 ft less climbing, 0.4 mi longer").
+    public var reason: String? = nil
     /// For a loop: metres walked twice (the stem from the start and the spur to the destination).
     public var shared: Double? = nil
 
@@ -855,20 +857,52 @@ extension RouteBuilder {
 
     /// Ways to walk from `a` to `b`: the most direct first, then up to three different ones, each
     /// labelled for what sets it apart. `loops` adds a way back by a different route.
-    public func directions(from a: NetPoint, to b: NetPoint, landmarks: [LonLat] = [], alternatives: Bool = true) -> [DirectionOption] {
+    /// What a way to walk is like: length, climb, how scenic its trails are and which named places it passes.
+    struct WalkStats { var length: Double; var climb: Double; var scenery: Double; var passes: [String] }
+
+    func stats(_ pieces: [RoutePiece], landmarks: [Place]) -> WalkStats {
+        var len = 0.0, up = 0.0, sceneW = 0.0, sceneL = 0.0
+        var passes: [String] = []
+        for p in pieces {
+            len += p.length
+            up += climb(p)
+            if let s = trailInfo[p.line]?.scenic?.score { sceneW += s * p.length; sceneL += p.length }
+            guard let pl = lines[p.line], !landmarks.isEmpty else { continue }
+            let n = max(1, Int(p.length / 100))
+            for i in 0...n {
+                let pt = pl.point(at: p.from + (p.to - p.from) * Double(i) / Double(n))
+                for m in landmarks where !passes.contains(m.name) && Geo.distance(m.coord, pt) < 150 { passes.append(m.name) }
+            }
+        }
+        return WalkStats(length: len, climb: up, scenery: sceneL > 0 ? sceneW / sceneL : 0, passes: passes)
+    }
+
+    /// Thresholds for offering a second way: it has to gain something that can be stated.
+    public static let easierClimbM = 30.0          // about 100 ft less climbing...
+    public static let easierClimbShare = 0.2       // ...and at least a fifth less
+    public static let sceneryGain = 8.0            // scenic score points (0-100) over the direct way
+    public static let loopNearRoundTrip = 1.25     // a loop no more than 25% longer than there and back needs no other reason
+
+    public func directions(from a: NetPoint, to b: NetPoint, landmarks: [Place] = [], alternatives: Bool = true) -> [DirectionOption] {
         guard let direct = path(from: a, to: b), !direct.isEmpty else { return [] }
         var out: [DirectionOption] = []
-        func add(_ label: String, _ pieces: [RoutePiece]) {
+        func add(_ label: String, _ pieces: [RoutePiece], reason: String? = nil, shared: Double? = nil) {
             guard !pieces.isEmpty else { return }
             // an alternative that is nearly the same walk as one already listed isn't an alternative
             if out.contains(where: { DirectionOption.nearlySame($0.pieces, pieces) }) { return }
             let name = (namesInOrder(pieces).map(TrailDescription.short)).joined(separator: " to ")
             guard let t = makeTrail(pieces, name: name.isEmpty ? "Route" : name, id: "dir-\(label.lowercased().replacingOccurrences(of: " ", with: "-"))-\(out.count)") else { return }
-            out.append(DirectionOption(id: "\(label)-\(out.count)", label: label, pieces: pieces, trail: t, names: namesInOrder(pieces)))
+            var o = DirectionOption(id: "\(label)-\(out.count)", label: label, pieces: pieces, trail: t, names: namesInOrder(pieces))
+            o.reason = reason; o.shared = shared
+            out.append(o)
         }
         add("Most direct", direct)
         guard alternatives else { return out }
-        let directLen = direct.reduce(0) { $0 + $1.length }
+        let d = stats(direct, landmarks: landmarks)
+        let directLen = d.length
+        func longer(_ x: Double, than y: Double, _ what: String) -> String {
+            x - y < 80 ? "about the same distance" : "\(Units.miles(x - y)) longer\(what)"
+        }
         // Easier: climbing counts as extra distance (Naismith: 100 m of climb is like 800 m on the flat)
         let climbCost: [Int: Double] = Dictionary(uniqueKeysWithValues: network.edges.indices.map { k in
             let e = network.edges[k]
@@ -877,8 +911,11 @@ extension RouteBuilder {
             return (k, max(f, r) * 8 / max(1, e.length))
         })
         if let easy = path(from: a, to: b, extra: { 1 + (climbCost[$0] ?? 0) }) {
-            let len = easy.reduce(0) { $0 + $1.length }
-            if len <= directLen * 1.6 { add("Easier", easy) }
+            let e = stats(easy, landmarks: landmarks)
+            let less = d.climb - e.climb
+            if e.length <= directLen * 1.6, less >= Self.easierClimbM, less >= Self.easierClimbShare * d.climb {
+                add("Easier", easy, reason: "\(Units.feet(less)) less climbing, " + longer(e.length, than: directLen, ""))
+            }
         }
         // More views: stretches that pass within 150 m of a landmark count for less
         if !landmarks.isEmpty {
@@ -886,11 +923,15 @@ extension RouteBuilder {
             for (k, e) in network.edges.enumerated() {
                 guard let pl = lines[e.line] else { continue }
                 let mid = pl.point(at: (e.a0 + e.a1) / 2)
-                if landmarks.contains(where: { Geo.distance($0, mid) < 150 + e.length / 2 }) { near.insert(k) }
+                if landmarks.contains(where: { Geo.distance($0.coord, mid) < 150 + e.length / 2 }) { near.insert(k) }
             }
             if let scenic = path(from: a, to: b, extra: { near.contains($0) ? 0.5 : 1.2 }) {
-                let len = scenic.reduce(0) { $0 + $1.length }
-                if len <= directLen * 1.8 { add("More views", scenic) }
+                let v = stats(scenic, landmarks: landmarks)
+                let new = v.passes.filter { !d.passes.contains($0) }
+                if v.length <= directLen * 1.8, !new.isEmpty || v.scenery >= d.scenery + Self.sceneryGain {
+                    let what = new.isEmpty ? "More scenic trails" : "Passes " + new.prefix(2).joined(separator: " and ")
+                    add("More views", scenic, reason: what + ", " + longer(v.length, than: directLen, ""))
+                }
             }
         }
         // Loop: out the direct way, back a different way. Several ways back are tried, from a light to a heavy
@@ -898,16 +939,42 @@ extension RouteBuilder {
         // and a spur to the destination are fine; the rest of the way back has to be mostly new.
         let used = Set(direct.map(\.edge))
         var best: (pieces: [RoutePiece], shared: Double, total: Double)?
-        for w in [1.5, 2.5, 4.0, 6.0, 10.0] {
-            guard let back = path(from: b, to: a, extra: { used.contains($0) ? w : 1 }) else { continue }
+        func consider(_ back: [RoutePiece]) {
             if let l = DirectionOption.loopCheck(out: direct, back: back), l.total <= 2 * directLen * 2.0,
                l.total < (best?.total ?? .infinity) {
                 best = (direct + back, l.shared, l.total)
             }
         }
+        for w in [1.5, 2.5, 4.0, 6.0, 10.0] {
+            if let back = path(from: b, to: a, extra: { used.contains($0) ? w : 1 }) { consider(back) }
+        }
+        // and ways back that rejoin the way out partway and share its first stretch back to the start
+        // (out by Tea Cup to Soldier Pass, back by Brins Mesa, Cibola Pass and Jordan to Tea Cup)
+        if direct.count > 1 {
+            for i in 0..<(direct.count - 1) {
+                let e = network.edges[direct[i].edge]
+                guard let pt = lines[e.line]?.point(at: direct[i].to) else { continue }
+                let x = NetPoint(edge: direct[i].edge, along: direct[i].to, point: pt)
+                guard let home = path(from: b, to: x, extra: { used.contains($0) ? 10 : 1 }) else { continue }
+                consider(home + direct[0...i].reversed().map(\.reversed))
+            }
+        }
+        // a loop has to gain something: a named place or clearly better scenery on the way back, or cost little
         if let best {
-            add("Loop", best.pieces)
-            if let i = out.indices.last, out[i].label == "Loop" { out[i].shared = best.shared }
+            let back = Array(best.pieces.dropFirst(direct.count))
+            let v = stats(back, landmarks: landmarks)
+            let new = v.passes.filter { !d.passes.contains($0) }
+            let extra = best.total - 2 * directLen
+            let what: String?
+            if !new.isEmpty { what = "Back past " + new.prefix(2).joined(separator: " and ") }
+            else if v.scenery >= d.scenery + Self.sceneryGain { what = "Back by more scenic trails" }
+            else if best.total <= 2 * directLen * Self.loopNearRoundTrip { what = "Back a different way" }
+            else { what = nil }
+            if let what {
+                add("Loop", best.pieces, reason: what + ", " + (extra < 80 ? "about the same as there and back"
+                                                                 : "\(Units.miles(extra)) more than there and back"),
+                    shared: best.shared)
+            }
         }
         return Array(out.prefix(4))
     }
