@@ -500,8 +500,9 @@ final class NetState {
     static let shared = NetState()
     private let monitor = NWPathMonitor()
     private(set) var constrained = false
+    private(set) var online = true
     private init() {
-        monitor.pathUpdateHandler = { [weak self] p in self?.constrained = p.isConstrained }
+        monitor.pathUpdateHandler = { [weak self] p in self?.constrained = p.isConstrained; self?.online = p.status == .satisfied }
         monitor.start(queue: DispatchQueue(label: "netstate"))
     }
 }

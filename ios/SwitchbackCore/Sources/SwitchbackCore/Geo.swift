@@ -25,6 +25,13 @@ public enum Geo {
     }
 
     /// Offset a point by meters east and north.
+    /// Compass bearing from a to b in degrees (0 = north, 90 = east).
+    public static func bearing(_ a: LonLat, _ b: LonLat) -> Double {
+        let p1 = a.lat * .pi / 180, p2 = b.lat * .pi / 180, dl = (b.lon - a.lon) * .pi / 180
+        let y = sin(dl) * cos(p2), x = cos(p1) * sin(p2) - sin(p1) * cos(p2) * cos(dl)
+        return (atan2(y, x) * 180 / .pi + 360).truncatingRemainder(dividingBy: 360)
+    }
+
     public static func offset(_ p: LonLat, east: Double, north: Double) -> LonLat {
         let dLat = north / earthRadius * 180 / .pi
         let dLon = east / (earthRadius * cos(p.lat * .pi / 180)) * 180 / .pi
