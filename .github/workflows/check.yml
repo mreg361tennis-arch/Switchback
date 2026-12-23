@@ -1,9 +1,7 @@
 name: Compile check (work in progress)
 
 on:
-  push:
-    branches-ignore: [main, ci-screens, ci-data]
-  workflow_dispatch:
+  workflow_dispatch:   # by hand only: this account gets one Mac at a time, and the IPA build comes first
 
 concurrency:
   group: check-${{ github.ref }}

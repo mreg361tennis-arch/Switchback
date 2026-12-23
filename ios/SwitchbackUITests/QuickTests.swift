@@ -10,7 +10,7 @@ final class QuickTests: XCTestCase {
         XCTAssertTrue(search.waitForExistence(timeout: 30), "app didn't reach Explore")
         search.tap()
         search.typeText("Soldier Pass")
-        let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Soldier Pass Trail'")).firstMatch
+        let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Soldier Pass Trail,'")).firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 30), "Soldier Pass Trail not in search")
         let rows = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'Pass Trail'"))
         print("QUICK search rows for 'Soldier Pass':", rows.allElementsBoundByIndex.prefix(6).map(\.label))
@@ -32,7 +32,7 @@ final class AllTrailsLookupTests: XCTestCase {
             let search = app.textFields["searchField"]
             guard search.waitForExistence(timeout: 30) else { XCTFail("no search"); return }
             search.tap(); search.typeText(q)
-            let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", q)).firstMatch
+            let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", q + ",")).firstMatch
             guard row.waitForExistence(timeout: 20) else { print("QUICK alltrails \(q): not in data"); continue }
             row.tap()
             _ = app.staticTexts["trailTitle"].waitForExistence(timeout: 10)
