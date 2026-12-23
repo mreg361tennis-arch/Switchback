@@ -21,9 +21,9 @@ from shapely.ops import unary_union
 from . import osm as osm_mod
 from . import sources, tiles, trails as trails_mod
 from .elevation import TerrainSampler
-from .geo import haversine_m, line_length_m
+from .geo import haversine_m, line_length_m, simplify_m
 from .validate import validate
-from . import dedupe, junctions
+from . import combos, dedupe, junctions, network
 
 
 def log(*a):
@@ -144,8 +144,27 @@ def main(argv=None):
         log(f"STOP: {len(trails)} trails, down from {prev} published. A source probably answered short; "
             "keeping the published data. Set ALLOW_SHRINK=1 to publish anyway.")
         sys.exit(3)
+    links = [simplify_m(c, 2.0) for c in network.useful_connectors(trails, od.connectors)]
+    log(f"unnamed link paths: {len(links)} of {len(od.connectors)} touch the trails")
+    net = network.build(trails, links)
+    log(f"network: {len(net['nodes'])} junctions, {len(net['edges'])} trail stretches")
+    loops = combos.build(trails, net, sampler, parks, od.places, log=log,
+                         trailheads=[c for c, _ in od.trailheads] + list(od.parking))
     junctions.add_junctions(trails)
     log("junctions:", sum(len(t["junctions"]) for t in trails), "on", sum(1 for t in trails if t["junctions"]), "trails")
+    nt = len(trails)
+    network_out = {"nodes": net["nodes"],
+                   "connectors": [[[round(x, 6), round(y, 6)] for x, y in c] for c in links],
+                   "edges": [[trails[ti]["id"] if ti < nt else f"c{ti - nt}", a0, a1, n0, n1, ln]
+                             for ti, a0, a1, n0, n1, ln in net["edges"]]}
+    for lp in loops:
+        if "soldier" in lp["name"].lower() or "brins" in lp["name"].lower():
+            log(f"loop: {lp['name']}: {lp['length_m'] / 1609.344:.2f} mi, gain {lp['gain_m'] * 3.28084:.0f} ft, "
+                f"{lp['difficulty']}, stem {lp['combo']['stem_m']} m, cues {lp['junctions']}")
+    for lp in loops:
+        lp["combo"].pop("edges", None)
+        lp.pop("_steps", None)
+    trails = trails + loops
 
     by_park = {}
     for t in trails:
@@ -202,6 +221,7 @@ def main(argv=None):
         "parks": park_recs,
         "trailheads": trailheads,
         "aliases": aliases,
+        "network": network_out,
         "tiles": tile_meta,
     }
     raw = json.dumps(bundle, separators=(",", ":")).encode()

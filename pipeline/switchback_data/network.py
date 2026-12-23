@@ -1,0 +1,424 @@
+"""The trail network: where trails meet, as a graph the app can route on, and the loops built from it.
+
+Nodes are places where trails touch (crossings, T-junctions, shared ends, a trail's own start and end).
+Each edge is a stretch of one trail between two nodes: [trail index, from along, to along, from node,
+to node, length m]. "along" is metres from the start of that trail's line, measured the way the app
+measures it, so the app can cut the line itself.
+
+Loops ("combos") are found here too: from each trail's start, out along a short stem to a cycle of
+two or more named trails and back. Stats are computed from the stitched line in walking direction
+(never by adding up the trails' own numbers), and each loop is given the direction that climbs the
+steeper side and descends the gentler one.
+"""
+from __future__ import annotations
+
+import heapq
+import math
+import re
+from collections import defaultdict
+from typing import Dict, List, Optional, Sequence, Tuple
+
+import numpy as np
+from shapely import STRtree
+from shapely.geometry import LineString, MultiLineString, MultiPoint, Point, GeometryCollection
+
+from .geo import haversine_m
+
+Coord = Tuple[float, float]
+
+TOUCH_M = 8.0        # trails this close meet
+NODE_MERGE_M = 12.0  # contact points this close are one junction
+END_SNAP_M = 15.0    # a trail ending this close to another joins it
+
+
+class _Proj:
+    def __init__(self, lat0: float):
+        self.kx = 111_320.0 * math.cos(math.radians(lat0))
+        self.ky = 110_540.0
+
+    def fwd(self, coords):
+        return [(x * self.kx, y * self.ky) for x, y in coords]
+
+    def inv(self, p):
+        return (p[0] / self.kx, p[1] / self.ky)
+
+
+def _cum(coords: Sequence[Coord]) -> List[float]:
+    out = [0.0]
+    for a, b in zip(coords, coords[1:]):
+        out.append(out[-1] + haversine_m(a, b))
+    return out
+
+
+class _Line:
+    """A trail line in projected metres, with conversion from projected length to haversine along."""
+
+    def __init__(self, coords, proj: _Proj):
+        self.coords = [tuple(c) for c in coords]
+        self.xy = proj.fwd(self.coords)
+        self.geom = LineString(self.xy)
+        self.cum = _cum(self.coords)
+        seg = [math.dist(a, b) for a, b in zip(self.xy, self.xy[1:])]
+        self.pcum = [0.0]
+        for s in seg:
+            self.pcum.append(self.pcum[-1] + s)
+        self.length = self.cum[-1]
+
+    def along(self, p: Point) -> float:
+        d = self.geom.project(p)
+        i = max(0, min(len(self.pcum) - 2, int(np.searchsorted(self.pcum, d, side="right") - 1)))
+        seg = self.pcum[i + 1] - self.pcum[i]
+        t = 0.0 if seg <= 0 else (d - self.pcum[i]) / seg
+        return self.cum[i] + t * (self.cum[i + 1] - self.cum[i])
+
+    def point(self, along: float) -> Coord:
+        a = max(0.0, min(self.length, along))
+        i = max(0, min(len(self.cum) - 2, int(np.searchsorted(self.cum, a, side="right") - 1)))
+        seg = self.cum[i + 1] - self.cum[i]
+        t = 0.0 if seg <= 0 else (a - self.cum[i]) / seg
+        (x0, y0), (x1, y1) = self.coords[i], self.coords[i + 1]
+        return (x0 + (x1 - x0) * t, y0 + (y1 - y0) * t)
+
+    def slice(self, a0: float, a1: float) -> List[Coord]:
+        rev = a1 < a0
+        lo, hi = (a1, a0) if rev else (a0, a1)
+        pts = [self.point(lo)] + [c for c, d in zip(self.coords, self.cum) if lo < d < hi] + [self.point(hi)]
+        return pts[::-1] if rev else pts
+
+
+def _contacts(g: LineString, h: LineString) -> List[Point]:
+    out: List[Point] = []
+    inter = g.intersection(h)
+    def collect(x):
+        if x.is_empty:
+            return
+        if isinstance(x, Point):
+            out.append(x)
+        elif isinstance(x, (MultiPoint, GeometryCollection, MultiLineString)):
+            for y in x.geoms:
+                collect(y)
+        elif isinstance(x, LineString):   # a shared stretch: both its ends are junctions
+            out.append(Point(x.coords[0])); out.append(Point(x.coords[-1]))
+    collect(inter)
+    # ends that stop just short of the other trail
+    for e in (Point(g.coords[0]), Point(g.coords[-1])):
+        if h.distance(e) <= END_SNAP_M:
+            out.append(h.interpolate(h.project(e)))
+    for e in (Point(h.coords[0]), Point(h.coords[-1])):
+        if g.distance(e) <= END_SNAP_M:
+            out.append(e)
+    return out
+
+
+def useful_connectors(trails: List[dict], connectors: List[List[Coord]]) -> List[List[Coord]]:
+    """Unnamed paths that touch a listed trail, plus unnamed paths touching those (two steps out),
+    so short links like a trailhead lot path join trails into loops."""
+    if not trails or not connectors:
+        return []
+    proj = _Proj(float(np.mean([t["start"][1] for t in trails])))
+    named = [LineString(proj.fwd(t["coords"])) for t in trails]
+    tree = STRtree(named)
+    cgeo = [LineString(proj.fwd(c)) for c in connectors if len(c) > 1]
+    cons = [c for c in connectors if len(c) > 1]
+    keep = {i for i, g in enumerate(cgeo) if len(tree.query(g, predicate="dwithin", distance=TOUCH_M))}
+    ctree = STRtree(cgeo)
+    for _ in range(2):
+        frontier = set()
+        for i in keep:
+            for j in ctree.query(cgeo[i], predicate="dwithin", distance=TOUCH_M):
+                if int(j) not in keep:
+                    frontier.add(int(j))
+        keep |= frontier
+    return [cons[i] for i in sorted(keep)]
+
+
+def build(trails: List[dict], connectors: Optional[List[List[Coord]]] = None) -> dict:
+    """Returns {"nodes": [[lon, lat]], "edges": [[line_index, a0, a1, n0, n1, length]], "connectors": [...]}.
+    Line indexes below len(trails) are trails; the rest are unnamed connectors, in order."""
+    if not trails:
+        return {"nodes": [], "edges": [], "connectors": []}
+    proj = _Proj(float(np.mean([t["start"][1] for t in trails])))
+    connectors = connectors or []
+    lines = [_Line(t["coords"], proj) for t in trails] + [_Line(c, proj) for c in connectors]
+    tree = STRtree([l.geom for l in lines])
+    cuts: Dict[int, List[Tuple[float, Tuple[float, float]]]] = defaultdict(list)   # trail -> (along, xy)
+    for i, li in enumerate(lines):
+        cuts[i].append((0.0, li.xy[0]))
+        cuts[i].append((li.length, li.xy[-1]))
+        for j in tree.query(li.geom.buffer(END_SNAP_M)):
+            j = int(j)
+            if j <= i:
+                continue
+            lj = lines[j]
+            for p in _contacts(li.geom, lj.geom):
+                # place the contact on both lines
+                pi = li.geom.interpolate(li.geom.project(p))
+                pj = lj.geom.interpolate(lj.geom.project(p))
+                if pi.distance(pj) > END_SNAP_M:
+                    continue
+                cuts[i].append((li.along(pi), (pi.x, pi.y)))
+                cuts[j].append((lj.along(pj), (pj.x, pj.y)))
+    # cluster contact points into nodes
+    all_pts = [xy for i in cuts for _, xy in cuts[i]]
+    node_xy: List[Tuple[float, float]] = []
+    grid: Dict[Tuple[int, int], List[int]] = defaultdict(list)
+    def node_for(xy):
+        gx, gy = int(xy[0] // NODE_MERGE_M), int(xy[1] // NODE_MERGE_M)
+        for dx in (-1, 0, 1):
+            for dy in (-1, 0, 1):
+                for n in grid[(gx + dx, gy + dy)]:
+                    if math.dist(node_xy[n], xy) <= NODE_MERGE_M:
+                        return n
+        node_xy.append(xy)
+        grid[(gx, gy)].append(len(node_xy) - 1)
+        return len(node_xy) - 1
+    for xy in all_pts:
+        node_for(xy)
+    edges = []
+    for i, li in enumerate(lines):
+        pts = sorted(cuts[i])
+        merged: List[Tuple[float, int]] = []
+        for a, xy in pts:
+            n = node_for(xy)
+            if merged and (merged[-1][1] == n or a - merged[-1][0] < 1.0):
+                continue
+            merged.append((a, n))
+        for (a0, n0), (a1, n1) in zip(merged, merged[1:]):
+            if a1 - a0 >= 1.0 and n0 != n1:
+                edges.append([i, round(a0, 1), round(a1, 1), n0, n1, round(a1 - a0, 1)])
+    nodes = [[round(c, 6) for c in proj.inv(xy)] for xy in node_xy]
+    return {"nodes": nodes, "edges": edges, "_lines": lines, "connectors": connectors, "n_trails": len(trails)}
+
+
+# MARK: loops
+
+MIN_LOOP_M = 1609.0        # 1 mile
+MAX_LOOP_M = 15 * 1609.344
+MAX_GAIN_M = 3500 / 3.28084
+MAX_STEM_M = 1500.0
+MAX_EDGES = 10
+
+
+def line_name(trails: List[dict], net: dict, ti: int) -> str:
+    return trails[ti]["name"] if ti < net.get("n_trails", len(trails)) else ""
+
+
+def _adjacency(net: dict):
+    adj = defaultdict(list)
+    for k, (ti, a0, a1, n0, n1, ln) in enumerate(net["edges"]):
+        adj[n0].append((n1, k, ln))
+        adj[n1].append((n0, k, ln))
+    return adj
+
+
+def _cycles_through(v: int, adj, budget: float, limit: int = 4000):
+    """Simple cycles through node v (as edge lists), each at most `budget` metres and MAX_EDGES edges."""
+    out = []
+    count = 0
+    stack = [(v, [], {v}, 0.0)]
+    while stack and count < limit:
+        node, path, seen, dist = stack.pop()
+        count += 1
+        for nxt, k, ln in adj[node]:
+            if path and k == path[-1]:
+                continue
+            nd = dist + ln
+            if nd > budget:
+                continue
+            if nxt == v and len(path) >= 1:
+                if k not in path:
+                    out.append(path + [k])
+                continue
+            if nxt in seen or len(path) + 1 >= MAX_EDGES:
+                continue
+            stack.append((nxt, path + [k], seen | {nxt}, nd))
+    return out
+
+
+def _stems(start: int, adj, max_m: float = MAX_STEM_M):
+    """Shortest paths from a trailhead node to nearby nodes: node -> (dist, edge list)."""
+    best = {start: (0.0, [])}
+    pq = [(0.0, start, [])]
+    while pq:
+        d, n, path = heapq.heappop(pq)
+        if d > best[n][0]:
+            continue
+        for nxt, k, ln in adj[n]:
+            nd = d + ln
+            if nd <= max_m and nd < best.get(nxt, (math.inf,))[0]:
+                best[nxt] = (nd, path + [k])
+                heapq.heappush(pq, (nd, nxt, path + [k]))
+    return best
+
+
+def _walk(net: dict, start: int, edge_list: List[int]):
+    """Edge list from a node -> [(edge index, forward?)] in walking order."""
+    out, at = [], start
+    for k in edge_list:
+        ti, a0, a1, n0, n1, ln = net["edges"][k]
+        if n0 == at:
+            out.append((k, True)); at = n1
+        elif n1 == at:
+            out.append((k, False)); at = n0
+        else:
+            return None
+    return out
+
+
+def stitched(net: dict, steps) -> List[Coord]:
+    lines = net["_lines"]
+    pts: List[Coord] = []
+    for k, fwd in steps:
+        ti, a0, a1, *_ = net["edges"][k]
+        seg = lines[ti].slice(a0, a1) if fwd else lines[ti].slice(a1, a0)
+        pts += seg if not pts else seg[1:]
+    return pts
+
+
+def loop_name(trails: List[dict], net: dict, steps) -> Tuple[str, List[str]]:
+    """'Soldier Pass to Brins Mesa Loop': the named trails in walking order that carry at least 10%
+    of the distance, at most three, with 'Trail' dropped."""
+    share: Dict[str, float] = defaultdict(float)
+    order: List[str] = []
+    total = 0.0
+    for k, _ in steps:
+        ti, a0, a1, n0, n1, ln = net["edges"][k]
+        nm = line_name(trails, net, ti)
+        share[nm] += ln; total += ln
+        if nm and nm not in order:
+            order.append(nm)
+    keep = [n for n in order if share[n] >= 0.1 * total][:3]
+    short = [n.replace(" Trail", "").replace(" trail", "").strip() for n in keep]
+    return " to ".join(short) + " Loop", keep
+
+
+ROAD = re.compile(r"^(fr|fs|nfr|co|forest (service )?road|forest road|county)\b|\broad\b|\brd\b|\bstreet\b|\bdrive\b|^[a-z]{1,3} ?\d", re.I)
+
+
+def is_road(name: str) -> bool:
+    return bool(ROAD.search(name or ""))
+
+
+def _tree(start: int, adj, max_m: float, cost=None):
+    """Shortest-path tree from a trailhead: node -> (dist, parent node, parent edge). `cost` can make
+    some edges (roads) count for more than their length, so trails are preferred."""
+    best = {start: (0.0, None, None)}
+    pq = [(0.0, start)]
+    while pq:
+        d, n = heapq.heappop(pq)
+        if d > best[n][0]:
+            continue
+        for nxt, k, ln in adj[n]:
+            nd = d + (ln * cost[k] if cost else ln)
+            if nd <= max_m and nd < best.get(nxt, (math.inf,))[0]:
+                best[nxt] = (nd, n, k)
+                heapq.heappush(pq, (nd, nxt))
+    return best
+
+
+def _path(tree, n):
+    edges = []
+    while tree[n][1] is not None:
+        edges.append(tree[n][2])
+        n = tree[n][1]
+    return list(reversed(edges))
+
+
+def find_loops(trails: List[dict], net: dict, max_loops: int = 300, trailheads: Sequence[Coord] = ()) -> List[dict]:
+    """Loops from each trailhead: for every stretch of trail that isn't on the shortest-path tree from
+    the trailhead, go out the shortest way to one end of it, along it, and back the shortest way from the
+    other end. The part both ways share is the stem, walked out and back. Best first."""
+    adj = _adjacency(net)
+    E = net["edges"]
+    tname = lambda k: line_name(trails, net, E[k][0])
+    start_nodes = {}
+    for k, (ti, a0, a1, n0, n1, ln) in enumerate(E):
+        if a0 == 0.0 and ti < net["n_trails"] and not is_road(trails[ti]["name"]):
+            start_nodes.setdefault(n0, ti)
+    # a loop found from several trail starts is walked from a mapped trailhead or car park if one is a
+    # start, then from the start whose own trail carries most of the loop
+    at_th = lambda n: False
+    if trailheads:
+        proj = _Proj(float(np.mean([t["start"][1] for t in trails])))
+        th = STRtree([Point(proj.fwd([c])[0]) for c in trailheads])
+        def at_th(n):
+            p = Point(proj.fwd([tuple(net["nodes"][n])])[0])
+            return len(th.query(p, predicate="dwithin", distance=200.0)) > 0
+    road_cost = [2.0 if is_road(tname(k)) else 1.0 for k in range(len(E))]
+    best: Dict[frozenset, tuple] = {}
+    for s in start_nodes:
+        tree = _tree(s, adj, MAX_LOOP_M, road_cost)
+        s_trail = trails[start_nodes[s]]["name"]
+        s_th = at_th(s)
+        for k, (ti, a0, a1, n0, n1, ln) in enumerate(E):
+            if n0 not in tree or n1 not in tree:
+                continue
+            if tree[n1][2] == k or tree[n0][2] == k:
+                continue   # on the tree itself
+            p0, p1 = _path(tree, n0), _path(tree, n1)
+            common = 0
+            while common < min(len(p0), len(p1)) and p0[common] == p1[common]:
+                common += 1
+            stem = p0[:common]
+            stem_m = sum(E[x][5] for x in stem)
+            if stem_m > MAX_STEM_M:
+                continue
+            cyc = p0[common:] + [k] + list(reversed(p1[common:]))
+            if len(cyc) < 2:
+                continue
+            key = frozenset(cyc)
+            fwd = _walk(net, s, p0 + [k] + list(reversed(p1)))
+            if fwd is None:
+                continue
+            length = sum(E[x][5] for x, _ in fwd)
+            if not (MIN_LOOP_M <= length <= MAX_LOOP_M):
+                continue
+            share = defaultdict(float)
+            for x in cyc:
+                share[tname(x)] += E[x][5]
+            cyc_len = sum(share.values())
+            trail_share = sum(v for n, v in share.items() if n and not is_road(n)) + 0.5 * share.get("", 0.0)
+            if trail_share < 0.6 * cyc_len:
+                continue   # mostly roads
+            mi = length / 1609.344
+            distinct = len([n for n in share if n])
+            start_share = sum(E[x][5] for x, _ in fwd if tname(x) == s_trail) / length
+            pref = (0 if s_th else 1, -round(start_share, 2), stem_m)
+            if key in best and best[key][0] <= pref:
+                continue
+            name, parts = loop_name(trails, net, [st for st in fwd if tname(st[0]) and not is_road(tname(st[0]))])
+            if len(parts) < 2:
+                continue
+            score = (abs(len(parts) - 2.5) * 1.5 + (0 if 2.5 <= mi <= 10 else 2 if mi < 2.5 else 1)
+                     + stem_m / 800 + (1 - trail_share / cyc_len) * 3 + max(0, distinct - 3) * 0.7)
+            best[key] = (pref, score, {"steps": fwd, "start_node": s, "name": name, "parts": parts,
+                                       "length": length, "stem": stem_m})
+    # one loop per name: the one from a trailhead, then the best-scored
+    by_name: Dict[str, tuple] = {}
+    for pref, score, f in best.values():
+        cur = by_name.get(f["name"])
+        if cur is None or (pref[0], score) < (cur[0][0], cur[1]):
+            by_name[f["name"]] = (pref, score, f)
+    ranked = sorted(by_name.values(), key=lambda x: x[1])
+    out, per_start = [], defaultdict(int)
+    for _, _, f in ranked:
+        if per_start[f["start_node"]] >= 6:
+            continue
+        per_start[f["start_node"]] += 1
+        out.append(f)
+        if len(out) >= max_loops:
+            break
+    return out
+
+
+def max_downhill_grade(dists, eles, window: float = 150.0) -> float:
+    """Steepest descent over any `window` metres (positive number)."""
+    worst = 0.0
+    j = 0
+    for i in range(len(dists)):
+        while j < len(dists) and dists[j] - dists[i] < window:
+            j += 1
+        if j >= len(dists):
+            break
+        worst = max(worst, (eles[i] - eles[j]) / max(1.0, dists[j] - dists[i]))
+    return worst

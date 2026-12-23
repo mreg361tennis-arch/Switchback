@@ -238,3 +238,36 @@ def test_dedupe_merges_misspelled_copy_but_keeps_partial_overlap():
     assert names == ["Soldier Pass Road", "Soldier Pass Spur", "Soldier Pass Trail"]
     assert aliases == {"b": "a"}
     assert next(t for t in kept if t["id"] == "a")["aka"] == ["Solider Pass Trail"]
+
+
+def _t(name, coords):
+    from switchback_data.geo import line_length_m
+    return {"name": name, "id": name.lower().replace(" ", "-"), "coords": coords, "start": coords[0],
+            "length_m": line_length_m(coords)}
+
+
+def test_network_loop_from_two_trails_named_with_to():
+    from switchback_data import network
+    lat = 34.88
+    a = _t("Ridge Trail", [(-111.80, lat), (-111.788, lat), (-111.788, lat + 0.009)])
+    b = _t("Canyon Trail", [(-111.788, lat + 0.009), (-111.80, lat + 0.009), (-111.80, lat + 0.0001)])
+    net = network.build([a, b], [])
+    loops = network.find_loops([a, b], net, trailheads=[(-111.80, lat)])
+    assert loops, "no loop found"
+    lp = loops[0]
+    assert lp["name"] in ("Ridge to Canyon Loop", "Canyon to Ridge Loop")
+    assert 3500 < lp["length"] < 4500
+    assert lp["stem"] < 50
+
+
+def test_unnamed_link_closes_loop_and_is_not_named():
+    from switchback_data import network
+    lat = 34.88
+    a = _t("Ridge Trail", [(-111.80, lat), (-111.788, lat), (-111.788, lat + 0.009)])
+    b = _t("Canyon Trail", [(-111.788, lat + 0.009), (-111.80, lat + 0.009), (-111.80, lat + 0.003)])
+    gap = [(-111.80, lat + 0.003), (-111.80, lat + 0.0001)]          # ~320 m unnamed path
+    links = network.useful_connectors([a, b], [gap])
+    assert len(links) == 1
+    net = network.build([a, b], links)
+    loops = network.find_loops([a, b], net)
+    assert loops and "Loop" in loops[0]["name"] and loops[0]["name"].count(" to ") == 1

@@ -51,16 +51,30 @@ public struct Junction: Codable, Hashable, Sendable {
     public var along: Double
     public var turn: Double
     public var names: String
-    public init(along: Double, turn: Double, names: String) { self.along = along; self.turn = turn; self.names = names }
+    /// The trail you are on after this junction (loops and drawn routes); nil means the trail itself.
+    public var onto: String?
+    /// The route turns back on itself here.
+    public var uTurn: Bool
+    public init(along: Double, turn: Double, names: String, onto: String? = nil, uTurn: Bool = false) {
+        self.along = along; self.turn = turn; self.names = names; self.onto = onto; self.uTurn = uTurn
+    }
     public init(from decoder: Decoder) throws {
         var c = try decoder.unkeyedContainer()
         along = try c.decode(Double.self)
         turn = try c.decode(Double.self)
         names = try c.decode(String.self)
+        var o: String? = nil
+        var u = false
+        if !c.isAtEnd { o = try c.decodeIfPresent(String.self) }
+        if !c.isAtEnd, let b = try? c.decode(Bool.self) { u = b }
+        onto = o
+        uTurn = u
     }
     public func encode(to encoder: Encoder) throws {
         var c = encoder.unkeyedContainer()
         try c.encode(along); try c.encode(turn); try c.encode(names)
+        if onto != nil || uTurn { try c.encode(onto) }
+        if uTurn { try c.encode(true) }
     }
 }
 
@@ -96,13 +110,17 @@ public struct Trail: Codable, Identifiable, Hashable, Sendable {
     /// Nearest city, town or village, and the region's state, for search results.
     public var city: String? = nil
     public var state: String? = nil
+    /// Loops made from several trails in the data build.
+    public var combo: Combo? = nil
+    /// Routes drawn or extended in the app: the stretches of the network they follow.
+    public var pieces: [RoutePiece]? = nil
 
     enum CodingKeys: String, CodingKey {
         case id, name, subtitle, source, areas, locality, start, coords, display, profile, bbox, difficulty, minutes
         case parkId = "park_id", parkName = "park_name", routeKind = "route_kind"
         case lengthM = "length_m", oneWayM = "one_way_m", gainM = "gain_m", lossM = "loss_m"
         case routeType = "route_type", maxEleM = "max_ele_m", minEleM = "min_ele_m", startEleM = "start_ele_m"
-        case downloadBytes = "download_bytes", junctions, aka, city, state
+        case downloadBytes = "download_bytes", junctions, aka, city, state, combo, pieces
     }
 
     /// "Red Rock-Secret Mountain Wilderness · Sedona, AZ" for list rows.

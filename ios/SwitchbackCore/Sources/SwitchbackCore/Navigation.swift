@@ -232,12 +232,15 @@ public enum TurnCues {
     /// and the junctions again on the way back, with left and right swapped.
     public static func build(for trail: Trail) -> [TurnCue] {
         let js = (trail.junctions ?? []).sorted { $0.along < $1.along }
-        var cues = js.map { TurnCue(along: $0.along, kind: TurnCue.kind(forTurn: $0.turn), others: $0.names, trailName: trail.name) }
+        var cues = js.map { j in
+            TurnCue(along: j.along, kind: j.uTurn ? .turnAround : TurnCue.kind(forTurn: j.turn),
+                    others: j.onto != nil && j.names == j.onto ? "" : j.names, trailName: j.onto ?? trail.name)
+        }
         if trail.routeType == .outAndBack {
             let L = trail.oneWayM
             cues.append(TurnCue(along: L, kind: .turnAround, others: "", trailName: trail.name))
             for j in js.reversed() {
-                cues.append(TurnCue(along: 2 * L - j.along, kind: TurnCue.kind(forTurn: -j.turn), others: j.names, trailName: trail.name))
+                cues.append(TurnCue(along: 2 * L - j.along, kind: TurnCue.kind(forTurn: -j.turn), others: j.names, trailName: trail.name))  // out-and-back trails have no onto
             }
             cues.append(TurnCue(along: 2 * L, kind: .finish, others: "", trailName: trail.name))
         } else {

@@ -28,6 +28,8 @@ class OsmData:
     parking: List[Coord] = field(default_factory=list)
     parks: List[dict] = field(default_factory=list)  # {name, kind, geom(shapely), osm_id, protect_class}
     places: List[Tuple[Coord, str, str]] = field(default_factory=list)  # (coord, name, kind)
+    # unnamed paths and parking-lot lanes: not listed as trails, but they join trails into a network
+    connectors: List[List[Coord]] = field(default_factory=list)
 
 
 def _usable_trail(tags) -> bool:
@@ -86,6 +88,9 @@ class _Main(osmium.SimpleHandler):
         if len(coords) < 2:
             return
         routes = self.way_routes.get(w.id, [])
+        if not t.get("name") and not routes and t.get("access") not in ("private", "no") and t.get("foot") not in ("private", "no") \
+                and (_usable_trail(t) or (t.get("highway") == "service" and t.get("service") == "parking_aisle")):
+            self.data.connectors.append(coords)
         if _usable_trail(t) or (routes and t.get("highway")):
             name = t.get("name")
             if name and _usable_trail(t):

@@ -1,0 +1,654 @@
+import Foundation
+
+// MARK: - Shipped trail network
+
+/// One stretch of a trail (or an unnamed link path) between two junctions.
+/// `line` is a trail id, or "c3" for the fourth unnamed link path; a0/a1 are metres along that line.
+public struct NetEdge: Codable, Hashable, Sendable {
+    public var line: String
+    public var a0: Double
+    public var a1: Double
+    public var n0: Int
+    public var n1: Int
+    public var length: Double
+
+    public init(line: String, a0: Double, a1: Double, n0: Int, n1: Int, length: Double) {
+        self.line = line; self.a0 = a0; self.a1 = a1; self.n0 = n0; self.n1 = n1; self.length = length
+    }
+    public init(from decoder: Decoder) throws {
+        var c = try decoder.unkeyedContainer()
+        line = try c.decode(String.self)
+        a0 = try c.decode(Double.self)
+        a1 = try c.decode(Double.self)
+        n0 = try c.decode(Int.self)
+        n1 = try c.decode(Int.self)
+        length = try c.decode(Double.self)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.unkeyedContainer()
+        try c.encode(line); try c.encode(a0); try c.encode(a1); try c.encode(n0); try c.encode(n1); try c.encode(length)
+    }
+}
+
+public struct TrailNetwork: Codable, Sendable {
+    public var nodes: [LonLat]
+    public var connectors: [[LonLat]]
+    public var edges: [NetEdge]
+    public init(nodes: [LonLat], connectors: [[LonLat]], edges: [NetEdge]) {
+        self.nodes = nodes; self.connectors = connectors; self.edges = edges
+    }
+}
+
+/// A loop made from several trails in the data build.
+public struct Combo: Codable, Hashable, Sendable {
+    public var parts: [String]
+    public var stemM: Double
+    public var reverseJunctions: [Junction]?
+    enum CodingKeys: String, CodingKey { case parts, stemM = "stem_m", reverseJunctions = "reverse_junctions" }
+    public init(parts: [String], stemM: Double, reverseJunctions: [Junction]?) {
+        self.parts = parts; self.stemM = stemM; self.reverseJunctions = reverseJunctions
+    }
+}
+
+// MARK: - Stats (same rules as the data build)
+
+public enum TrailStats {
+    /// Total climb and descent, ignoring wiggles smaller than `threshold` metres.
+    public static func gainLoss(_ e: [Double], threshold: Double = 4) -> (gain: Double, loss: Double) {
+        guard var ref = e.first else { return (0, 0) }
+        var g = 0.0, l = 0.0
+        for v in e.dropFirst() {
+            let d = v - ref
+            if d >= threshold { g += d; ref = v } else if d <= -threshold { l -= d; ref = v }
+        }
+        return (g, l)
+    }
+
+    /// Shenandoah rating: easy under 50, moderate to 100, hard above; one step harder for a
+    /// 150 m stretch at 15% (easy) or 25% (moderate).
+    public static func difficulty(gainM: Double, lengthM: Double, dists: [Double], eles: [Double]) -> Difficulty {
+        let r = (max(0, gainM * 3.28084) * 2 * max(0, lengthM / 1609.344)).squareRoot()
+        var level: Difficulty = r < 50 ? .easy : (r <= 100 ? .moderate : .hard)
+        let steep = maxSustainedGrade(dists, eles)
+        if steep >= 0.15 && level == .easy { level = .moderate } else if steep >= 0.25 && level == .moderate { level = .hard }
+        return level
+    }
+
+    public static func maxSustainedGrade(_ d: [Double], _ e: [Double], window: Double = 150) -> Double {
+        var best = 0.0, j = 0
+        for i in 0..<d.count {
+            while j < d.count - 1 && d[j] - d[i] < window { j += 1 }
+            let span = d[j] - d[i]
+            if span >= window * 0.9 { best = max(best, abs(e[j] - e[i]) / span) }
+        }
+        return best
+    }
+
+    /// Tobler's hiking function, 6 km/h x exp(-3.5 |slope + 0.05|), over the profile.
+    public static func toblerMinutes(_ d: [Double], _ e: [Double]) -> Double {
+        var t = 0.0
+        for i in 1..<max(1, d.count) {
+            let dx = abs(d[i] - d[i - 1])
+            guard dx > 0 else { continue }
+            let kmh = 6.0 * exp(-3.5 * abs((e[i] - e[i - 1]) / dx + 0.05))
+            t += dx / 1000 / kmh * 60
+        }
+        return t
+    }
+}
+
+// MARK: - Walking a trail the other way
+
+extension Trail {
+    /// The same loop walked the other way: line, chart and turns reversed, climb and descent swapped.
+    public func reversed() -> Trail {
+        var t = self
+        let L = profile.last?.distance ?? lengthM
+        t.id = id.hasSuffix(Trail.reverseSuffix) ? String(id.dropLast(Trail.reverseSuffix.count)) : id + Trail.reverseSuffix
+        t.coords = coords.reversed()
+        t.display = display.reversed().map { $0.reversed() }
+        t.start = t.coords.first ?? start
+        t.profile = profile.reversed().map { ProfilePoint(distance: L - $0.distance, elevation: $0.elevation) }
+        t.startEleM = t.profile.first?.elevation ?? startEleM
+        if routeType == .loop { (t.gainM, t.lossM) = (lossM, gainM) }
+        if let c = combo, let back = c.reverseJunctions {
+            t.junctions = back
+            t.combo = Combo(parts: c.parts.reversed(), stemM: c.stemM, reverseJunctions: junctions)
+        } else {
+            let len = oneWayM
+            t.junctions = junctions?.reversed().map { Junction(along: len - $0.along, turn: -$0.turn, names: $0.names) }
+        }
+        let d = t.profile.map(\.distance), e = t.profile.map(\.elevation)
+        if d.count > 2 { t.minutes = Int(TrailStats.toblerMinutes(d, e).rounded()) }
+        return t
+    }
+
+    public static let reverseSuffix = "~rev"
+    public var isReversed: Bool { id.hasSuffix(Trail.reverseSuffix) }
+    public var isCombo: Bool { routeKind == "combo" }
+    public var isCustom: Bool { routeKind == "custom" }
+}
+
+// MARK: - Routing on the network
+
+/// A stretch walked along one line of the network, from one along-distance to another
+/// (to < from means walking it backwards).
+public struct RoutePiece: Codable, Hashable, Sendable {
+    public var line: String
+    public var from: Double
+    public var to: Double
+    public var edge: Int
+    public var length: Double { abs(to - from) }
+    public var forward: Bool { to >= from }
+    public var reversed: RoutePiece { RoutePiece(line: line, from: to, to: from, edge: edge) }
+}
+
+/// A point on the network: somewhere along one stretch.
+public struct NetPoint: Hashable, Sendable {
+    public var edge: Int
+    public var along: Double     // along the stretch's line
+    public var point: LonLat
+}
+
+public struct WayBack: Sendable, Identifiable {
+    public var id: String
+    public var label: String       // "Same way back", "Different way back"
+    public var pieces: [RoutePiece]
+    public var length: Double
+    public var names: [String]
+}
+
+public struct Connection: Sendable, Identifiable, Hashable {
+    public var id: String { "\(edge)-\(forward)" }
+    public var name: String
+    public var edge: Int
+    public var forward: Bool       // leaves the end node toward n1
+    public var length: Double      // to the far end of that trail
+}
+
+public final class RouteBuilder: @unchecked Sendable {
+    public let network: TrailNetwork
+    let lines: [String: Polyline]
+    let names: [String: String]
+    let profiles: [String: (d: [Double], e: [Double], scale: Double)]
+    let trailInfo: [String: Trail]
+    let adj: [[(node: Int, edge: Int)]]
+    let edgesByLine: [String: [Int]]
+    let boxes: [(line: String, minLon: Double, minLat: Double, maxLon: Double, maxLat: Double)]
+
+    public init(network: TrailNetwork, trails: [Trail]) {
+        self.network = network
+        var lines: [String: Polyline] = [:], names: [String: String] = [:], info: [String: Trail] = [:]
+        var profiles: [String: (d: [Double], e: [Double], scale: Double)] = [:]
+        for t in trails where !t.isCombo && !t.isCustom {
+            let pl = Polyline(t.coords)
+            lines[t.id] = pl; names[t.id] = t.name; info[t.id] = t
+            let pd = t.profile.map(\.distance), pe = t.profile.map(\.elevation)
+            let plen = t.routeType == .outAndBack ? t.oneWayM : t.lengthM
+            if pd.count > 1, pl.length > 0 { profiles[t.id] = (pd, pe, (pd.last ?? plen) / pl.length) }
+        }
+        for (i, c) in network.connectors.enumerated() { lines["c\(i)"] = Polyline(c); names["c\(i)"] = "" }
+        self.lines = lines; self.names = names; self.profiles = profiles; self.trailInfo = info
+        var adj = Array(repeating: [(node: Int, edge: Int)](), count: network.nodes.count)
+        var byLine: [String: [Int]] = [:]
+        for (k, e) in network.edges.enumerated() where e.n0 < adj.count && e.n1 < adj.count {
+            adj[e.n0].append((e.n1, k)); adj[e.n1].append((e.n0, k))
+            byLine[e.line, default: []].append(k)
+        }
+        self.adj = adj
+        self.edgesByLine = byLine.mapValues { $0.sorted { network.edges[$0].a0 < network.edges[$1].a0 } }
+        var boxes: [(line: String, minLon: Double, minLat: Double, maxLon: Double, maxLat: Double)] = []
+        for (id, pl) in lines {
+            boxes.append((line: id, minLon: pl.points.map(\.lon).min() ?? 0, minLat: pl.points.map(\.lat).min() ?? 0,
+                          maxLon: pl.points.map(\.lon).max() ?? 0, maxLat: pl.points.map(\.lat).max() ?? 0))
+        }
+        self.boxes = boxes
+    }
+
+    public func name(of line: String) -> String { names[line] ?? "" }
+    public func trail(_ id: String) -> Trail? { trailInfo[id] }
+
+    // MARK: snapping
+
+    /// The nearest point on any trail or link path within `within` metres.
+    public func snap(_ p: LonLat, within: Double = 80) -> NetPoint? {
+        let dLat = within / 111_000, dLon = within / (111_000 * cos(p.lat * .pi / 180))
+        var best: (d: Double, line: String, along: Double, pt: LonLat)?
+        for b in boxes where p.lon >= b.minLon - dLon && p.lon <= b.maxLon + dLon && p.lat >= b.minLat - dLat && p.lat <= b.maxLat + dLat {
+            guard let pl = lines[b.line], edgesByLine[b.line] != nil else { continue }
+            let pr = pl.project(p)
+            // named trails win a near tie with an unnamed link path
+            let d = pr.distanceFromLine + (name(of: b.line).isEmpty ? 5 : 0)
+            if d <= within, d < (best?.d ?? .infinity) { best = (d: d, line: b.line, along: pr.along, pt: pr.point) }
+        }
+        guard let b = best, let ks = edgesByLine[b.line] else { return nil }
+        let k = ks.first { network.edges[$0].a0 <= b.along + 0.01 && b.along <= network.edges[$0].a1 + 0.01 } ?? ks[0]
+        let e = network.edges[k]
+        return NetPoint(edge: k, along: min(max(b.along, e.a0), e.a1), point: b.pt)
+    }
+
+    public func nodePoint(_ n: Int) -> NetPoint? {
+        guard let k = adj[n].first?.edge else { return nil }
+        let e = network.edges[k]
+        return NetPoint(edge: k, along: e.n0 == n ? e.a0 : e.a1, point: network.nodes[n])
+    }
+
+    /// The node a point sits on, if it is at either end of its stretch.
+    public func node(at p: NetPoint, slack: Double = 3) -> Int? {
+        let e = network.edges[p.edge]
+        if abs(p.along - e.a0) <= slack { return e.n0 }
+        if abs(p.along - e.a1) <= slack { return e.n1 }
+        return nil
+    }
+
+    // MARK: shortest paths
+
+    private func fromNode(_ p: RoutePiece) -> Int {
+        let e = network.edges[p.edge]
+        return abs(p.from - e.a0) <= abs(p.from - e.a1) ? e.n0 : e.n1
+    }
+
+    private func piece(_ k: Int, from n: Int) -> RoutePiece {
+        let e = network.edges[k]
+        return e.n0 == n ? RoutePiece(line: e.line, from: e.a0, to: e.a1, edge: k) : RoutePiece(line: e.line, from: e.a1, to: e.a0, edge: k)
+    }
+
+    /// Dijkstra from several start nodes (each with a cost already spent). `extra` scales an edge's cost.
+    private func dijkstra(_ starts: [(node: Int, cost: Double)], maxM: Double = 40_000,
+                          extra: ((Int) -> Double)? = nil) -> (dist: [Int: Double], prev: [Int: (node: Int, edge: Int)]) {
+        var dist: [Int: Double] = [:], prev: [Int: (node: Int, edge: Int)] = [:]
+        var heap = MinHeap()
+        for s in starts where s.cost < (dist[s.node] ?? .infinity) { dist[s.node] = s.cost; heap.push(s.cost, s.node) }
+        while let (d, n) = heap.pop() {
+            if d > (dist[n] ?? .infinity) || d > maxM { continue }
+            for (m, k) in adj[n] {
+                let nd = d + network.edges[k].length * (extra?(k) ?? 1)
+                if nd < (dist[m] ?? .infinity) { dist[m] = nd; prev[m] = (n, k); heap.push(nd, m) }
+            }
+        }
+        return (dist, prev)
+    }
+
+    private func chain(to n: Int, prev: [Int: (node: Int, edge: Int)]) -> [RoutePiece] {
+        var out: [RoutePiece] = [], cur = n, guardCount = 0
+        while let p = prev[cur], guardCount < 100_000 {
+            out.append(piece(p.edge, from: p.node)); cur = p.node; guardCount += 1
+        }
+        return out.reversed()
+    }
+
+    /// The shortest walk along trails from one point to another.
+    public func path(from a: NetPoint, to b: NetPoint, extra: ((Int) -> Double)? = nil) -> [RoutePiece]? {
+        let ea = network.edges[a.edge], eb = network.edges[b.edge]
+        if a.edge == b.edge {
+            return abs(a.along - b.along) < 0.5 ? [] : [RoutePiece(line: ea.line, from: a.along, to: b.along, edge: a.edge)]
+        }
+        let r = dijkstra([(ea.n0, a.along - ea.a0), (ea.n1, ea.a1 - a.along)], extra: extra)
+        let viaN0 = (r.dist[eb.n0] ?? .infinity) + (b.along - eb.a0)
+        let viaN1 = (r.dist[eb.n1] ?? .infinity) + (eb.a1 - b.along)
+        guard min(viaN0, viaN1).isFinite else { return nil }
+        let endNode = viaN0 <= viaN1 ? eb.n0 : eb.n1
+        var pieces = chain(to: endNode, prev: r.prev)
+        let firstNode = pieces.isEmpty ? endNode : fromNode(pieces[0])
+        let lead = firstNode == ea.n0 ? RoutePiece(line: ea.line, from: a.along, to: ea.a0, edge: a.edge)
+                                      : RoutePiece(line: ea.line, from: a.along, to: ea.a1, edge: a.edge)
+        let tail = endNode == eb.n0 ? RoutePiece(line: eb.line, from: eb.a0, to: b.along, edge: b.edge)
+                                    : RoutePiece(line: eb.line, from: eb.a1, to: b.along, edge: b.edge)
+        pieces.insert(lead, at: 0)
+        pieces.append(tail)
+        return pieces.filter { $0.length >= 0.5 }
+    }
+
+    // MARK: building on a route
+
+    /// The trail's own line, cut at its junctions, as route pieces from its start
+    /// (out-and-back trails: just the way out).
+    public func pieces(alongTrail id: String) -> [RoutePiece] {
+        (edgesByLine[id] ?? []).map { k in let e = network.edges[k]; return RoutePiece(line: e.line, from: e.a0, to: e.a1, edge: k) }
+    }
+
+    /// The node at the end of a route, if it ends at a junction or trail end.
+    public func endNode(of pieces: [RoutePiece]) -> Int? {
+        guard let last = pieces.last else { return nil }
+        let e = network.edges[last.edge]
+        if abs(last.to - e.a1) < 1 { return e.n1 }
+        if abs(last.to - e.a0) < 1 { return e.n0 }
+        return nil
+    }
+
+    public func startNode(of pieces: [RoutePiece]) -> Int? {
+        guard let first = pieces.first else { return nil }
+        let e = network.edges[first.edge]
+        if abs(first.from - e.a0) < 1 { return e.n0 }
+        if abs(first.from - e.a1) < 1 { return e.n1 }
+        return nil
+    }
+
+    /// Named trails that leave the end of the route, each followed to its far end (or to where it
+    /// meets the trail again). Unnamed link paths are followed to the named trail they lead to.
+    public func connections(at node: Int, excluding lastEdge: Int?) -> [Connection] {
+        var out: [Connection] = [], seen = Set<String>()
+        for (m, k) in adj[node] where k != lastEdge {
+            var e = network.edges[k]
+            var forward = e.n0 == node
+            var edgeK = k
+            var hops = 0
+            var linkLen = 0.0
+            // follow unnamed links to the trail they join
+            var cur = m
+            while name(of: e.line).isEmpty, hops < 6 {
+                linkLen += e.length
+                guard let next = adj[cur].first(where: { $0.edge != edgeK }) else { break }
+                edgeK = next.edge; e = network.edges[edgeK]; forward = e.n0 == cur; cur = next.node; hops += 1
+            }
+            let nm = name(of: e.line)
+            guard !nm.isEmpty else { continue }
+            let rest = continuation(from: edgeK, forward: forward).reduce(0) { $0 + $1.length }
+            let key = "\(nm)-\(forward)-\(e.line)"
+            if seen.insert(key).inserted {
+                out.append(Connection(name: nm, edge: k, forward: network.edges[k].n0 == node, length: linkLen + rest))
+            }
+        }
+        return out.sorted { $0.name < $1.name }
+    }
+
+    /// Pieces from leaving `node` along edge `k` to the far end of that trail (link paths included up front).
+    public func extend(from node: Int, along k: Int) -> [RoutePiece] {
+        var out: [RoutePiece] = []
+        var cur = node, edgeK = k, hops = 0
+        while name(of: network.edges[edgeK].line).isEmpty, hops < 6 {
+            let p = piece(edgeK, from: cur)
+            out.append(p)
+            cur = network.edges[edgeK].n0 == cur ? network.edges[edgeK].n1 : network.edges[edgeK].n0
+            guard let next = adj[cur].first(where: { $0.edge != edgeK }) else { return out }
+            edgeK = next.edge; hops += 1
+        }
+        let e = network.edges[edgeK]
+        out += continuation(from: edgeK, forward: e.n0 == cur)
+        return out
+    }
+
+    /// The stretch `k` and the rest of its line in that direction.
+    private func continuation(from k: Int, forward: Bool) -> [RoutePiece] {
+        let e = network.edges[k]
+        guard let ks = edgesByLine[e.line], let i = ks.firstIndex(of: k) else { return [] }
+        let run = forward ? Array(ks[i...]) : Array(ks[...i].reversed())
+        return run.map { kk in
+            let x = network.edges[kk]
+            return forward ? RoutePiece(line: x.line, from: x.a0, to: x.a1, edge: kk) : RoutePiece(line: x.line, from: x.a1, to: x.a0, edge: kk)
+        }
+    }
+
+    /// Ways back to the start: the same way, and the shortest way that avoids what was walked if it
+    /// is meaningfully different.
+    public func waysBack(_ pieces: [RoutePiece]) -> [WayBack] {
+        guard let end = endNode(of: pieces), let first = pieces.first else { return [] }
+        let start = NetPoint(edge: first.edge, along: first.from, point: LonLat(0, 0))
+        let endPt = NetPoint(edge: pieces.last!.edge, along: pieces.last!.to, point: LonLat(0, 0))
+        let same = pieces.reversed().map(\.reversed)
+        let walked = Set(pieces.map(\.edge))
+        var out = [WayBack(id: "same", label: "Same way back", pieces: same, length: same.reduce(0) { $0 + $1.length }, names: namesInOrder(same))]
+        for factor in [1.0, 4.0] {
+            guard let p = path(from: endPt, to: start, extra: { walked.contains($0) ? factor : 1 }) else { continue }
+            let len = p.reduce(0) { $0 + $1.length }
+            let overlap = p.filter { walked.contains($0.edge) }.reduce(0) { $0 + $1.length }
+            if overlap > 0.6 * len { continue }
+            if out.contains(where: { Set($0.pieces.map(\.edge)) == Set(p.map(\.edge)) }) { continue }
+            out.append(WayBack(id: label, label: out.count == 1 ? "Different way back" : "Another way back", pieces: p, length: len, names: namesInOrder(p)))
+        }
+        _ = end
+        return out
+    }
+
+    public func namesInOrder(_ pieces: [RoutePiece]) -> [String] {
+        var out: [String] = []
+        for p in pieces { let n = name(of: p.line); if !n.isEmpty && out.last != n && !out.contains(n) { out.append(n) } }
+        return out
+    }
+
+    // MARK: geometry, profile, turns
+
+    public func coords(_ pieces: [RoutePiece]) -> [LonLat] {
+        var out: [LonLat] = []
+        for p in pieces {
+            guard let pl = lines[p.line] else { continue }
+            let seg = pl.slice(from: p.from, to: p.to)
+            out += out.isEmpty ? seg : Array(seg.dropFirst())
+        }
+        return out
+    }
+
+    /// Distance and elevation every ~10 m along the route. Link paths without a profile get
+    /// elevations drawn straight between the trails on either side.
+    public func profile(_ pieces: [RoutePiece]) -> (d: [Double], e: [Double]) {
+        var d: [Double] = [], e: [Double?] = []
+        var base = 0.0
+        for p in pieces {
+            let n = max(1, Int((p.length / 10).rounded(.up)))
+            let prof = profiles[p.line]
+            for i in 0...n where !(i == 0 && !d.isEmpty) {
+                let t = Double(i) / Double(n)
+                let a = p.from + (p.to - p.from) * t
+                d.append(base + p.length * t)
+                if let prof { e.append(Self.interp(prof.d, prof.e, a * prof.scale)) } else { e.append(nil) }
+            }
+            base += p.length
+        }
+        // fill gaps
+        var filled = e.map { $0 ?? .nan }
+        var lastKnown: Int?
+        for i in 0..<filled.count {
+            if !filled[i].isNaN {
+                if let lk = lastKnown, i - lk > 1 {
+                    for j in (lk + 1)..<i { filled[j] = filled[lk] + (filled[i] - filled[lk]) * (d[j] - d[lk]) / max(1e-6, d[i] - d[lk]) }
+                } else if lastKnown == nil, i > 0 {
+                    for j in 0..<i { filled[j] = filled[i] }
+                }
+                lastKnown = i
+            }
+        }
+        if let lk = lastKnown, lk < filled.count - 1 { for j in (lk + 1)..<filled.count { filled[j] = filled[lk] } }
+        if lastKnown == nil { filled = filled.map { _ in 0 } }
+        return (d, filled)
+    }
+
+    static func interp(_ xs: [Double], _ ys: [Double], _ x: Double) -> Double {
+        guard let f = xs.first, let l = xs.last else { return 0 }
+        if x <= f { return ys[0] }
+        if x >= l { return ys[ys.count - 1] }
+        var lo = 0, hi = xs.count - 1
+        while hi - lo > 1 { let m = (lo + hi) / 2; if xs[m] <= x { lo = m } else { hi = m } }
+        let span = xs[hi] - xs[lo]
+        return span == 0 ? ys[lo] : ys[lo] + (ys[hi] - ys[lo]) * (x - xs[lo]) / span
+    }
+
+    /// Turn cues worked out from the stitched route in walking direction: where it moves onto another
+    /// trail (named for the trail you turn onto), where other trails branch off, and where it turns back
+    /// on itself. Lefts and rights come from the walked line, so the same junction reads mirrored when
+    /// walked the other way.
+    public func junctions(_ pieces: [RoutePiece]) -> [Junction] {
+        var out: [Junction] = []
+        var along = 0.0
+        let total = pieces.reduce(0) { $0 + $1.length }
+        for i in 0..<max(0, pieces.count - 1) {
+            let a = pieces[i], b = pieces[i + 1]
+            along += a.length
+            let ea = network.edges[a.edge]
+            var node: Int? = nil
+            if abs(a.to - ea.a1) < 1 { node = ea.n1 } else if abs(a.to - ea.a0) < 1 { node = ea.n0 }
+            if along < 15 || along > total - 15 { continue }
+            if let last = out.last, along - last.along < 25 { continue }
+            if a.line == b.line && a.forward != b.forward {
+                out.append(Junction(along: along, turn: 180, names: "", onto: name(of: b.line), uTurn: true))
+                continue
+            }
+            let next = name(of: b.line)
+            if next.isEmpty { continue }   // onto a link path: the cue comes where it meets a named trail
+            var j = i
+            while j >= 0 && name(of: pieces[j].line).isEmpty { j -= 1 }
+            let cur = j >= 0 ? name(of: pieces[j].line) : ""
+            let others: [String] = node.map { n in
+                Array(Set(adj[n].map { name(of: network.edges[$0.edge].line) }.filter { !$0.isEmpty && $0 != cur && $0 != next })).sorted()
+            } ?? []
+            if cur == next && others.isEmpty { continue }
+            out.append(Junction(along: along, turn: turnAngle(a, b), names: cur != next ? next : others.joined(separator: ", "), onto: next))
+        }
+        return out
+    }
+
+    /// Signed turn in degrees (negative is left) from the last ~15 m of one piece to the first ~15 m of the next.
+    func turnAngle(_ a: RoutePiece, _ b: RoutePiece) -> Double {
+        guard let pa = lines[a.line], let pb = lines[b.line] else { return 0 }
+        let p0 = pa.point(at: a.to - (a.forward ? 1 : -1) * min(15, a.length))
+        let p1 = pa.point(at: a.to)
+        let p2 = pb.point(at: b.from + (b.forward ? 1 : -1) * min(15, b.length))
+        var d = Self.bearing(p1, p2) - Self.bearing(p0, p1)
+        while d > 180 { d -= 360 }
+        while d <= -180 { d += 360 }
+        return d.rounded()
+    }
+
+    static func bearing(_ a: LonLat, _ b: LonLat) -> Double {
+        let dx = (b.lon - a.lon) * cos(a.lat * .pi / 180), dy = b.lat - a.lat
+        return atan2(dx, dy) * 180 / .pi
+    }
+
+    // MARK: making a trail record
+
+    /// "Soldier Pass to Brins Mesa Loop": named trails in walking order with at least 10% of the
+    /// distance, at most three, "Trail" dropped.
+    public func suggestedName(_ pieces: [RoutePiece]) -> String {
+        var share: [String: Double] = [:], order: [String] = []
+        let total = pieces.reduce(0) { $0 + $1.length }
+        for p in pieces {
+            let n = name(of: p.line); guard !n.isEmpty else { continue }
+            share[n, default: 0] += p.length
+            if !order.contains(n) { order.append(n) }
+        }
+        let keep = order.filter { (share[$0] ?? 0) >= 0.1 * total }.prefix(3)
+        let short = keep.map { $0.replacingOccurrences(of: " Trail", with: "").replacingOccurrences(of: " trail", with: "") }
+        let c = coords(pieces)
+        let closes = c.count > 1 && Geo.distance(c[0], c[c.count - 1]) <= max(60, 0.02 * total)
+        let retraced = closes && isOutAndBack(pieces)
+        let base = short.isEmpty ? "My route" : short.joined(separator: " to ")
+        if retraced { return base + " Out and Back" }
+        return closes ? base + " Loop" : base
+    }
+
+    /// True when the second half of the route retraces the first.
+    public func isOutAndBack(_ pieces: [RoutePiece]) -> Bool {
+        let edges = pieces.map(\.edge)
+        return edges.count >= 2 && edges == edges.reversed()
+    }
+
+    public func makeTrail(_ pieces: [RoutePiece], name: String, id: String) -> Trail? {
+        let c = coords(pieces)
+        guard c.count > 1 else { return nil }
+        let (d, e) = profile(pieces)
+        let length = pieces.reduce(0) { $0 + $1.length }
+        let (gain, loss) = TrailStats.gainLoss(e)
+        let step = max(1, d.count / 300)
+        var prof = stride(from: 0, to: d.count, by: step).map { ProfilePoint(distance: d[$0], elevation: e[$0]) }
+        if let ld = d.last, prof.last?.distance != ld { prof.append(ProfilePoint(distance: ld, elevation: e.last ?? 0)) }
+        let firstTrail = pieces.compactMap { trailInfo[$0.line] }.first
+        let lons = c.map(\.lon), lats = c.map(\.lat)
+        return Trail(id: id, name: name, subtitle: nil, source: "custom", parkId: firstTrail?.parkId, parkName: firstTrail?.parkName,
+                     areas: firstTrail?.areas ?? [], locality: firstTrail?.locality, start: c[0], routeKind: "custom",
+                     lengthM: length, oneWayM: length, gainM: gain, lossM: loss,
+                     difficulty: TrailStats.difficulty(gainM: gain, lengthM: length, dists: d, eles: e),
+                     minutes: Int(TrailStats.toblerMinutes(d, e).rounded()), routeType: .loop,
+                     maxEleM: e.max() ?? 0, minEleM: e.min() ?? 0, startEleM: e.first ?? 0,
+                     coords: c, display: [c], profile: prof,
+                     bbox: [lons.min() ?? 0, lats.min() ?? 0, lons.max() ?? 0, lats.max() ?? 0], downloadBytes: nil,
+                     junctions: junctions(pieces), aka: nil, city: firstTrail?.city, state: firstTrail?.state,
+                     combo: nil, pieces: pieces)
+    }
+}
+
+// MARK: - Drawing
+
+/// A route being drawn on the map: each tap snaps to the nearest trail and the route follows trails
+/// from the previous tap.
+public struct RouteDraft: Sendable {
+    public private(set) var taps: [NetPoint] = []
+    public private(set) var legs: [[RoutePiece]] = []
+    public init() {}
+
+    public var pieces: [RoutePiece] { legs.flatMap { $0 } }
+    public var length: Double { pieces.reduce(0) { $0 + $1.length } }
+
+    public enum AddResult: Equatable, Sendable { case started, added(retraced: Bool), ignoredWobble, notNearTrail, noPath }
+
+    /// A tap that would only nudge back along the last stretch by less than `wobble` metres is ignored,
+    /// so an unsteady finger doesn't turn the route around.
+    public mutating func add(_ p: LonLat, using b: RouteBuilder, wobble: Double = 30) -> AddResult {
+        guard let s = b.snap(p) else { return .notNearTrail }
+        guard let last = taps.last else { taps = [s]; legs = []; return .started }
+        guard let leg = b.path(from: last, to: s) else { return .noPath }
+        if leg.isEmpty { return .ignoredWobble }
+        let legLen = leg.reduce(0) { $0 + $1.length }
+        var retraced = false
+        if let prev = legs.last?.last, let first = leg.first, prev.line == first.line, prev.forward != first.forward {
+            if legLen < wobble && leg.count == 1 { return .ignoredWobble }
+            retraced = first.length >= wobble || legLen >= wobble
+        }
+        taps.append(s)
+        legs.append(leg)
+        return .added(retraced: retraced)
+    }
+
+    public mutating func undo() {
+        guard !taps.isEmpty else { return }
+        taps.removeLast()
+        if !legs.isEmpty { legs.removeLast() }
+    }
+
+    /// Append pieces made elsewhere (Extend this hike, a way back).
+    public mutating func append(_ more: [RoutePiece], endingAt end: NetPoint) {
+        guard !more.isEmpty else { return }
+        legs.append(more)
+        taps.append(end)
+    }
+
+    public mutating func start(at p: NetPoint) { taps = [p]; legs = [] }
+}
+
+// MARK: - helpers
+
+extension Polyline {
+    /// Points from one along-distance to another (reversed when to < from), ends interpolated.
+    public func slice(from a: Double, to b: Double) -> [LonLat] {
+        let lo = max(0, min(a, b)), hi = min(length, max(a, b))
+        var out = [point(at: lo)]
+        for (i, c) in cumulative.enumerated() where c > lo && c < hi { out.append(points[i]) }
+        out.append(point(at: hi))
+        return a <= b ? out : out.reversed()
+    }
+}
+
+struct MinHeap {
+    private var items: [(Double, Int)] = []
+    mutating func push(_ k: Double, _ v: Int) {
+        items.append((k, v))
+        var i = items.count - 1
+        while i > 0 { let p = (i - 1) / 2; if items[p].0 <= items[i].0 { break }; items.swapAt(p, i); i = p }
+    }
+    mutating func pop() -> (Double, Int)? {
+        guard !items.isEmpty else { return nil }
+        let top = items[0]
+        let last = items.removeLast()
+        if !items.isEmpty {
+            items[0] = last
+            var i = 0
+            while true {
+                let l = 2 * i + 1, r = l + 1
+                var m = i
+                if l < items.count && items[l].0 < items[m].0 { m = l }
+                if r < items.count && items[r].0 < items[m].0 { m = r }
+                if m == i { break }
+                items.swapAt(m, i); i = m
+            }
+        }
+        return top
+    }
+}
