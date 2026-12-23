@@ -244,7 +244,7 @@ final class DataStore: ObservableObject {
             let d = (try? u.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
             return u.path + "|\(d.timeIntervalSince1970)"
         }
-        var out: [(URL, Bool, String)] = []
+        var out: [(url: URL, deflated: Bool, key: String)] = []
         for u in files where u.lastPathComponent.hasPrefix("region-") && u.pathExtension == "json" { out.append((u, false, key(u))) }
         if out.isEmpty, let shipped = Bundle.main.urls(forResourcesWithExtension: "json", subdirectory: nil) {
             for u in shipped where u.lastPathComponent.hasPrefix("region-") { out.append((u, false, key(u))) }
