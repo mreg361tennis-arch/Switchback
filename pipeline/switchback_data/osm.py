@@ -44,6 +44,8 @@ class OsmData:
     debug_named: List[list] = field(default_factory=list)
     # every street and road, for the scenic score's "near streets" part (never listed or routed on)
     streets: List[List[Coord]] = field(default_factory=list)
+    # named creeks and rivers, for "Along Oak Creek"
+    streams: List[Tuple[str, List[Coord]]] = field(default_factory=list)
 
 
 WATER_KINDS = {"pond", "pool", "lake", "reservoir", "basin", "lagoon", "stream_pool", "rock_pool", "tinaja"}
@@ -56,7 +58,7 @@ def landmark_kind(t) -> Optional[str]:
     if t.get("tourism") == "viewpoint":
         return "viewpoint"
     nat = t.get("natural")
-    if nat == "peak" and name:
+    if nat in ("peak", "volcano") and name:
         return "peak"
     if nat == "spring":
         return "spring"
@@ -190,6 +192,8 @@ class _Main(osmium.SimpleHandler):
         routes = self.way_routes.get(w.id, [])
         if t.get("highway") in ROADS_FOR_SCENERY:
             self.data.streets.append(coords[::2] + ([coords[-1]] if len(coords) % 2 == 0 else []))
+        if t.get("waterway") in ("river", "stream") and t.get("name") and t.get("intermittent") != "yes":
+            self.data.streams.append((t.get("name"), coords))
         if t.get("name") and (any(t.get(k) for k in DEBUG_KEYS[:8]) or t.get("highway") in TRAIL_HIGHWAYS):
             xs, ys = zip(*coords)
             self.data.debug_named.append(["w", t.get("name"), round(sum(xs) / len(xs), 6), round(sum(ys) / len(ys), 6),

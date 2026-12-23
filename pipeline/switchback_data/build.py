@@ -13,6 +13,8 @@ import math
 import os
 import sys
 import time
+
+from . import geo as geo
 import re
 from collections import Counter
 
@@ -210,11 +212,13 @@ def main(argv=None):
     log(f"landmarks on side trails added to the trails they leave from: {extras.add_side_landmarks(trails, net, od.landmarks)}")
     t0 = time.time()
     grid = scenic.Grid(TerrainSampler, os.path.join(args.cache, "terrain12"), bbox)
-    scenic.score_all(trails, grid, od.streets, log=log)
+    scenic.score_all(trails, grid, od.streets, log=log, streams=od.streams)
     trails = trim_loops(trails, log)
     log(f"scenic scoring took {time.time() - t0:.0f} s")
     ranked = sorted(trails, key=lambda t: -t["scenic"]["score"])
-    for label, test in (("Sedona", lambda t: (t.get("city") or "") == "Sedona"), ("Flagstaff", lambda t: (t.get("city") or "") == "Flagstaff")):
+    def near(lon, lat, km):
+        return lambda t: geo.haversine_m(t["start"], (lon, lat)) < km * 1000
+    for label, test in (("Sedona", near(-111.7610, 34.8697, 15)), ("Flagstaff", near(-111.6513, 35.1983, 25))):
         top = [t for t in ranked if test(t)][:20]
         log(f"most scenic, {label}: " + " | ".join(f"{t['name']} ({t['length_m'] / 1609.344:.1f} mi, {t['scenic']['score']:.0f}: "
                                                    f"{'; '.join(t['scenic']['reasons'])})" for t in top))

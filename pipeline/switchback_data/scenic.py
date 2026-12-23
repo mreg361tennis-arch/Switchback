@@ -14,7 +14,11 @@ landmarks Named sights on or just off the route, weighted by kind (arch, waterfa
           collecting.
 built     Share of the route within 120 m of a street or road: subtracted, so city loops drop.
 
-score = 100 x (0.6 views + 0.4 landmarks) x (1 - 0.6 built). Only the reasons are shown in the app
+canyon    Walls rising on both sides within 600 m (the lower of each opposite pair of sight lines, best pair):
+          a canyon floor sees little far terrain but is scenery in itself, so views = max(open views, 0.9 x canyon).
+water     Share of the route within 60 m of a named, year-round creek or river: adds to landmarks ("Along Oak Creek").
+length    A stub is part of a hike, not one: x (0.6 + 0.4 x min(1, miles / 2)).
+score = 100 x (0.6 views + 0.4 landmarks) x (1 - 0.6 built) x length. Only the reasons are shown in the app
 ("Wide views · Passes Seven Sacred Pools"), never the number: it is a ranking aid, not a rating.
 """
 from __future__ import annotations
@@ -71,10 +75,14 @@ class Grid:
         return self.z[py, px]
 
 
-def view_scores(grid: Grid, pts: np.ndarray) -> np.ndarray:
-    """0..1 view score for each [lon, lat] point."""
+WALL_M = 600.0
+WALL_FULL_M = 150.0
+
+
+def view_scores(grid: Grid, pts: np.ndarray):
+    """(0..1 view score, 0..1 canyon score) for each [lon, lat] point."""
     if len(pts) == 0:
-        return np.zeros(0)
+        return np.zeros(0), np.zeros(0)
     lat0 = float(np.mean(pts[:, 1]))
     kx, ky = 111_320 * math.cos(math.radians(lat0)), 110_540.0
     dists = np.arange(RAY_STEP_M, RAY_M + 1, RAY_STEP_M)                       # (D,)
@@ -82,6 +90,9 @@ def view_scores(grid: Grid, pts: np.ndarray) -> np.ndarray:
     dx = np.sin(az)[:, None] * dists[None, :] / kx                             # (A, D) degrees
     dy = np.cos(az)[:, None] * dists[None, :] / ky
     out = np.zeros(len(pts))
+    canyon = np.zeros(len(pts))
+    wall_d = dists <= WALL_M
+    half = AZIMUTHS // 2
     zone_w = np.where(dists <= NEAR_M, 0.64 / (dists <= NEAR_M).sum(), 0.36 / (dists > NEAR_M).sum())
     for i0 in range(0, len(pts), 2000):
         P = pts[i0:i0 + 2000]
@@ -96,7 +107,10 @@ def view_scores(grid: Grid, pts: np.ndarray) -> np.ndarray:
         zs = np.where(seen, z, np.nan)
         relief = np.nanstd(zs.reshape(len(P), -1), axis=1)                      # variety of what is seen, m
         out[i0:i0 + len(P)] = np.clip(0.55 * np.clip(frac / 0.35, 0, 1) + 0.45 * np.clip(relief / 180.0, 0, 1), 0, 1)
-    return out
+        rise = (z[:, :, wall_d].max(axis=2) - z0[:, None])                      # (N, A) highest wall each way
+        pair = np.minimum(rise[:, :half], rise[:, half:])                       # both sides of a line
+        canyon[i0:i0 + len(P)] = np.clip(pair.max(axis=1) / WALL_FULL_M, 0, 1)
+    return out, canyon
 
 
 def landmark_score(marks: Sequence[list], length_m: float) -> float:
@@ -106,7 +120,8 @@ def landmark_score(marks: Sequence[list], length_m: float) -> float:
     return min(1.0, total / (4.0 * (1 + 0.12 * miles)))
 
 
-def score_all(trails: List[dict], grid: Grid, streets: Sequence[List[Coord]], log=print) -> None:
+def score_all(trails: List[dict], grid: Grid, streets: Sequence[List[Coord]], log=print,
+              streams: Sequence[Tuple[str, List[Coord]]] = ()) -> None:
     """Adds t["scenic"] = {"score": 0..100, "reasons": [...]} to every trail and loop."""
     # sample points, shared through a 100 m cache key so loops reuse their trails' points
     keys: Dict[Tuple[int, int], int] = {}
@@ -124,7 +139,15 @@ def score_all(trails: List[dict], grid: Grid, streets: Sequence[List[Coord]], lo
                 keys[k] = len(pts); pts.append((lon, lat))
             idx.append(keys[k])
         per_trail.append(idx)
-    views = view_scores(grid, np.array(pts, dtype=np.float64))
+    views, canyon = view_scores(grid, np.array(pts, dtype=np.float64))
+    # named creeks: which points are within 60 m of one, and its name
+    stream_name = [None] * len(pts)
+    sl = [(n, shapely.LineString(c)) for n, c in streams if len(c) > 1]
+    if sl:
+        stree = STRtree([g for _, g in sl])
+        hit = stree.query(shapely.points(np.array(pts)), predicate="dwithin", distance=60.0 / 100_000.0)
+        for pi, gi in zip(hit[0], hit[1]):
+            stream_name[pi] = sl[gi][0]
     # roads and houses: share of each route's points within 120 m of a street
     near_street = np.zeros(len(pts), dtype=bool)
     if streets:
@@ -137,12 +160,21 @@ def score_all(trails: List[dict], grid: Grid, streets: Sequence[List[Coord]], lo
     for t, idx in zip(trails, per_trail):
         if not idx:
             t["scenic"] = {"score": 0, "reasons": []}; continue
-        v = float(np.mean(views[idx]))
-        lm = landmark_score(t.get("landmarks") or [], t.get("length_m", line_length_m(t["coords"])))
+        v_open = float(np.mean(views[idx]))
+        cy = float(np.mean(canyon[idx]))
+        v = max(v_open, 0.9 * cy)
+        length_m = t.get("length_m", line_length_m(t["coords"]))
+        lm = landmark_score(t.get("landmarks") or [], length_m)
+        names = [stream_name[i] for i in idx if stream_name[i]]
+        water = len(names) / len(idx)
+        if water >= 0.25:
+            lm = min(1.0, lm + 0.35 * min(1.0, water / 0.5))
         built = float(np.mean(near_street[idx]))
-        sc = 100.0 * (0.6 * v + 0.4 * lm) * (1 - 0.6 * built)
-        t["scenic"] = {"score": round(sc, 1), "_v": v, "_lm": lm, "_built": built}
-        vals.append(v)
+        miles = length_m / 1609.344
+        sc = 100.0 * (0.6 * v + 0.4 * lm) * (1 - 0.6 * built) * (0.6 + 0.4 * min(1.0, miles / 2.0))
+        creek = max(set(names), key=names.count) if water >= 0.25 else None
+        t["scenic"] = {"score": round(sc, 1), "_v": v_open, "_cy": cy, "_lm": lm, "_built": built, "_creek": creek}
+        vals.append(v_open)
     hi = float(np.percentile(vals, 75)) if vals else 1.0
     mid = float(np.percentile(vals, 45)) if vals else 1.0
     for t in trails:
@@ -152,8 +184,12 @@ def score_all(trails: List[dict], grid: Grid, streets: Sequence[List[Coord]], lo
         reasons = []
         if s["_v"] >= hi:
             reasons.append("Wide views")
+        elif s["_cy"] >= 0.6:
+            reasons.append("Canyon walls")
         elif s["_v"] >= mid:
             reasons.append("Some views")
+        if s["_creek"]:
+            reasons.append("Along " + s["_creek"])
         named = sorted((m for m in (t.get("landmarks") or []) if m[2]),
                        key=lambda m: -KIND_WEIGHT.get(m[1], 0.5))
         if named:
