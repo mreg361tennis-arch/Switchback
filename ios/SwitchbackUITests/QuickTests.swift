@@ -48,7 +48,7 @@ final class AllTrailsLookupTests: XCTestCase {
                 sleep(1)
             }
             sleep(2)
-            print("QUICK alltrails \(q): page=\(load.value as? String ?? "-") | \(notFound.exists ? notFound.label : "found")")
+            print("QUICK alltrails \(q): page=\(load.exists ? (load.value as? String ?? "-") : "-") | \(notFound.exists ? notFound.label : "found")")
             let s = XCTAttachment(screenshot: app.screenshot()); s.name = "05-alltrails-\(q)"; s.lifetime = .keepAlways; add(s)
         }
     }

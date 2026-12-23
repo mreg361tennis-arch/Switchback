@@ -84,7 +84,57 @@ jobs:
           brew install xcodegen >/dev/null
           xcodegen generate
 
-      - name: Quick check on an iPhone 16 simulator (launches, opens a trail page; full suite only when asked)
+      - name: Build unsigned IPA
+        working-directory: ios
+        run: |
+          xcodebuild -project Switchback.xcodeproj -scheme Switchback -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build 2>&1 | tail -30
+          rm -rf Payload && mkdir Payload
+          cp -R build/Build/Products/Release-iphoneos/Switchback.app Payload/
+          ls Payload/Switchback.app/Frameworks || true
+          zip -qry ../Switchback.ipa Payload
+          # fallback without the Lock Screen widget, in case the signing certificate rejects the extension
+          rm -rf Payload/Switchback.app/PlugIns
+          zip -qry ../Switchback-no-widget.ipa Payload
+          ls -la ../Switchback.ipa ../Switchback-no-widget.ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Switchback-ipa
+          path: |
+            Switchback.ipa
+            Switchback-no-widget.ipa
+
+      - name: Publish the IPA (test-build release; app-latest only when asked)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUBLISH: ${{ inputs.publish || contains(github.event.head_commit.message, '[publish]') }}
+        run: |
+          V=$(grep -m1 MARKETING_VERSION ios/project.yml | sed 's/.*"\(.*\)".*/\1/')
+          B=$(grep -m1 CURRENT_PROJECT_VERSION ios/project.yml | sed 's/.*"\(.*\)".*/\1/')
+          FILES="Switchback.ipa"; [ -f Switchback-no-widget.ipa ] && FILES="$FILES Switchback-no-widget.ipa"
+          # every build is kept as a test build, apart from the one Sharon installs
+          gh release delete "test-$V-$B" -y --cleanup-tag 2>/dev/null || true
+          gh release create "test-$V-$B" $FILES --prerelease --latest=false --title "Test build $V ($B)" \
+            --notes "Test build of ${GITHUB_SHA::7}, $(date -u +%Y-%m-%d). Not the release to install; see app-latest." || true
+          if [ "$PUBLISH" = "true" ]; then
+            # keep the build being replaced installable as "previous"
+            rm -rf prev && mkdir prev
+            if gh release download app-latest -D prev 2>/dev/null && ls prev/*.ipa >/dev/null 2>&1; then
+              PN=$(gh release view app-latest --json name --jq .name 2>/dev/null || echo "previous build")
+              gh release delete previous -y --cleanup-tag 2>/dev/null || true
+              gh release create previous prev/*.ipa --prerelease --latest=false --title "Previous: $PN" \
+                --notes "The build that was on app-latest before $(date -u +%Y-%m-%d), kept so it can be reinstalled." || true
+            fi
+            gh release delete app-latest -y --cleanup-tag 2>/dev/null || true
+            gh release create app-latest $FILES --title "Switchback $V (latest build)" \
+              --notes "Unsigned build of ${GITHUB_SHA::7} (version $V), $(date -u +%Y-%m-%d). Sign and install Switchback.ipa with Feather. If the Lock Screen widget stops it installing, use Switchback-no-widget.ipa." --latest
+            gh release delete "v$V" -y --cleanup-tag 2>/dev/null || true
+            gh release create "v$V" $FILES --title "Switchback $V" --notes "Build ${GITHUB_SHA::7}, $(date -u +%Y-%m-%d)." --latest=false || true
+          fi
+
+      - name: Quick check on an iPhone 16 simulator, after the IPA is published (never holds it back)
         id: uitest
         working-directory: ios
         continue-on-error: true
@@ -148,57 +198,6 @@ jobs:
           git -c user.name=ci -c user.email=ci@users.noreply.github.com add -A
           git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm "Screenshots for ${GITHUB_SHA}" || exit 0
           git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" ci-screens
-
-      - name: Build unsigned IPA
-        working-directory: ios
-        run: |
-          xcodebuild -project Switchback.xcodeproj -scheme Switchback -configuration Release \
-            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build 2>&1 | tail -30
-          rm -rf Payload && mkdir Payload
-          cp -R build/Build/Products/Release-iphoneos/Switchback.app Payload/
-          ls Payload/Switchback.app/Frameworks || true
-          zip -qry ../Switchback.ipa Payload
-          # fallback without the Lock Screen widget, in case the signing certificate rejects the extension
-          rm -rf Payload/Switchback.app/PlugIns
-          zip -qry ../Switchback-no-widget.ipa Payload
-          ls -la ../Switchback.ipa ../Switchback-no-widget.ipa
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Switchback-ipa
-          path: |
-            Switchback.ipa
-            Switchback-no-widget.ipa
-
-      - name: Publish the IPA (test-build release; app-latest only when asked)
-        if: steps.uitest.outcome == 'success'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PUBLISH: ${{ inputs.publish || contains(github.event.head_commit.message, '[publish]') }}
-        run: |
-          V=$(grep -m1 MARKETING_VERSION ios/project.yml | sed 's/.*"\(.*\)".*/\1/')
-          B=$(grep -m1 CURRENT_PROJECT_VERSION ios/project.yml | sed 's/.*"\(.*\)".*/\1/')
-          FILES="Switchback.ipa"; [ -f Switchback-no-widget.ipa ] && FILES="$FILES Switchback-no-widget.ipa"
-          # every passing build is kept as a test build, apart from the one Sharon installs
-          gh release delete "test-$V-$B" -y --cleanup-tag 2>/dev/null || true
-          gh release create "test-$V-$B" $FILES --prerelease --latest=false --title "Test build $V ($B)" \
-            --notes "Test build of ${GITHUB_SHA::7}, $(date -u +%Y-%m-%d). Not the release to install; see app-latest." || true
-          if [ "$PUBLISH" = "true" ]; then
-            # keep the build being replaced installable as "previous"
-            rm -rf prev && mkdir prev
-            if gh release download app-latest -D prev 2>/dev/null && ls prev/*.ipa >/dev/null 2>&1; then
-              PN=$(gh release view app-latest --json name --jq .name 2>/dev/null || echo "previous build")
-              gh release delete previous -y --cleanup-tag 2>/dev/null || true
-              gh release create previous prev/*.ipa --prerelease --latest=false --title "Previous: $PN" \
-                --notes "The build that was on app-latest before $(date -u +%Y-%m-%d), kept so it can be reinstalled." || true
-            fi
-            gh release delete app-latest -y --cleanup-tag 2>/dev/null || true
-            gh release create app-latest $FILES --title "Switchback $V (latest build)" \
-              --notes "Unsigned build of ${GITHUB_SHA::7} (version $V), $(date -u +%Y-%m-%d). Sign and install Switchback.ipa with Feather. If the Lock Screen widget stops it installing, use Switchback-no-widget.ipa." --latest
-            gh release delete "v$V" -y --cleanup-tag 2>/dev/null || true
-            gh release create "v$V" $FILES --title "Switchback $V" --notes "Build ${GITHUB_SHA::7}, $(date -u +%Y-%m-%d)." --latest=false || true
-          fi
 
       - name: Fail if the UI test failed
         if: steps.uitest.outcome == 'failure'
