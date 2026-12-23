@@ -26,6 +26,8 @@ jobs:
         shell: bash
     env:
       SITE_URL: https://mreg361tennis-arch.github.io/Switchback
+      # a commit that means to drop entries (like roads leaving the trail list) says [allow-shrink]
+      ALLOW_SHRINK: ${{ contains(github.event.head_commit.message, '[allow-shrink]') && '1' || '' }}
     steps:
       - uses: actions/checkout@v4
 
