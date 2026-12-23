@@ -5,6 +5,7 @@ import PhotosUI
 import Security
 import SwiftUI
 import SwitchbackCore
+import UniformTypeIdentifiers
 import WebKit
 
 // MARK: - key storage
@@ -793,6 +794,9 @@ struct SettingsView: View {
     @AppStorage("permissionsRowHidden") private var permissionsRowHidden = false
     @State private var locationAlways = true
     @State private var notificationsOn = true
+    @State private var backupURL: URL?
+    @State private var backupNote: String?
+    @State private var pickingBackup = false
 
     var body: some View {
         Form {
@@ -810,6 +814,25 @@ struct SettingsView: View {
                     Button("Hide this", role: .cancel) { permissionsRowHidden = true }.font(.footnote)
                 } footer: {
                     Text("Always lets a hike keep recording and warn you off-trail with the screen off; notifications carry those warnings and the sunset alert. Hiking works with location while using the app.")
+                }
+            }
+            Section {
+                Button { do { backupURL = try store.makeBackup() } catch { backupNote = "Couldn't make the backup: \(error.localizedDescription)" } } label: {
+                    Label("Make a backup", systemImage: "externaldrive.badge.plus")
+                }
+                .accessibilityIdentifier("makeBackup")
+                if let u = backupURL {
+                    ShareLink(item: u) { Label("Save or send the backup file", systemImage: "square.and.arrow.up") }
+                }
+                Button { pickingBackup = true } label: { Label("Restore from a backup", systemImage: "arrow.counterclockwise") }
+                if let n = backupNote { Text(n).font(.footnote).foregroundStyle(.secondary) }
+            } header: { Text("Backup") } footer: {
+                Text("One file with your hikes, reviews and their photos, routes, pins, saved trails and settings. Restoring adds what's missing and changes nothing already here. Your OpenRouter and NPS keys stay in the Keychain and aren't in it.")
+            }
+            .fileImporter(isPresented: $pickingBackup, allowedContentTypes: [.json]) { r in
+                switch r {
+                case .success(let u): do { backupNote = try store.restore(from: u) } catch { backupNote = "That file couldn't be read as a Switchback backup." }
+                case .failure: break
                 }
             }
             Section {

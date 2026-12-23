@@ -152,7 +152,11 @@ public struct NavigationEngine: Sendable {
         // back to it after a detour further along, puts you where you are, not where the walk began.
         let global = route.project(fix.coord)
         if !started {
-            if global.distanceFromLine < offRouteMeters * 2 { along = global.along; started = true }
+            // the first fix: on a loop or an out-and-back the start and the finish are the same place, so take
+            // the earliest point on the route that is about as close as the nearest one (never the finish)
+            let early = route.project(fix.coord, near: 0, window: route.length / 2)
+            let pick = early.distanceFromLine <= global.distanceFromLine + 15 ? early : global
+            if pick.distanceFromLine < offRouteMeters * 2 { along = pick.along; started = true }
         } else {
             var proj = route.project(fix.coord, near: along, window: 500)
             if proj.distanceFromLine > 60, global.distanceFromLine < 30, global.along > along - 200 { proj = global }

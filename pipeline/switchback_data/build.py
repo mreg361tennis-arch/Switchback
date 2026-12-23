@@ -25,7 +25,7 @@ from shapely.geometry import LineString, Point, mapping
 from shapely.ops import unary_union
 
 from . import osm as osm_mod
-from . import sources, tiles, trails as trails_mod
+from . import keep_ids, sources, tiles, trails as trails_mod
 from .elevation import TerrainSampler
 from .geo import haversine_m, line_length_m, simplify_m
 from .validate import validate
@@ -378,6 +378,17 @@ def main(argv=None):
             log(f"via: {v['name']}: {v['length_m'] / 1609.344:.2f} mi, gain {v['gain_m'] * 3.28084:.0f} ft, from {v['start']} "
                 f"({v['subtitle']}), parts {v['combo']['parts']}, ends {v['coords'][-1]}{', ' + v['wet_crossing'] if v.get('wet_crossing') else ''}")
     trails = trails + loops + via_recs
+    # the same hike keeps its published id, so saved loops, reviews and hikes on the phone still find it
+    try:
+        prev_pub = keep_ids.published_bundle(region["id"])
+    except Exception as e:
+        if not os.environ.get("ALLOW_ID_CHANGE"):
+            log(f"STOP: the published data couldn't be read to keep ids the same ({e}); saved loops on the phone "
+                "would lose their hikes. Set ALLOW_ID_CHANGE=1 to publish anyway.")
+            sys.exit(3)
+        prev_pub = None
+    if prev_pub:
+        keep_ids.apply(trails, prev_pub[0], aliases, network_out=network_out, old_aliases=prev_pub[1], log=log)
     extras.add_landmarks(trails, od.landmarks)
     extras.add_parking(trails, od.public_parking)
     extras.add_good_to_know(trails, od.way_info, od.facilities, log=log)

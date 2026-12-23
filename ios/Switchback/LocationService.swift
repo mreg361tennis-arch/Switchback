@@ -127,7 +127,10 @@ final class HikeSession: NSObject, ObservableObject, CLLocationManagerDelegate {
     }
 
     /// The Always prompt took the screen (the app went inactive) and is now answered (active again).
-    func appWillResignActive() { if waitingForAlways { alwaysPromptShown = true } }
+    func appWillResignActive() {
+        if waitingForAlways { alwaysPromptShown = true }
+        saveCheckpoint()
+    }
     func appDidBecomeActive() {
         if waitingForAlways, alwaysPromptShown {
             waitingForAlways = false
@@ -157,6 +160,8 @@ final class HikeSession: NSObject, ObservableObject, CLLocationManagerDelegate {
         UIDevice.current.isBatteryMonitoringEnabled = true
         batteryStart = UIDevice.current.batteryLevel >= 0 ? UIDevice.current.batteryLevel : nil
         startDate = Date()
+        checkpointId = UUID()
+        lastCheckpoint = Date.distantPast
         state = .running
         live.start(trailName: trail?.name ?? "Hike", startDate: startDate!, state: activityState())
         liveActivityOn = live.isRunning
@@ -174,6 +179,7 @@ final class HikeSession: NSObject, ObservableObject, CLLocationManagerDelegate {
     }
 
     func pause() {
+        saveCheckpoint()
         state = .paused; manager.stopUpdatingLocation(); altimeter.stopRelativeAltitudeUpdates(); simFeed?.invalidate()
         live.update(activityState())
     }
@@ -305,7 +311,22 @@ final class HikeSession: NSObject, ObservableObject, CLLocationManagerDelegate {
     }
 
     /// Ends the hike and returns what was recorded.
+    private var lastCheckpoint = Date.distantPast
+    private var checkpointId = UUID()
+
+    /// The hike so far, saved to disk (see HikeCheckpoint); also called when the app goes to the background.
+    func saveCheckpoint() {
+        lastCheckpoint = Date()
+        guard state != .idle, let s = startDate, recorder.path.count > 1 else { return }
+        let e = usingBarometer ? elevation : gpsElevation
+        HikeCheckpoint.save(RecordedHike(id: checkpointId, trailId: trail?.id, name: trail?.name ?? "Hike", start: s, end: Date(),
+                                         distanceM: recorder.distance, movingSeconds: recorder.movingSeconds,
+                                         gainM: e.gain, lossM: e.loss, path: recorder.path, offRouteAlerts: offRouteAlerts,
+                                         batteryStart: batteryStart, batteryEnd: nil))
+    }
+
     func finish() -> RecordedHike? {
+        HikeCheckpoint.clear()
         simFeed?.invalidate(); simFeed = nil
         manager.stopUpdatingLocation()
         manager.allowsBackgroundLocationUpdates = false
@@ -314,7 +335,7 @@ final class HikeSession: NSObject, ObservableObject, CLLocationManagerDelegate {
         defer { state = .idle; trail = nil; engine = nil; startDate = nil; cues = [] }
         guard let s = startDate, recorder.path.count > 1 else { return nil }
         let e = usingBarometer ? elevation : gpsElevation
-        return RecordedHike(id: UUID(), trailId: trail?.id, name: trail?.name ?? "Hike", start: s, end: Date(),
+        return RecordedHike(id: checkpointId, trailId: trail?.id, name: trail?.name ?? "Hike", start: s, end: Date(),
                             distanceM: recorder.distance, movingSeconds: recorder.movingSeconds,
                             gainM: e.gain, lossM: e.loss, path: recorder.path, offRouteAlerts: offRouteAlerts,
                             batteryStart: batteryStart, batteryEnd: UIDevice.current.batteryLevel >= 0 ? UIDevice.current.batteryLevel : nil)
@@ -390,8 +411,9 @@ final class HikeSession: NSObject, ObservableObject, CLLocationManagerDelegate {
             if e.status == .onRoute { detourMuted = false }   // back on the trail: the next detour alerts again
             if wentOff, offRouteAlertsOn, !detourMuted { alertOffRoute(distance: e.distanceFromTrail) }
             announceCue()
-            checkSunset()
         }
+        checkSunset()      // with no trail picked too: "as long to get back as you've been out"
+        if Date().timeIntervalSince(lastCheckpoint) > 20 { saveCheckpoint() }
         live.update(activityState())
         let miles = recorder.distance / Units.metersPerMile
         if voiceEnabled, miles >= nextMileAnnounce {

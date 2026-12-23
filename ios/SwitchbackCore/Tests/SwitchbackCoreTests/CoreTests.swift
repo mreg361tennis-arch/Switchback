@@ -529,3 +529,19 @@ final class AllTrailsFiguresTests: XCTestCase {
         XCTAssertNil(AllTrailsFigures.read("A lovely hike with great views. Moderate effort."))
     }
 }
+
+extension CoreTests {
+    /// At the trailhead of a loop or an out-and-back, Start places her at the beginning, never the finish.
+    func testFirstFixAtTrailheadIsTheStart() {
+        let loop = makeTrail([P(0, 0), P(500, 0), P(500, 500), P(0, 500), P(0, 0)], type: .loop)
+        let oab = makeTrail([P(0, 0), P(1000, 0)], type: .outAndBack)
+        for t in [loop, oab] {
+            for (dx, dy) in [(3.0, 2.0), (-4.0, 1.0), (1.0, -5.0), (0.0, 0.0), (-2.0, -3.0)] {
+                var nav = NavigationEngine(trail: t)
+                nav.update(Fix(coord: P(dx, dy), horizontalAccuracy: 5, timestamp: Date()))
+                XCTAssertLessThan(nav.along, 20, "\(t.routeType) started at \(nav.along) m for a fix at (\(dx), \(dy))")
+                XCTAssertGreaterThan(nav.distanceLeft, nav.route.length - 25)
+            }
+        }
+    }
+}

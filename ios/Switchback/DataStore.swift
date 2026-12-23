@@ -130,6 +130,15 @@ final class DataStore: ObservableObject {
         if let d = try? Data(contentsOf: pinsURL), let p = try? JSONDecoder().decode([UserPin].self, from: d) { pins = p }
         if let d = try? Data(contentsOf: routesURL), let r = try? JSONDecoder().decode([Trail].self, from: d) { myRoutes = r }
         loadHikes()
+        // a hike that was being recorded when the app last closed (crash, battery, iOS): keep what was walked
+        if var cut = HikeCheckpoint.load() {
+            if !hikes.contains(where: { $0.id == cut.id }) {
+                cut.name += " (stopped early)"
+                hikes.insert(cut, at: 0)
+                writeHikes()
+            }
+            HikeCheckpoint.clear()
+        }
         if let d = try? Data(contentsOf: reviewsURL), let r = try? JSONDecoder().decode([MyReview].self, from: d) { myReviews = r }
         if let d = try? Data(contentsOf: externalURL), let e = try? JSONDecoder().decode([String: ExternalTrail].self, from: d) {
             external = e.filter { Date().timeIntervalSince($0.value.fetched) < 30 * 86_400 }
@@ -222,6 +231,24 @@ final class DataStore: ObservableObject {
             var seen = Set<String>()
             recentIds = recentIds.map { aliases[$0] ?? $0 }.filter { seen.insert($0).inserted }
         }
+        // and so do her own reviews, recorded hikes and the AllTrails figures kept for it
+        if myReviews.contains(where: { aliases[$0.trailId] != nil }) {
+            for i in myReviews.indices { if let n = aliases[myReviews[i].trailId] { myReviews[i].trailId = n } }
+            saveReviews()
+        }
+        if hikes.contains(where: { $0.trailId.flatMap { aliases[$0] } != nil }) {
+            for i in hikes.indices { if let t = hikes[i].trailId, let n = aliases[t] { hikes[i].trailId = n } }
+            writeHikes()
+        }
+        let d = UserDefaults.standard
+        for key in d.dictionaryRepresentation().keys {
+            var id = "", head = "", tail = ""
+            if key.hasPrefix("alltrailsFigures-") { head = "alltrailsFigures-"; id = String(key.dropFirst(head.count)) }
+            else if key.hasPrefix("summary-"), let dash = key.lastIndex(of: "-"), dash > key.index(key.startIndex, offsetBy: 8) {
+                head = "summary-"; id = String(key[key.index(key.startIndex, offsetBy: 8)..<dash]); tail = String(key[dash...])
+            }
+            if let n = aliases[id], d.object(forKey: head + n + tail) == nil { d.set(d.object(forKey: key), forKey: head + n + tail) }
+        }
         status = trails.isEmpty ? "No trail data yet. Connect to the internet once to load it." : "\(trails.count) trails"
     }
 
@@ -299,20 +326,44 @@ final class DataStore: ObservableObject {
 
     private var hikesURL: URL { dir.appendingPathComponent("hikes.json") }
 
+    /// false when hikes.json exists but couldn't be read: nothing is written over it then (a copy is kept
+    /// beside it), so one bad read can't wipe every recorded hike.
+    private var hikesReadable = true
+
     private func loadHikes() {
-        if let d = try? Data(contentsOf: hikesURL), let h = try? JSONDecoder().decode([RecordedHike].self, from: d) {
+        guard let d = try? Data(contentsOf: hikesURL) else { return }
+        if let h = try? JSONDecoder().decode([RecordedHike].self, from: d) {
             hikes = h.sorted { $0.start > $1.start }
+        } else {
+            hikesReadable = false
+            let keep = dir.appendingPathComponent("hikes-unreadable-\(Int(Date().timeIntervalSince1970)).json")
+            try? fm.copyItem(at: hikesURL, to: keep)
         }
     }
 
-    func addHike(_ h: RecordedHike) {
-        hikes.insert(h, at: 0)
-        if let d = try? JSONEncoder().encode(hikes) { try? d.write(to: hikesURL, options: .atomic) }
+    private func writeHikes() {
+        guard let d = try? JSONEncoder().encode(hikes) else { return }
+        if !hikesReadable {
+            // the old file is kept as a copy; from now on the list on screen is what's saved
+            hikesReadable = true
+        }
+        try? d.write(to: hikesURL, options: .atomic)
     }
+
+    func addHike(_ h: RecordedHike) {
+        hikes.removeAll { $0.id == h.id }
+        hikes.insert(h, at: 0)
+        writeHikes()
+        HikeCheckpoint.clear()
+    }
+
+    // MARK: a hike in progress, saved as it goes
+
+
 
     func deleteHike(_ h: RecordedHike) {
         hikes.removeAll { $0.id == h.id }
-        if let d = try? JSONEncoder().encode(hikes) { try? d.write(to: hikesURL, options: .atomic) }
+        writeHikes()
     }
 
     // MARK: my reviews
@@ -337,4 +388,90 @@ final class DataStore: ObservableObject {
     private var externalURL: URL { dir.appendingPathComponent("external-trails.json") }
     func addExternal(_ t: Trail) { external[t.id] = ExternalTrail(trail: t, fetched: Date()); saveExternal() }
     private func saveExternal() { try? JSONEncoder().encode(external).write(to: externalURL, options: .atomic) }
+}
+
+
+/// The hike being recorded, written to disk every 20 seconds and at each pause, so a crash, a dead battery or
+/// iOS closing the app doesn't lose it. Cleared when the hike is finished or discarded.
+enum HikeCheckpoint {
+    static var url: URL {
+        let d = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Switchback", isDirectory: true)
+        try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+        return d.appendingPathComponent("hike-in-progress.json")
+    }
+    static func save(_ h: RecordedHike) {
+        if let d = try? JSONEncoder().encode(h) { try? d.write(to: url, options: .atomic) }
+    }
+    static func load() -> RecordedHike? {
+        (try? Data(contentsOf: url)).flatMap { try? JSONDecoder().decode(RecordedHike.self, from: $0) }
+    }
+    static func clear() { try? FileManager.default.removeItem(at: url) }
+}
+
+// MARK: backup of everything she made, in one file
+
+struct BackupFile: Codable {
+    var version = 1
+    var made: Date
+    var hikes: [RecordedHike]
+    var pins: [UserPin]
+    var routes: [Trail]
+    var reviews: [MyReview]
+    var saved: [String]
+    var recent: [String]
+    var external: [String: ExternalTrail]
+    /// The app's settings and per-trail notes (AllTrails figures, summaries), as a property list. Keys in the
+    /// Keychain (OpenRouter, NPS) are not in it.
+    var settings: Data?
+    /// Review photos, by file name.
+    var photos: [String: Data]
+}
+
+extension DataStore {
+    /// Writes everything to one file to keep in Files, iCloud Drive or a message to herself.
+    func makeBackup() throws -> URL {
+        var photos: [String: Data] = [:]
+        for r in myReviews { for f in r.photos { photos[f] = try? Data(contentsOf: reviewPhotosDir.appendingPathComponent(f)) } }
+        var settings: Data? = nil
+        if let id = Bundle.main.bundleIdentifier, let d = UserDefaults.standard.persistentDomain(forName: id) {
+            settings = try? PropertyListSerialization.data(fromPropertyList: d, format: .binary, options: 0)
+        }
+        let b = BackupFile(made: Date(), hikes: hikes, pins: pins, routes: myRoutes, reviews: myReviews,
+                           saved: Array(savedIds), recent: recentIds, external: external, settings: settings, photos: photos)
+        let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("Switchback backup \(f.string(from: Date())).json")
+        try JSONEncoder().encode(b).write(to: url, options: .atomic)
+        return url
+    }
+
+    /// Adds what a backup holds to what's on the phone. Nothing on the phone is replaced or removed.
+    /// Returns a line saying what was added.
+    func restore(from url: URL) throws -> String {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        let b = try JSONDecoder().decode(BackupFile.self, from: Data(contentsOf: url))
+        let newHikes = b.hikes.filter { h in !hikes.contains { $0.id == h.id } }
+        let newPins = b.pins.filter { p in !pins.contains { $0.id == p.id } }
+        let newRoutes = b.routes.filter { r in !myRoutes.contains { $0.id == r.id } }
+        let newReviews = b.reviews.filter { r in !myReviews.contains { $0.id == r.id } }
+        hikes = (hikes + newHikes).sorted { $0.start > $1.start }
+        writeHikes()
+        pins += newPins; savePins()
+        myRoutes += newRoutes
+        persistRoutes()
+        try? fm.createDirectory(at: reviewPhotosDir, withIntermediateDirectories: true)
+        for (name, data) in b.photos where !fm.fileExists(atPath: reviewPhotosDir.appendingPathComponent(name).path) {
+            try? data.write(to: reviewPhotosDir.appendingPathComponent(name))
+        }
+        myReviews += newReviews; saveReviews()
+        savedIds.formUnion(b.saved)
+        for (k, v) in b.external where external[k] == nil { external[k] = v }
+        saveExternal()
+        if let s = b.settings, let d = try? PropertyListSerialization.propertyList(from: s, format: nil) as? [String: Any] {
+            let ud = UserDefaults.standard
+            for (k, v) in d where ud.object(forKey: k) == nil { ud.set(v, forKey: k) }
+        }
+        return "Added \(newHikes.count) hike\(newHikes.count == 1 ? "" : "s"), \(newReviews.count) review\(newReviews.count == 1 ? "" : "s"), "
+            + "\(newRoutes.count) route\(newRoutes.count == 1 ? "" : "s") and \(newPins.count) pin\(newPins.count == 1 ? "" : "s")."
+    }
 }
