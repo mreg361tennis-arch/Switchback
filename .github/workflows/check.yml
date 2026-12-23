@@ -28,5 +28,5 @@ jobs:
           xcodegen generate
           set -o pipefail
           xcodebuild build-for-testing -project Switchback.xcodeproj -scheme Switchback -derivedDataPath build-sim \
-            -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO 2>&1 \
-            | grep -E "error:|warning: .*(Sendable|deprecated)|BUILD|TEST BUILD" | head -80
+            -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO SWIFT_COMPILATION_MODE=wholemodule 2>&1 \
+            | grep -E "error:|warning: .*(Sendable|deprecated)|BUILD|TEST BUILD" | sort -u | head -150

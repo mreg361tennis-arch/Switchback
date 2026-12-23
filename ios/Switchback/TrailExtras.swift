@@ -235,7 +235,7 @@ final class TrailExtras: ObservableObject {
         guard let cands = await lookup(trail: t, names: NameMatch.words(t.name), preload: preload), !Task.isCancelled
         else { return }
         var c = TrailExtrasCache(fetched: Date())
-        c.version = currentVersion
+        c.version = TrailExtrasCache.currentVersion
         c.partial = true
         if let best = cands.first, let p = await download(best, owner: t.id, index: 0, preload: preload) { c.photos = [p] }
         guard !Task.isCancelled, let d = try? JSONEncoder().encode(c) else { return }
