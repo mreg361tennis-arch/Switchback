@@ -123,6 +123,8 @@ def landmark_score(marks: Sequence[list], length_m: float) -> float:
 def score_all(trails: List[dict], grid: Grid, streets: Sequence[List[Coord]], log=print,
               streams: Sequence[Tuple[str, List[Coord]]] = ()) -> None:
     """Adds t["scenic"] = {"score": 0..100, "reasons": [...]} to every trail and loop."""
+    if not trails:
+        return   # an area square with no trails
     # sample points, shared through a 100 m cache key so loops reuse their trails' points
     keys: Dict[Tuple[int, int], int] = {}
     pts: List[Coord] = []
