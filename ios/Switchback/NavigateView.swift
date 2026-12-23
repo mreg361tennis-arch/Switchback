@@ -8,6 +8,7 @@ struct NavigateView: View {
     @State private var confirmFinish = false
     @State private var locateToken = 0
     @State private var picked: Trail?
+    @State private var showCard = false
     @State private var panelHeight: CGFloat = 0
 
     @AppStorage("layerHillshade") private var hillshade = true
@@ -24,7 +25,10 @@ struct NavigateView: View {
             .toolbar(.hidden, for: .navigationBar)
         }
         .onAppear { if let t = app.pendingNavigationTrail { picked = t; app.pendingNavigationTrail = nil } }
-        .onChange(of: app.pendingNavigationTrail) { _, t in if let t { picked = t; app.pendingNavigationTrail = nil } }
+        .onChange(of: app.pendingNavigationTrail) { _, t in if let t { picked = t; showCard = false; app.pendingNavigationTrail = nil } }
+        .sheet(isPresented: $showCard) {
+            if let t = picked { NavigateTrailCard(trail: t) }
+        }
     }
 
     // MARK: before starting: a full map with Start, like AllTrails
@@ -41,11 +45,18 @@ struct NavigateView: View {
                 HStack(alignment: .top) {
                     if let t = picked {
                         HStack(spacing: 8) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(t.name).font(.headline).lineLimit(1)
-                                Text("\(Units.miles(t.lengthM)) · \(Units.feet(t.gainM)) gain · \(t.difficulty.label)")
-                                    .font(.caption).foregroundStyle(.secondary)
+                            // tapping the box opens the trail's card; the x still clears the route
+                            Button { showCard = true } label: {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(t.name).font(.headline).lineLimit(1)
+                                    Text("\(t.lengthText) · \(Units.feet(t.gainM)) gain · \(t.difficulty.label)")
+                                        .font(.caption).foregroundStyle(.secondary)
+                                    if let w = t.eachWayText { Text(w).font(.caption2).foregroundStyle(.secondary) }
+                                }
+                                .contentShape(Rectangle())
                             }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("navigateTrailBox")
                             Button { picked = nil } label: { Image(systemName: "xmark.circle.fill").font(.title3).foregroundStyle(.secondary) }
                                 .buttonStyle(.plain)
                                 .accessibilityLabel("Clear trail")
@@ -512,5 +523,59 @@ struct NavigateView: View {
         if let a = hike.lastFix?.altitude, let va = hike.lastFix?.verticalAccuracy, va > 0, va < 20 { return Units.feet(a) }
         if let p = hike.engine?.profileElevation { return Units.feet(p) }
         return "–"
+    }
+}
+
+
+/// The trail card opened from the route box on Navigate: the trail's page, with a button for driving
+/// directions to its trailhead in Apple Maps. Works for published trails, loops, suggested routes and
+/// routes from Directions, which have no saved page. Closing it leaves the route loaded on Navigate.
+struct NavigateTrailCard: View {
+    @EnvironmentObject var store: DataStore
+    @Environment(\.dismiss) private var dismiss
+    let trail: Trail
+
+    /// The mapped trailhead at the start, if there is one within 300 m.
+    private var trailhead: Place? {
+        store.places.filter { $0.kind == "trailhead" }
+            .map { ($0, Geo.distance($0.coord, trail.start)) }
+            .filter { $0.1 < 300 }
+            .min { $0.1 < $1.1 }?.0
+    }
+
+    var body: some View {
+        NavigationStack {
+            TrailDetailView(trail: trail)
+                .navigationDestination(for: String.self) { id in
+                    if let t = store.trail(id) { TrailDetailView(trail: t) }
+                }
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
+                }
+                .safeAreaInset(edge: .bottom) { driveBar }
+        }
+    }
+
+    @ViewBuilder private var driveBar: some View {
+        let th = trailhead
+        VStack(spacing: 4) {
+            if th?.drivable == false {
+                Text("No road or car park is mapped at \(th?.name ?? "the start").").font(.caption).foregroundStyle(.secondary)
+            } else {
+                Button { openDrive(to: th?.driveTo ?? th?.coord ?? trail.start) } label: {
+                    Label("Directions to trailhead", systemImage: "car.fill").font(.headline).frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent).tint(Color.brand).controlSize(.large)
+                .accessibilityIdentifier("directionsToTrailhead")
+                if let n = th?.name { Text("Opens Apple Maps from your location to \(n).").font(.caption).foregroundStyle(.secondary) }
+            }
+        }
+        .padding(.horizontal).padding(.vertical, 8)
+        .background(.bar)
+    }
+
+    private func openDrive(to p: LonLat) {
+        let lat = String(format: "%.6f", p.lat), lon = String(format: "%.6f", p.lon)
+        if let u = URL(string: "https://maps.apple.com/?daddr=\(lat),\(lon)&dirflg=d") { UIApplication.shared.open(u) }
     }
 }

@@ -151,7 +151,7 @@ struct TrailDetailView: View {
     private func statRow(_ trail: Trail) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 0) {
-                stat(Units.miles(trail.lengthM), "Length")
+                stat(Units.miles(trail.lengthM), trail.isPointToPoint ? "One way" : trail.routeType == .outAndBack ? "Round trip" : "Length")
                 Divider().frame(height: 36)
                 stat(Units.feet(trail.gainM), "Elev. gain")
                 Divider().frame(height: 36)
@@ -240,7 +240,7 @@ struct TrailDetailView: View {
                 }
             }
             .font(.caption).foregroundStyle(.secondary)
-            if trail.routeType == .outAndBack { Text("Shown one way.").font(.caption).foregroundStyle(.secondary) }
+            if let w = trail.eachWayText { Text("Shown one way, \(w). Climb and time above are for the round trip.").font(.caption).foregroundStyle(.secondary) }
         }
     }
 

@@ -69,6 +69,22 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(nav.distanceLeft, 600, accuracy: 10)
     }
 
+    func testTurningBackEarlyCountsDownToTheStart() {
+        let trail = makeTrail([P(0, 0), P(1000, 0)], type: .outAndBack)
+        var nav = NavigationEngine(trail: trail)
+        let t0 = Date()
+        for (i, x) in stride(from: 0.0, through: 600, by: 100).enumerated() {
+            nav.update(Fix(coord: P(x, 3), horizontalAccuracy: 5, timestamp: t0 + Double(i * 60)))
+        }
+        XCTAssertEqual(nav.distanceLeft, 1400, accuracy: 10)
+        // turns round at 600 m, short of the far end
+        for (i, x) in stride(from: 500.0, through: 200, by: -100).enumerated() {
+            nav.update(Fix(coord: P(x, -3), horizontalAccuracy: 5, timestamp: t0 + 600 + Double(i * 60)))
+        }
+        XCTAssertTrue(nav.turnedBackEarly)
+        XCTAssertEqual(nav.distanceLeft, 200, accuracy: 15)
+    }
+
     func testJoiningPartwayTracksRoutePositionNotDistanceWalked() {
         let trail = makeTrail([P(0, 0), P(1000, 0)], type: .outAndBack)
         var nav = NavigationEngine(trail: trail)

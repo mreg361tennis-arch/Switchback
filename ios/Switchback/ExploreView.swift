@@ -330,7 +330,7 @@ struct ExploreView: View {
                         Spacer(minLength: 0)
                         Image(systemName: "chevron.right").font(.caption.weight(.bold)).foregroundStyle(.secondary)
                     }
-                    Text("\(Units.miles(t.lengthM)) · \(Units.feet(t.gainM)) gain · \(Units.shortDuration(minutes: t.minutes)) · \(t.routeLabel)")
+                    Text("\(t.lengthText) · \(Units.feet(t.gainM)) gain · \(Units.shortDuration(minutes: t.minutes)) · \(t.routeDetail)")
                         .font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                     if !t.scenicLine.isEmpty { Text(t.scenicLine).font(.caption).foregroundStyle(Color.brand).lineLimit(1) }
                     if t.profile.count > 1 { ElevationChart(profile: t.profile).frame(height: 64).chartXAxis(.hidden).chartYAxis(.hidden) }
@@ -899,11 +899,11 @@ struct TrailCard: View {
                 HStack(spacing: 6) {
                     RoundedRectangle(cornerRadius: 3).fill(trail.difficulty.color).frame(width: 11, height: 11)
                     Text(trail.difficulty.label)
-                    Text("·"); Text(Units.miles(trail.lengthM))
+                    Text("·"); Text(trail.lengthText)
                     Text("·"); Text("Est. \(Units.shortDuration(minutes: trail.minutes))")
                 }
                 .font(.subheadline)
-                Text("\(Units.feet(trail.gainM)) gain · \(trail.routeLabel)").font(.subheadline).foregroundStyle(.secondary)
+                Text("\(Units.feet(trail.gainM)) gain · \(trail.routeDetail)").font(.subheadline).foregroundStyle(.secondary)
                 if !trail.scenicLine.isEmpty {
                     Text(trail.scenicLine).font(.subheadline).foregroundStyle(Color.brand).lineLimit(2)
                 }

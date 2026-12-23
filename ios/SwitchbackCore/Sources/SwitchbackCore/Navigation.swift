@@ -101,6 +101,11 @@ public struct NavigationEngine: Sendable {
     public var backOnRouteMeters: Double = 35
     private var offCount = 0
     private var started = false
+    private var backCount = 0
+    /// Out and back: the turnaround, half way along `route`.
+    private var turnaround: Double? { trail.routeType == .outAndBack ? trail.oneWayM : nil }
+    /// Out and back only: true once the hiker turned back before the end of the trail.
+    public private(set) var turnedBackEarly = false
 
     public init(trail: Trail) {
         self.trail = trail
@@ -151,7 +156,15 @@ public struct NavigationEngine: Sendable {
         } else {
             var proj = route.project(fix.coord, near: along, window: 500)
             if proj.distanceFromLine > 60, global.distanceFromLine < 30, global.along > along - 200 { proj = global }
-            if proj.distanceFromLine < offRouteMeters * 2 { along = max(along - 50, proj.along) }
+            // Out and back, turned round before the far end: walking back along the way out puts you on
+            // the way back at the same spot, so Remaining counts down to the start instead of going up.
+            if let L = turnaround, along < L, proj.distanceFromLine < 30, proj.along < along - 60 {
+                backCount += 1
+                if backCount >= 3 { along = 2 * L - proj.along; turnedBackEarly = true; backCount = 0 }
+            } else {
+                backCount = 0
+                if proj.distanceFromLine < offRouteMeters * 2 { along = max(along - 50, proj.along) }
+            }
         }
         switch status {
         case .notStarted, .onRoute:

@@ -172,7 +172,7 @@ struct DirectionsView: View {
                     if let w = t.wetCrossing { Label(w, systemImage: "drop.triangle").font(.caption).foregroundStyle(.orange) }
                     HStack(spacing: 8) {
                         DifficultyBadge(difficulty: t.difficulty)
-                        Text(Units.miles(t.lengthM)); Text("·")
+                        Text(t.lengthText); Text("·")
                         Text(Units.feet(t.gainM) + " climb"); Text("·")
                         Text(t.routeLabel)
                     }
@@ -213,13 +213,13 @@ struct DirectionsView: View {
                         Text(Units.duration(minutes: o.trail.minutes))
                     }
                     .font(.caption).foregroundStyle(.secondary)
-                    // a loop is its whole length; any other way is one way, with the round trip beside it
+                    // one rule everywhere: the whole walk first (round trip, or the full loop), each way beside it
                     Group {
                         if o.label == "Loop" {
                             Text("\(Units.miles(o.trail.lengthM)) loop" + (o.shared.map { $0 > 50 ? ", \(Units.miles($0)) of it walked both ways" : "" } ?? "")
-                                 + (options.first.map { " · \(Units.miles($0.trail.lengthM * 2)) there and back the direct way" } ?? ""))
+                                 + (options.first.map { " · the direct way there and back is \(Units.miles($0.trail.lengthM))" } ?? ""))
                         } else {
-                            Text("\(Units.miles(o.trail.lengthM)) one way · \(Units.miles(o.trail.lengthM * 2)) round trip")
+                            Text("\(Units.miles(o.trail.lengthM)) round trip · \(Units.miles(o.trail.oneWayM)) each way")
                         }
                     }
                     .font(.caption).foregroundStyle(.secondary)

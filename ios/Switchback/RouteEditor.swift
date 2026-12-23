@@ -82,7 +82,7 @@ struct RouteEditorView: View {
                 if let t = preview {
                     HStack(spacing: 10) {
                         DifficultyBadge(difficulty: t.difficulty)
-                        Text(Units.miles(t.lengthM)).accessibilityIdentifier("routeLength")
+                        Text(t.lengthText).accessibilityIdentifier("routeLength")
                         Text("·"); Text(Units.feet(t.gainM) + " gain")
                         Text("·"); Text("Est. " + Units.duration(minutes: t.minutes))
                     }

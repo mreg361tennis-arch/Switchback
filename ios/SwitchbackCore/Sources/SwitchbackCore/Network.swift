@@ -129,7 +129,17 @@ extension Trail {
     }
 
     /// "Loop", "Out & back" or "Point to point" (drawn routes).
+    /// One distance rule everywhere: the headline is the whole walk back to the start (round trip for out
+    /// and back, the full lap for a loop); a walk that ends somewhere else says "one way".
+    public var lengthText: String { Units.miles(lengthM) + (isPointToPoint ? " one way" : "") }
+    /// Out and back: "2.3 mi each way", shown under or beside the headline.
+    public var eachWayText: String? { routeType == .outAndBack ? "\(Units.miles(oneWayM)) each way" : nil }
+    /// The kind of route, with each way for out and back: "Out & back, 2.3 mi each way".
+    public var routeDetail: String { eachWayText.map { "\(routeLabel), \($0)" } ?? routeLabel }
+    public var isPointToPoint: Bool { routeLabel == "Point to point" }
+
     public var routeLabel: String {
+        if routeType == .outAndBack { return RouteType.outAndBack.label }
         guard isCustom else { return routeType.label }
         if name.hasSuffix("Out and Back") { return "Out & back" }
         guard let a = coords.first, let b = coords.last else { return "Loop" }
@@ -606,12 +616,16 @@ public final class RouteBuilder: @unchecked Sendable {
         return edges.count >= 2 && edges == edges.reversed()
     }
 
-    public func makeTrail(_ pieces: [RoutePiece], name: String, id: String) -> Trail? {
+    /// `outAndBack`: the walk is there and back, so length, climb, time and difficulty cover both ways
+    /// (like the published trails), and the profile stays one way.
+    public func makeTrail(_ pieces: [RoutePiece], name: String, id: String, outAndBack: Bool = false) -> Trail? {
         let c = coords(pieces)
         guard c.count > 1 else { return nil }
         let (d, e) = profile(pieces)
         let length = pieces.reduce(0) { $0 + $1.length }
-        let (gain, loss) = TrailStats.gainLoss(e)
+        let (up, down) = TrailStats.gainLoss(e)
+        let walk = outAndBack ? 2 * length : length
+        let gain = outAndBack ? up + down : up, loss = outAndBack ? up + down : down
         let step = max(1, d.count / 300)
         var prof = stride(from: 0, to: d.count, by: step).map { ProfilePoint(distance: d[$0], elevation: e[$0]) }
         if let ld = d.last, prof.last?.distance != ld { prof.append(ProfilePoint(distance: ld, elevation: e.last ?? 0)) }
@@ -619,9 +633,9 @@ public final class RouteBuilder: @unchecked Sendable {
         let lons = c.map(\.lon), lats = c.map(\.lat)
         return Trail(id: id, name: name, subtitle: nil, source: "custom", parkId: firstTrail?.parkId, parkName: firstTrail?.parkName,
                      areas: firstTrail?.areas ?? [], locality: firstTrail?.locality, start: c[0], routeKind: "custom",
-                     lengthM: length, oneWayM: length, gainM: gain, lossM: loss,
-                     difficulty: TrailStats.difficulty(gainM: gain, lengthM: length, dists: d, eles: e),
-                     minutes: HikingPace.minutes(lengthM: length, gainM: gain), routeType: .loop,
+                     lengthM: walk, oneWayM: length, gainM: gain, lossM: loss,
+                     difficulty: TrailStats.difficulty(gainM: gain, lengthM: walk, dists: d, eles: e),
+                     minutes: HikingPace.minutes(lengthM: walk, gainM: gain), routeType: outAndBack ? .outAndBack : .loop,
                      maxEleM: e.max() ?? 0, minEleM: e.min() ?? 0, startEleM: e.first ?? 0,
                      coords: c, display: [c], profile: prof,
                      bbox: [lons.min() ?? 0, lats.min() ?? 0, lons.max() ?? 0, lats.max() ?? 0], downloadBytes: nil,
@@ -891,7 +905,10 @@ extension RouteBuilder {
             // an alternative that is nearly the same walk as one already listed isn't an alternative
             if out.contains(where: { DirectionOption.nearlySame($0.pieces, pieces) }) { return }
             let name = (namesInOrder(pieces).map(TrailDescription.short)).joined(separator: " to ")
-            guard let t = makeTrail(pieces, name: name.isEmpty ? "Route" : name, id: "dir-\(label.lowercased().replacingOccurrences(of: " ", with: "-"))-\(out.count)") else { return }
+            // a way to a place is walked there and back; a loop is walked once round
+        guard let t = makeTrail(pieces, name: name.isEmpty ? "Route" : name,
+                                id: "dir-\(label.lowercased().replacingOccurrences(of: " ", with: "-"))-\(out.count)",
+                                outAndBack: label != "Loop") else { return }
             var o = DirectionOption(id: "\(label)-\(out.count)", label: label, pieces: pieces, trail: t, names: namesInOrder(pieces))
             o.reason = reason; o.shared = shared
             out.append(o)

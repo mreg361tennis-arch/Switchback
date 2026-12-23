@@ -222,10 +222,10 @@ public enum TrailDescription {
     /// the steepest stretch, landmarks and the trails it meets. Everything in it comes from the map data.
     public static func make(_ t: Trail) -> String {
         var out: [String] = []
-        let miles = Units.miles(t.lengthM)
+        let miles = Units.miles(t.lengthM) + (t.routeType == .outAndBack ? " (\(Units.miles(t.oneWayM)) each way)" : "")
         let kind: String
         if t.isCombo { kind = "loop joining " + list((t.combo?.parts ?? []).map(short)) }
-        else if t.isCustom { kind = t.routeLabel.lowercased() + " route you drew" }
+        else if t.isCustom { kind = t.routeLabel.lowercased() + (t.id.hasPrefix("dir-") ? " route" : " route you drew") }
         else { kind = t.routeType == .outAndBack ? "out-and-back" : "loop" }
         var where_ = ""
         if let p = t.parkName, !p.isEmpty { where_ = " in \(p)" }

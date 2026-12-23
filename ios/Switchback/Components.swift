@@ -64,11 +64,11 @@ struct TrailRow: View {
             if !trail.placeLine.isEmpty { Text(trail.placeLine).font(.subheadline).foregroundStyle(.secondary).lineLimit(1) }
             HStack(spacing: 8) {
                 DifficultyBadge(difficulty: trail.difficulty)
-                Text(Units.miles(trail.lengthM))
+                Text(trail.lengthText)
                 Text("·")
                 Text(Units.feet(trail.gainM) + " gain")
                 Text("·")
-                Text(trail.routeLabel)
+                Text(trail.routeDetail).lineLimit(1)
             }
             .font(.caption).foregroundStyle(.secondary)
             if !trail.scenicLine.isEmpty {
