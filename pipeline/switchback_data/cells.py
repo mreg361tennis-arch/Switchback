@@ -29,7 +29,7 @@ def cells(area: dict):
                 "state": area.get("state", ""), "bbox": [round(x0, 4), round(y0, 4), round(x1, 4), round(y1, 4)],
                 "extract_bbox": [round(x0 - BUFFER_DEG, 4), round(y0 - BUFFER_DEG, 4), round(x1 + BUFFER_DEG, 4), round(y1 + BUFFER_DEG, 4)],
                 "exclude_bboxes": area.get("exclude_bboxes", []), "osm_extract": area["osm_extract"],
-                "id_prefix": cid + "-", "area": area["id"], "test_trails": area.get("test_trails", []),
+                "id_prefix": cid + "-", "min_trails": 0,   # a desert or border square can hold none "area": area["id"], "test_trails": area.get("test_trails", []),
             })
     return out
 

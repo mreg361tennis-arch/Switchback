@@ -14,9 +14,9 @@ def continuity_gaps(coords) -> List[float]:
             if haversine_m(coords[i], coords[i + 1]) > MAX_GAP_M]
 
 
-def validate(trails, tests) -> List[str]:
+def validate(trails, tests, min_trails: int = 50) -> List[str]:
     errors = []
-    if len(trails) < 50:
+    if len(trails) < min_trails:
         errors.append(f"only {len(trails)} trails built")
     for t in tests:
         k = name_key(t["name"])

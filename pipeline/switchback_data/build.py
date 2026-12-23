@@ -496,7 +496,7 @@ def main(argv=None):
         if t["key"] in test_keys:
             log("landmarks on", t["name"], t["landmarks"], "parking", t["parking"])
             log("junctions on", t["name"], f"({t['route_type']}, {t['one_way_m']:.0f} m one way):", t["junctions"])
-    errors = validate(trails, region["test_trails"])
+    errors = validate(trails, region["test_trails"], min_trails=region.get("min_trails", 50))
     for t in region["test_trails"]:
         log("test trail:", t["name"], "->", next((f"{x['name']}: {x['length_m']/1609.344:.2f} mi ({x['length_m']:.0f} m), "
                                                    f"gain {x['gain_m']*3.28084:.0f} ft, {x['route_type']} [{x['route_kind']}], "
