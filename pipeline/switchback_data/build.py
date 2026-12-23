@@ -503,7 +503,7 @@ def main(argv=None):
         "region": {**{k: region[k] for k in ("id", "name", "bbox")}, "state": region.get("state", "")},
         "built_at": now,
         "sources": {
-            "osm": "OpenStreetMap contributors, ODbL (Geofabrik Arizona extract)",
+            "osm": "OpenStreetMap contributors, ODbL (Geofabrik extract)",
             "nps": f"NPS Public Trails ({len(nps)} segments)",
             "usfs": f"USDA Forest Service National Forest System Trails ({len(usfs)} segments)",
             "terrain": "USGS 3DEP via AWS Terrain Tiles",
