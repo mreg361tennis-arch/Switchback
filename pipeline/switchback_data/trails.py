@@ -219,12 +219,14 @@ _DIRS = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"]
 
 def locality(pt: Coord, places: Sequence[Tuple[Coord, str, str]]) -> str:
     """'near Sedona' or '7 mi NE of Flagstaff', from the nearest town, village, hamlet or locality."""
+    # only towns people know: a hamlet or an OSM "locality" like "Red Rock" reads as a park (Sharon, Dec 23 2026)
+    places = [p for p in places if p[2] in ("city", "town", "village")]
     if not places:
         return ""
-    weight = {"city": 0.5, "town": 0.7, "village": 0.9, "suburb": 1.0, "hamlet": 1.0, "locality": 1.2}
+    weight = {"city": 0.5, "town": 0.7, "village": 0.9}
     best = min(places, key=lambda p: haversine_m(pt, p[0]) * weight.get(p[2], 1.0))
     d = haversine_m(pt, best[0])
-    if d < 3000:
+    if d < 5000:
         return f"near {best[1]}"
     lat0 = math.radians(best[0][1])
     dx = (pt[0] - best[0][0]) * math.cos(lat0)

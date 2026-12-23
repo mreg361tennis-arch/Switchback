@@ -44,5 +44,14 @@
       "within_m": 3000
     }
   ],
-  "osm_extract": "https://download.geofabrik.de/north-america/us/arizona-latest.osm.pbf"
+  "osm_extract": "https://download.geofabrik.de/north-america/us/arizona-latest.osm.pbf",
+  "watch_loops": [
+    [
+      "Soldier Pass",
+      "Brins Mesa"
+    ],
+    [
+      "Sugar Loaf"
+    ]
+  ]
 }

@@ -103,3 +103,53 @@ def add_parking(trails: List[dict], parking: Sequence[Tuple[Coord, Optional[str]
                             "dist_m": round(float(d[i]))}
         else:
             t["parking"] = None
+
+
+SIDE_NEAR_M = 60.0     # the landmark is on the side trail
+SIDE_MAX_M = 900.0     # and this close along it to where the side trail leaves
+SIDE_KINDS = {"cave", "pool", "sinkhole", "historic", "attraction", "viewpoint", "peak", "arch", "waterfall", "spring", "rock"}
+
+
+def add_side_landmarks(trails: List[dict], net: dict, landmarks: Sequence[Tuple[Coord, Optional[str], str]]) -> int:
+    """A named landmark on a short side trail (Soldier Pass Cave, on the Soldier Pass Cave Trail) also shows on
+    the trail the side trail leaves from, at the junction, as [along, kind, name, lon, lat, "via <side trail>"].
+    Distance is walked along the side trail, not measured in a straight line. Returns how many were added."""
+    nt = net.get("n_trails", len(trails))
+    if not landmarks or not nt:
+        return 0
+    lat0 = float(np.mean([t["start"][1] for t in trails[:nt]]))
+    proj = Projector(lat0)
+    lines = [shapely.LineString(t["coords"]) for t in trails[:nt]]
+    tree = STRtree(lines)
+    at_node = {}   # node -> [(trail index, along)]
+    for ti, a0, a1, n0, n1, ln in net["edges"]:
+        if ti < nt:
+            at_node.setdefault(n0, []).append((ti, a0))
+            at_node.setdefault(n1, []).append((ti, a1))
+    nodes_on = {}
+    for n, lst in at_node.items():
+        for ti, a in lst:
+            nodes_on.setdefault(ti, []).append((a, n))
+    added = 0
+    pad = SIDE_NEAR_M / 90_000.0
+    for c, name, kind in landmarks:
+        if not name or kind not in SIDE_KINDS:
+            continue
+        for si in tree.query(shapely.box(c[0] - pad, c[1] - pad, c[0] + pad, c[1] + pad)):
+            si = int(si)
+            d, along = _project_along(proj(trails[si]["coords"]), proj([c])[0])
+            if d > SIDE_NEAR_M:
+                continue
+            for a, n in nodes_on.get(si, []):
+                if abs(a - along) > SIDE_MAX_M:
+                    continue
+                for ti, ta in at_node.get(n, []):
+                    if ti == si or trails[ti]["name"] == trails[si]["name"]:
+                        continue
+                    marks = trails[ti].setdefault("landmarks", [])
+                    if any(m[2] == name for m in marks) or len(marks) >= MAX_LANDMARKS:
+                        continue
+                    marks.append([round(ta, 1), kind, name, round(c[0], 6), round(c[1], 6), f"via {trails[si]['name']}"])
+                    marks.sort(key=lambda m: m[0])
+                    added += 1
+    return added

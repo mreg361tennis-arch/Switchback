@@ -160,7 +160,10 @@ def main(argv=None):
     net = network.build(trails, links)
     log(f"network: {len(net['nodes'])} junctions, {len(net['edges'])} trail stretches")
     loops = combos.build(trails, net, sampler, parks, od.places, log=log,
-                         trailheads=[c for c, _ in od.trailheads] + list(od.parking))
+                         trailheads=[c for c, _ in od.trailheads] + list(od.parking),
+                         summits=[(c, n) for c, n, k in od.landmarks if n and k in ("peak", "viewpoint", "rock")],
+                         named_starts=[(c, n) for c, n in od.trailheads if n] + [(c, n) for c, n in od.public_parking if n],
+                         watch=region.get("watch_loops", []))
     junctions.add_junctions(trails)
     log("junctions:", sum(len(t["junctions"]) for t in trails), "on", sum(1 for t in trails if t["junctions"]), "trails")
     nt = len(trails)
@@ -169,7 +172,7 @@ def main(argv=None):
                    "edges": [[trails[ti]["id"] if ti < nt else f"c{ti - nt}", a0, a1, n0, n1, ln]
                              for ti, a0, a1, n0, n1, ln in net["edges"]]}
     for lp in loops:
-        if "soldier" in lp["name"].lower() or "brins" in lp["name"].lower():
+        if any(w in lp["name"].lower() for w in ("soldier", "brins", "sugar")):
             log(f"loop: {lp['name']}: {lp['length_m'] / 1609.344:.2f} mi, gain {lp['gain_m'] * 3.28084:.0f} ft, "
                 f"{lp['difficulty']}, stem {lp['combo']['stem_m']} m, cues {lp['junctions']}")
     for lp in loops:
@@ -177,6 +180,7 @@ def main(argv=None):
     trails = trails + loops
     extras.add_landmarks(trails, od.landmarks)
     extras.add_parking(trails, od.public_parking)
+    log(f"landmarks on side trails added to the trails they leave from: {extras.add_side_landmarks(trails, net, od.landmarks)}")
     log(f"landmarks: {len(od.landmarks)} in OSM, {sum(len(t['landmarks']) for t in trails)} on "
         f"{sum(1 for t in trails if t['landmarks'])} trails; parking found for "
         f"{sum(1 for t in trails if t['parking'])} of {len(trails)} trails")

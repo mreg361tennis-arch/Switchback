@@ -324,13 +324,23 @@ def _path(tree, n):
     return list(reversed(edges))
 
 
-def find_loops(trails: List[dict], net: dict, max_loops: int = 700, trailheads: Sequence[Coord] = ()) -> List[dict]:
+LOOPS_PER_TRAIL = 1.25  # the loop budget grows with the trails in the region (worldwide data later), not a flat cap
+MIN_LOOP_BUDGET = 300
+
+
+def find_loops(trails: List[dict], net: dict, max_loops: Optional[int] = None, trailheads: Sequence[Coord] = (),
+               summits: Sequence[Tuple[Coord, str]] = (), watch: Sequence[Sequence[str]] = (), log=print) -> List[dict]:
     """Loops from each trailhead: for every stretch of trail that isn't on the shortest-path tree from
     the trailhead, go out the shortest way to one end of it, along it, and back the shortest way from the
     other end. The part both ways share is the stem, walked out and back. Best first."""
     adj = _adjacency(net)
     E = net["edges"]
+    if max_loops is None:
+        listed = sum(1 for t in trails[:net.get("n_trails", len(trails))] if not is_road(t["name"]))
+        max_loops = max(MIN_LOOP_BUDGET, int(LOOPS_PER_TRAIL * listed))
     tname = lambda k: line_name(trails, net, E[k][0])
+    def watched(parts):
+        return [w for w in watch if all(any(x.lower() in p.lower() for p in parts) for x in w)]
     start_nodes = {}
     for k, (ti, a0, a1, n0, n1, ln) in enumerate(E):
         if a0 == 0.0 and ti < net["n_trails"] and not is_road(trails[ti]["name"]):
@@ -401,14 +411,80 @@ def find_loops(trails: List[dict], net: dict, max_loops: int = 700, trailheads: 
             by_name[f["name"]] = (pref, score, f)
     # loops that start at a trailhead or car park first: those are the ones people walk
     ranked = sorted(by_name.values(), key=lambda x: (x[0][0], x[1]))
+    for w in watch:   # why a loop someone expects is or isn't there (build log only)
+        cands = [f for _, _, f in best.values() if watched(f["parts"]) and w in watched(f["parts"])]
+        log(f"watch {w}: {len(cands)} candidate loops; "
+            + "; ".join(f"{f['name']} {f['length'] / 1609.344:.2f} mi stem {f['stem']:.0f} m" for f in sorted(cands, key=lambda f: f['length'])[:6]))
     out, per_start = [], defaultdict(int)
+    dropped = {"per_start": 0, "budget": 0}
     for _, _, f in ranked:
         if per_start[f["start_node"]] >= 5:
+            dropped["per_start"] += 1
+            for w in watched(f["parts"]):
+                log(f"watch {w}: dropped {f['name']} (start already has 5 loops)")
+            continue
+        if len(out) >= max_loops:
+            dropped["budget"] += 1
+            for w in watched(f["parts"]):
+                log(f"watch {w}: dropped {f['name']} (loop budget {max_loops} reached)")
             continue
         per_start[f["start_node"]] += 1
         out.append(f)
-        if len(out) >= max_loops:
-            break
+    log(f"loop budget {max_loops}: kept {len(out)} of {len(ranked)} named loops; "
+        f"dropped {dropped['per_start']} (5 per start), {dropped['budget']} (budget)")
+    return out + add_summit_spurs(out, trails, net, summits)
+
+
+SPUR_MAX_M = 1300.0   # a side path up to a summit or viewpoint, walked out and back
+SUMMIT_NEAR_M = 150.0
+
+
+def add_summit_spurs(loops: List[dict], trails: List[dict], net: dict, summits: Sequence[Tuple[Coord, str]]) -> List[dict]:
+    """For a loop with a dead-end side path that ends at a named peak or viewpoint (Sugar Loaf Loop and the
+    path up Sugar Loaf), a second version that goes up and back at that junction: 'X Loop with Y'."""
+    if not summits:
+        return []
+    adj = _adjacency(net)
+    E = net["edges"]
+    proj = _Proj(float(np.mean([t["start"][1] for t in trails])))
+    tree = STRtree([Point(proj.fwd([c])[0]) for c, _ in summits])
+    out = []
+    for f in loops:
+        steps = f["steps"]
+        on_loop = {k for k, _ in steps}
+        at = f["start_node"]
+        nodes = [at]
+        for k, fwd in steps:
+            nodes.append(E[k][4] if fwd else E[k][3])
+        best = None
+        for i, n in enumerate(nodes[:-1]):
+            for nxt, k, ln in adj[n]:
+                if k in on_loop:
+                    continue
+                path, cur, dist, prev = [k], nxt, ln, k
+                while len(adj[cur]) == 2 and dist < SPUR_MAX_M:
+                    nn, kk, l2 = next(x for x in adj[cur] if x[1] != prev)
+                    path.append(kk); cur, prev, dist = nn, kk, dist + l2
+                if len(adj[cur]) != 1 or dist > SPUR_MAX_M or set(path) & on_loop:
+                    continue
+                p = Point(proj.fwd([tuple(net["nodes"][cur])])[0])
+                hits = tree.query(p, predicate="dwithin", distance=SUMMIT_NEAR_M)
+                if len(hits) == 0:
+                    continue
+                name = summits[int(min(hits, key=lambda h: tree.geometries[h].distance(p)))][1]
+                if best is None or dist < best[2]:
+                    best = (i, path, dist, name, n)
+        if best is None:
+            continue
+        i, path, dist, name, n = best
+        go = _walk(net, n, path)
+        if go is None or f["length"] + 2 * dist > MAX_LOOP_M:
+            continue
+        back = [(k, not fw) for k, fw in reversed(go)]
+        new_steps = steps[:i] + go + back + steps[i:]
+        base = f["name"][:-5] if f["name"].endswith(" Loop") else f["name"]
+        out.append({**f, "steps": new_steps, "name": f"{base} Loop with {name}", "length": f["length"] + 2 * dist,
+                    "spur": {"name": name, "m": round(dist)}})
     return out
 
 

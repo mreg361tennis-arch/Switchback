@@ -5,6 +5,8 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
 
+import re
+
 import osmium
 import shapely.wkb
 
@@ -63,8 +65,9 @@ def landmark_kind(t) -> Optional[str]:
     if nat == "sinkhole" and name:
         return "sinkhole"
     if name and (nat == "water" or t.get("water") in WATER_KINDS) and \
-            t.get("water") not in ("wastewater", "canal", "ditch", "river") and t.get("landuse") != "reservoir":
-        return "pool"
+            t.get("water") not in ("wastewater", "canal", "ditch", "river") and t.get("landuse") != "reservoir" and \
+            re.search(r"\b(pools?|tinajas?|potholes?|lake|pond)\b", name, re.I) and not re.search(r"\btanks?\b", name, re.I):
+        return "pool"   # named pools and lakes; stock tanks ("Sugarloaf Tank Number One") are not sights
     if name and (nat in ("rock", "stone", "cliff", "saddle", "ridge", "rock_formation") or
                  t.get("geological") in ("outcrop", "hoodoo", "volcanic_vent")):
         return "rock" if nat != "saddle" else "saddle"
@@ -199,6 +202,10 @@ class _Main(osmium.SimpleHandler):
             # a short quiet street can join two trailheads (Jordan Trail to the Soldier Pass lot); never listed
             self.data.connectors.append(coords)
             return
+        if t.get("name") and _usable_trail(t) and sum(_seg_m(a, b) for a, b in zip(coords, coords[1:])) < 150:
+            # a short named piece can be left out when its trail is assembled (the 40 m of Adobe Jack Trail
+            # joining the Jordan Trail to the Soldier Pass lot); as a link it still joins trails together
+            self.data.connectors.append(coords)
         if t.get("name") and _usable_trail(t) and open_to_vehicles(t, bool(routes)):
             # a road you can drive is not listed as a hike; a short one can still join trails together
             self.data.vehicle_tracks += 1

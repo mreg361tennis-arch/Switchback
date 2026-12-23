@@ -55,8 +55,20 @@ def _cues(trails, net, steps, coords) -> List[list]:
     return out
 
 
-def build(trails: List[dict], net: dict, sampler, parks, places, log=print, trailheads=()) -> List[dict]:
-    loops = network.find_loops(trails, net, trailheads=trailheads)
+def _start_name(pt, named_starts) -> str:
+    """'From Soldier Pass Trailhead' when the loop starts at a named trailhead or car park."""
+    from .geo import haversine_m
+    best = min(named_starts, key=lambda s: haversine_m(pt, s[0]), default=None)
+    if best is None or haversine_m(pt, best[0]) > 250:
+        return ""
+    n = best[1]
+    return f"From {n}" if any(w in n.lower() for w in ("trailhead", "parking", "lot")) else f"From {n} trailhead"
+
+
+def build(trails: List[dict], net: dict, sampler, parks, places, log=print, trailheads=(), summits=(),
+          named_starts=(), watch=()) -> List[dict]:
+    loops = network.find_loops(trails, net, trailheads=trailheads, summits=summits, watch=watch, log=log)
+    log(f"loops with a side trip to a summit or viewpoint: {sum(1 for lp in loops if lp.get('spur'))}")
     out = []
     for lp in loops:
         steps = lp["steps"]
@@ -93,6 +105,8 @@ def build(trails: List[dict], net: dict, sampler, parks, places, log=print, trai
             "id": tid, "name": lp["name"], "key": lp["name"].lower(), "source": "combo",
             "official": {}, "park_id": park["id"] if park else None, "park_name": park["name"] if park else None,
             "areas": [p["name"] for p in all_parks], "locality": locality(pts[len(pts) // 2], places),
+            # where it is: the park, else the trailhead it starts from, else the town (never an obscure place name)
+            "subtitle": (park["name"] if park else "") or _start_name(raw[0], named_starts) or locality(pts[0], places),
             "city": nearest_city(pts[0], places),
             "start": [round(raw[0][0], 6), round(raw[0][1], 6)], "route_kind": "combo",
             **st, "loss_m": round(loss, 1), "max_ele_m": round(float(max(ele)), 1), "min_ele_m": round(float(min(ele)), 1),
