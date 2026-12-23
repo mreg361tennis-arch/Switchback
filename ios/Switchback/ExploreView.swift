@@ -83,7 +83,7 @@ struct ExploreView: View {
     }
     /// Named places on the map as single pins (caves, peaks, arches, pools...), shown from zoom 12.
     private var mapPlaces: [Landmark] {
-        store.places.filter { $0.kind != "trailhead" && $0.kind != "saved" }
+        store.places.filter { LandmarkKind.all.contains($0.kind) }
             .map { Landmark(along: 0, kind: $0.kind, name: $0.name, coord: $0.coord) }
     }
 
