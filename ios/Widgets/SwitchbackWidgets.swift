@@ -79,11 +79,11 @@ private struct LockScreenView: View {
                 Spacer()
                 if state.paused { Text("Paused").font(.caption.weight(.semibold)).foregroundStyle(.orange) }
             }
-            HStack(alignment: .firstTextBaseline) {
-                stat(label: "Time") { Clock(attributes: attributes, state: state) }
-                Spacer()
+            // three equal columns: the running clock's text takes more width than it shows, so spacers
+            // between the stats couldn't even out the gaps
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                stat(label: "Time") { Clock(attributes: attributes, state: state).multilineTextAlignment(.leading) }
                 stat(label: "Distance") { Text(miles(state.distanceM)) + Text(" mi").font(.headline) }
-                Spacer()
                 stat(label: "Elev. gain") { Text(feet(state.gainM)) + Text(" ft").font(.headline) }
             }
             if let cue = state.cueText {
@@ -99,8 +99,10 @@ private struct LockScreenView: View {
 
     private func stat<V: View>(label: String, @ViewBuilder _ value: () -> V) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            value().font(.system(size: 30, weight: .bold)).monospacedDigit()
-            Text(label).font(.subheadline).foregroundStyle(.white.opacity(0.8))
+            value().font(.system(size: 28, weight: .bold)).monospacedDigit()
+                .lineLimit(1).minimumScaleFactor(0.6)   // fits 1:23:45, 12.34 mi and 3210 ft
+            Text(label).font(.subheadline).foregroundStyle(.white.opacity(0.8)).lineLimit(1)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }

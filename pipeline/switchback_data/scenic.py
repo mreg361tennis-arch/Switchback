@@ -9,7 +9,7 @@ views     What you see along the way. Every ~200 m along the route, 16 sight lin
           zone carried most of the weight in hikers' ratings of views), then by how varied it is (relief of what
           is seen), so a canyon rim beats a flat plain with the same open horizon. Bare-ground elevation ignores
           trees, so a forest walk can score higher than it looks; that is a known limit.
-landmarks Named sights on or just off the route, weighted by kind (arch, waterfall, cave, pool high; spring,
+landmarks Named sights on or just off the route, weighted by kind (arch, waterfall, cave, pool high, one arch or waterfall about fills it; spring,
           saddle low), each extra one worth less (x0.7), and divided by length so a 13-mile loop doesn't win by
           collecting.
 built     Share of the route within 120 m of a street or road: subtracted, so city loops drop.
@@ -117,7 +117,7 @@ def landmark_score(marks: Sequence[list], length_m: float) -> float:
     ws = sorted((KIND_WEIGHT.get(m[1], 0.5) * (1.0 if m[2] else 0.4) for m in marks), reverse=True)
     total = sum(w * 0.7 ** i for i, w in enumerate(ws))
     miles = max(0.5, length_m / 1609.344)
-    return min(1.0, total / (4.0 * (1 + 0.12 * miles)))
+    return min(1.0, total / (3.0 * (1 + 0.12 * miles)))
 
 
 def score_all(trails: List[dict], grid: Grid, streets: Sequence[List[Coord]], log=print,
