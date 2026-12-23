@@ -257,6 +257,8 @@ struct DrawMap: UIViewRepresentable {
     /// Directions: the destination, drawn as a named pin (the start is the small dot in `taps`).
     var endPin: LonLat? = nil
     var endName: String? = nil
+    /// Directions: the trails around, drawn thin under the route so the map shows where they go.
+    var trailLines: [[LonLat]] = []
     var onTap: (LonLat) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -287,22 +289,34 @@ struct DrawMap: UIViewRepresentable {
         var parent: DrawMap
         weak var map: MLNMapView?
         private var loaded = false
-        private var fitted = false
+        private var fittedKey = ""
+        private var shownLines = ""
         private var shownKey = ""
         private var shownTaps = ""
         private var shownEnd = ""
 
         init(_ p: DrawMap) { parent = p }
 
+        /// Fits the map to `bounds` whenever they change (a route picked, her location found), not only once.
         func fitIfNeeded() {
-            guard !fitted, let map, map.bounds.width > 0, let b = parent.bounds, b.count == 4 else { return }
-            fitted = true
+            guard let map, map.bounds.width > 0, let b = parent.bounds, b.count == 4 else { return }
+            let key = b.map { String(format: "%.5f", $0) }.joined(separator: ",")
+            guard key != fittedKey else { return }
+            let first = fittedKey.isEmpty
+            fittedKey = key
             let bounds = MLNCoordinateBounds(sw: CLLocationCoordinate2D(latitude: b[1], longitude: b[0]),
                                              ne: CLLocationCoordinate2D(latitude: b[3], longitude: b[2]))
-            map.setVisibleCoordinateBounds(bounds, edgePadding: UIEdgeInsets(top: 40, left: 30, bottom: 40, right: 30), animated: false)
+            map.setVisibleCoordinateBounds(bounds, edgePadding: UIEdgeInsets(top: 40, left: 30, bottom: 40, right: 30), animated: !first)
         }
 
         func mapView(_ mapView: MLNMapView, didFinishLoading style: MLNStyle) {
+            let trails = MLNShapeSource(identifier: "draw-trails", shape: nil, options: nil)
+            style.addSource(trails)
+            let tl = MLNLineStyleLayer(identifier: "draw-trails-line", source: trails)
+            tl.lineColor = NSExpression(forConstantValue: MapColors.trail)
+            tl.lineWidth = NSExpression(forConstantValue: 2.5)
+            tl.lineOpacity = NSExpression(forConstantValue: 0.8)
+            style.addLayer(tl)
             let route = MLNShapeSource(identifier: "draw-route", shape: nil, options: nil)
             style.addSource(route)
             let casing = MLNLineStyleLayer(identifier: "draw-route-casing", source: route)
@@ -348,13 +362,22 @@ struct DrawMap: UIViewRepresentable {
             pin.textOptional = NSExpression(forConstantValue: true)
             style.addLayer(pin)
             loaded = true
-            shownKey = ""; shownTaps = ""; shownEnd = ""
+            shownKey = ""; shownTaps = ""; shownEnd = ""; shownLines = ""
             refresh()
             fitIfNeeded()
         }
 
         func refresh() {
             guard loaded, let style = map?.style else { return }
+            let linesKey = "\(parent.trailLines.count)-\(parent.trailLines.first?.first?.lon ?? 0)-\(parent.trailLines.last?.last?.lat ?? 0)"
+            if linesKey != shownLines, let src = style.source(withIdentifier: "draw-trails") as? MLNShapeSource {
+                shownLines = linesKey
+                let feats: [MLNPolylineFeature] = parent.trailLines.filter { $0.count > 1 }.map { l in
+                    var c = l.map { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon) }
+                    return MLNPolylineFeature(coordinates: &c, count: UInt(c.count))
+                }
+                src.shape = feats.isEmpty ? nil : MLNShapeCollectionFeature(shapes: feats)
+            }
             let key = "\(parent.route.count)-\(parent.route.last?.lon ?? 0)-\(parent.route.last?.lat ?? 0)"
             if key != shownKey, let src = style.source(withIdentifier: "draw-route") as? MLNShapeSource {
                 shownKey = key

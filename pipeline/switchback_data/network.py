@@ -15,7 +15,7 @@ from __future__ import annotations
 import heapq
 import math
 import re
-from collections import defaultdict
+from collections import Counter, defaultdict
 from typing import Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
@@ -275,6 +275,9 @@ def stitched(net: dict, steps) -> List[Coord]:
     return pts
 
 
+CONNECTOR = re.compile(r"\b(access|connector|parking|link|spur|cut-?off|tie)\b", re.I)
+
+
 def loop_name(trails: List[dict], net: dict, steps) -> Tuple[str, List[str]]:
     """'Soldier Pass to Brins Mesa Loop': the named trails in walking order that carry at least 10%
     of the distance, at most three, with 'Trail' dropped."""
@@ -287,7 +290,10 @@ def loop_name(trails: List[dict], net: dict, steps) -> Tuple[str, List[str]]:
         share[nm] += ln; total += ln
         if nm and nm not in order:
             order.append(nm)
-    keep = [n for n in order if share[n] >= 0.1 * total][:3]
+    keep = [n for n in order if share[n] >= 0.1 * total]
+    # short links (Parking Access, Baldwin Access, a connector) don't name a loop when a real trail is in it
+    real = [n for n in keep if not (CONNECTOR.search(n) and share[n] < 0.25 * total and share[n] < 1000)]
+    keep = (real if real else keep)[:3]
     short = [n.replace(" Trail", "").replace(" trail", "").strip() for n in keep]
     joined = " to ".join(short)
     # "Tea Cup to Sugar Loaf Loop", not "... Loop Loop"
@@ -431,8 +437,11 @@ def find_loops(trails: List[dict], net: dict, max_loops: Optional[int] = None, t
     # loop seen from two starts ("Soldier to Bridge" and "Bridge to Soldier"). Keep the one that starts at a
     # named trailhead, then at a car park, then the one whose first trail carries most of it.
     def edge_set(f):
-        return {k for k, _ in f["steps"]}
-    order = sorted(ranked, key=lambda x: (x[2]["start_rank"], -x[2]["start_share"], x[1]))
+        # the loop itself, without the stem walked out and back: the same loop from a farther lot is a twin
+        c = Counter(k for k, _ in f["steps"])
+        return {k for k, n in c.items() if n == 1}
+    # a named start first, then the shortest walk in from it (to the nearest 400 m), then the start's own trail
+    order = sorted(ranked, key=lambda x: (x[2]["start_rank"], round(x[2]["stem"] / 400), -x[2]["start_share"], x[1]))
     keep_ids, by_edge, kept_len = set(), defaultdict(list), {}
     n_dupes = 0
     for _, _, f in order:

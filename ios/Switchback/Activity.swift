@@ -161,7 +161,7 @@ struct HikeCard: View {
                     ShareLink(item: gpx) { Label("GPX", systemImage: "square.and.arrow.down") }
                         .buttonStyle(.bordered)
                 }
-                Button { recap = hike } label: { Label("Recap", systemImage: "play.fill") }
+                Button { recap = hike } label: { Label("Recap", systemImage: "play.fill").foregroundStyle(.white) }
                     .buttonStyle(.borderedProminent)
                     .accessibilityIdentifier("recapButton")
             }

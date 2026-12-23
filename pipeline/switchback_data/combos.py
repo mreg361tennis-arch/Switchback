@@ -158,12 +158,23 @@ def build_vias(vias: List[dict], trails: List[dict], net: dict, sampler, parks, 
             profile.append([round(dists[-1], 1), round(ele[-1], 1)])
         park, all_parks = assign_park_by_route(parks, pts)
         lons, lats = [c[0] for c in raw], [c[1] for c in raw]
-        start_name = v["start_name"] or _start_name(raw[0], named_starts)
+        # where the walk starts, for "From ...": a trailhead, car park or road end, never an area or a park
+        sn = (v.get("start_name") or "").strip()
+        if sn and any(w in sn.lower() for w in ("trailhead", "parking", "lot", "car park")):
+            start_name = sn
+        elif sn and v.get("start_kind") in ("trailhead", "trailhead?", "parking"):
+            start_name = f"{sn} trailhead" if v.get("start_kind") != "parking" else f"{sn} parking"
+        else:
+            start_name = _start_name(raw[0], named_starts).removeprefix("From ")
+        if not start_name:
+            where = locality(raw[0], places)
+            start_name = {"parking": "a car park", "road": "a road end"}.get(v.get("start_kind"), "a trailhead") \
+                + (f" {where}" if where else "")
         rec = {
             "id": "via-" + loop_id(steps), "name": v["name"], "key": v["name"].lower(), "source": "via",
             "official": {}, "park_id": park["id"] if park else None, "park_name": park["name"] if park else None,
             "areas": [p["name"] for p in all_parks], "locality": locality(pts[len(pts) // 2], places),
-            "subtitle": start_name or (park["name"] if park else "") or locality(pts[0], places),
+            "subtitle": start_name,
             "city": nearest_city(pts[0], places),
             "start": [round(raw[0][0], 6), round(raw[0][1], 6)], "route_kind": "via",
             **st, "loss_m": round(loss, 1), "max_ele_m": round(float(max(ele)), 1), "min_ele_m": round(float(min(ele)), 1),

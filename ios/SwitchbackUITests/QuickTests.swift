@@ -89,3 +89,24 @@ final class LoopQuickTests: XCTestCase {
         print("QUICK extend button:", ext.exists)
     }
 }
+
+/// Directions: tapping From opens the start picker (the From and To rows each answer their own tap).
+final class DirectionsQuickTests: XCTestCase {
+    func testFromOpensStartPicker() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-UITest"]
+        app.launch()
+        let search = app.textFields["searchField"]
+        XCTAssertTrue(search.waitForExistence(timeout: 30), "app didn't reach Explore")
+        search.tap()
+        search.typeText("Soldier Pass Cave")
+        let place = app.buttons["placeRow-Soldier Pass Cave"]
+        XCTAssertTrue(place.waitForExistence(timeout: 20), "Soldier Pass Cave not listed as a place")
+        place.tap()
+        let fromRow = app.buttons["directions-from"]
+        XCTAssertTrue(fromRow.waitForExistence(timeout: 10), "Directions didn't open")
+        fromRow.tap()
+        XCTAssertTrue(app.navigationBars["Start"].waitForExistence(timeout: 5), "tapping From didn't open the start picker")
+        let s = XCTAttachment(screenshot: app.screenshot()); s.name = "06-from-picker"; s.lifetime = .keepAlways; add(s)
+    }
+}

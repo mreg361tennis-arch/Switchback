@@ -30,6 +30,8 @@ struct DirectionsView: View {
     /// Suggested hikes to this landmark from different sides ("Cathedral Rock via Baldwin"), from the data.
     @State private var suggested: [Trail] = []
     @State private var pickedSuggestion: Trail?
+    /// A suggested hike's own page, opened over Directions; closing it leaves the same hike picked.
+    @State private var cardFor: Trail?
 
     enum End: String, Identifiable { case from, to; var id: String { rawValue } }
 
@@ -38,7 +40,7 @@ struct DirectionsView: View {
             VStack(spacing: 0) {
                 DrawMap(route: pickedSuggestion?.coords ?? (options.indices.contains(selected) ? options[selected].trail.coords : []),
                         taps: [pickedSuggestion?.start ?? walkStart?.coord ?? from?.coord].compactMap { $0 },
-                        bounds: mapBounds, endPin: to?.coord, endName: to?.name, onTap: { p in
+                        bounds: mapBounds, endPin: to?.coord, endName: to?.name, trailLines: nearbyLines, onTap: { p in
                             guard let end = pickOnMap else { return }
                             let place = Place(name: "Dropped pin", kind: "pin", coord: p)
                             if end == .from { from = place } else { to = place }
@@ -142,6 +144,7 @@ struct DirectionsView: View {
                             onPickOnMap: { picking = nil; pickOnMap = end })
                     .environmentObject(store)
             }
+            .sheet(item: $cardFor) { t in NavigateTrailCard(trail: t).environmentObject(store) }
             .onAppear { loc.request() }
             .onChange(of: loc.location) { _, _ in if from == nil { compute() } }
             .task { compute(); await loadPhoto() }
@@ -156,7 +159,11 @@ struct DirectionsView: View {
                 Spacer()
                 Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
             }
+            .contentShape(Rectangle())
         }
+        // a plain style keeps each button to its own line; with the default style a tap anywhere in the List row
+        // fires every button in it, and To (the last) won
+        .buttonStyle(.plain)
         .accessibilityIdentifier("directions-\(end.rawValue)")
     }
 
@@ -187,10 +194,11 @@ struct DirectionsView: View {
                         app.pendingNavigationTrail = t
                         app.tab = .navigate
                         dismiss()
-                    } label: { Label("Start", systemImage: "figure.hiking") }
+                    } label: { StartLabel() }
                         .buttonStyle(.borderedProminent)
-                    Button { openDrive(to: t.start) } label: { Label("Drive there", systemImage: "car.fill") }
+                    Button { cardFor = t } label: { Label("Trail card", systemImage: "info.circle") }
                         .buttonStyle(.bordered)
+                        .accessibilityIdentifier("suggestionCard")
                 }
             }
         }
@@ -233,7 +241,7 @@ struct DirectionsView: View {
                         app.pendingNavigationTrail = o.trail
                         app.tab = .navigate
                         dismiss()
-                    } label: { Label("Start", systemImage: "figure.hiking") }
+                    } label: { StartLabel() }
                         .buttonStyle(.borderedProminent)
                         .accessibilityIdentifier("directionsStart")
                     Button {
@@ -250,8 +258,20 @@ struct DirectionsView: View {
         .accessibilityIdentifier("directionOption-\(o.label)")
     }
 
+    /// The trails around the two ends, drawn under the route.
+    private var nearbyLines: [[LonLat]] {
+        guard let b = mapBounds else { return [] }
+        let pad = 0.02
+        return store.trails.filter { t in
+            !t.isCombo && t.bbox.count == 4 && t.bbox[2] >= b[0] - pad && t.bbox[0] <= b[2] + pad && t.bbox[3] >= b[1] - pad && t.bbox[1] <= b[3] + pad
+        }.flatMap { $0.display.isEmpty ? [$0.coords] : $0.display }
+    }
+
+    /// The whole picked hike, its start and her location (when she's within 30 km), and the destination.
     private var mapBounds: [Double]? {
-        let pts = [from?.coord ?? loc.location, to?.coord].compactMap { $0 }
+        let route = pickedSuggestion?.coords ?? (options.indices.contains(selected) ? options[selected].trail.coords : [])
+        var pts = route + [from?.coord, to?.coord].compactMap { $0 }
+        if from == nil, let here = loc.location, to.map({ Geo.distance(here, $0.coord) < 30_000 }) ?? true { pts.append(here) }
         guard !pts.isEmpty else { return store.regionInfos.first?.bbox }
         let lons = pts.map(\.lon), lats = pts.map(\.lat)
         let pad = 0.01
@@ -277,11 +297,22 @@ struct DirectionsView: View {
         guard let b = store.routeBuilder else { problem = "Directions need the latest trail data. Connect to the internet once and open the app again."; return }
         guard let to else { return }
         guard let toPt = b.snap(to.coord, within: 400) else {
-            problem = "No trail comes within a quarter mile of this \(to.name)\(to.near.map { " (near \($0))" } ?? "")."
             // a hill of the same name that a trail does reach, nearest first
             let same = store.places.filter { $0.id != to.id && $0.kind == to.kind && $0.coreName == to.coreName }
                 .sorted { Geo.distance($0.coord, to.coord) < Geo.distance($1.coord, to.coord) }
-            suggestion = same.first { b.snap($0.coord, within: 400) != nil }
+            if let s = same.first(where: { b.snap($0.coord, within: 400) != nil }) {
+                problem = "No trail comes within a quarter mile of this \(to.name)\(to.near.map { " (near \($0))" } ?? "")."
+                suggestion = s
+                return
+            }
+            // otherwise the nearest trail, one of the same name first ("Soldier Pass" -> Soldier Pass Trail)
+            let kind = to.kindLabel.lowercased()
+            if let near = nearestTrail(to) {
+                problem = "\(to.name) is a \(kind) \(Units.miles(near.1)) from the nearest trail. \(near.0.name) passes that close to it."
+                suggestion = Place(name: near.0.name, kind: "trail", coord: near.2)
+            } else {
+                problem = "\(to.name) is a \(kind) with no trail within about a mile."
+            }
             return
         }
         // where the walk starts: the start itself if it's on a trail, otherwise the trailhead with the shortest walk
@@ -313,6 +344,23 @@ struct DirectionsView: View {
             if Geo.distance(a.point, toPt.point) < 60 { problem = "\(walkStart?.name ?? "The start") is already at \(to.name)." }
             else { problem = "The trails here don't connect \(walkStart?.name ?? "the start") with \(to.name)." }
         }
+    }
+
+    /// The trail closest to a place that the trails don't reach, within 1.5 km: one that shares the place's name
+    /// if there is one (and it is no more than twice as far), else the nearest.
+    private func nearestTrail(_ p: Place) -> (Trail, Double, LonLat)? {
+        var best: (Trail, Double, LonLat)?, named: (Trail, Double, LonLat)?
+        let core = p.coreName
+        for t in store.trails where !t.isCombo && !t.isCustom && t.coords.count > 1 {
+            let pr = Polyline(t.coords).project(p.coord)
+            guard pr.distanceFromLine < 1500 else { continue }
+            let hit = (t, pr.distanceFromLine, pr.point)
+            if pr.distanceFromLine < (best?.1 ?? .infinity) { best = hit }
+            if !core.isEmpty, Place(name: t.name, kind: "trail", coord: t.start).coreName.hasPrefix(core),
+               pr.distanceFromLine < (named?.1 ?? .infinity) { named = hit }
+        }
+        if let named, let best, named.1 <= max(2 * best.1, best.1 + 200) { return named }
+        return best
     }
 
     private func openDrive(to p: LonLat) {
@@ -429,4 +477,16 @@ final class OneShotLocation: NSObject, ObservableObject, CLLocationManagerDelega
         Task { @MainActor in self.location = LonLat(c.longitude, c.latitude) }
     }
     nonisolated func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {}
+}
+
+
+/// The Start button's label: icon and text both white, so a List's accent colour can't hide the icon on green.
+struct StartLabel: View {
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "figure.hiking")
+            Text("Start")
+        }
+        .foregroundStyle(.white)
+    }
 }

@@ -803,7 +803,11 @@ public struct Place: Codable, Hashable, Sendable, Identifiable {
 
 extension Search {
     public static func places(_ query: String, in all: [Place]) -> [Place] {
-        all.map { ($0, score(query, name: $0.name, place: $0.kindLabel + " " + ($0.near ?? ""))) }
+        // a saddle or a historic spot ranks below trailheads of the same name ("Soldier Pass Trailhead" first)
+        all.map { p in
+            let s = score(query, name: p.name, place: p.kindLabel + " " + (p.near ?? ""))
+            return (p, ["saddle", "historic"].contains(p.kind) ? s * 2 / 5 : s)
+        }
             .filter { $0.1 > 0 }
             .sorted { $0.1 != $1.1 ? $0.1 > $1.1 : $0.0.name.count < $1.0.name.count }
             .map { $0.0 }

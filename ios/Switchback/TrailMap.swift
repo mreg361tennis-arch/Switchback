@@ -100,7 +100,9 @@ struct TrailMap: UIViewRepresentable {
         let c = context.coordinator
         c.parent = self
         // keep the position dot and the camera centre in the part of the map that isn't covered
-        if abs(map.contentInset.bottom - bottomInset) > 1 {
+        // Explore: the map never moves when the panel moves; the panel height is used only when centring on
+        // her location or on a trail. Navigate and the trail page keep the camera clear of their panels.
+        if mode != .explore, abs(map.contentInset.bottom - bottomInset) > 1 {
             map.automaticallyAdjustsContentInset = false
             var inset = map.contentInset
             inset.bottom = bottomInset
@@ -125,10 +127,19 @@ struct TrailMap: UIViewRepresentable {
         }
         if locateToken != c.lastLocateToken {
             c.lastLocateToken = locateToken
-            if let loc = map.userLocation?.location {
-                map.setCenter(loc.coordinate, zoomLevel: max(map.zoomLevel, 13), animated: true)
+            if mode == .explore {
+                if let loc = map.userLocation?.location {
+                    if map.zoomLevel < 13 { map.setZoomLevel(13, animated: false) }
+                    let cam = MLNMapCamera(lookingAtCenter: loc.coordinate, altitude: map.camera.altitude, pitch: map.camera.pitch, heading: map.camera.heading)
+                    map.setCamera(cam, withDuration: 0.4, animationTimingFunction: nil,
+                                  edgePadding: UIEdgeInsets(top: 0, left: 0, bottom: bottomInset, right: 0), completionHandler: nil)
+                }
+            } else {
+                if let loc = map.userLocation?.location {
+                    map.setCenter(loc.coordinate, zoomLevel: max(map.zoomLevel, 13), animated: true)
+                }
+                map.userTrackingMode = mode == .navigate ? (northLock ? .follow : .followWithHeading) : .follow
             }
-            map.userTrackingMode = mode == .navigate ? (northLock ? .follow : .followWithHeading) : .follow
             if mode == .navigate && northLock { map.setDirection(0, animated: true) }
         }
         if let b = cameraBounds, b != c.fittedBounds, b.count == 4 {

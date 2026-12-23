@@ -640,7 +640,7 @@ struct CompareReviewsView: View {
 
                 modelPicker
                 Button { Task { await run() } } label: {
-                    Label(running ? "Running…" : "Run comparison", systemImage: "play.fill").frame(maxWidth: .infinity)
+                    Label(running ? "Running…" : "Run comparison", systemImage: "play.fill").frame(maxWidth: .infinity).foregroundStyle(.white)
                 }
                 .buttonStyle(.borderedProminent)
                 .disabled(running || page.loading)

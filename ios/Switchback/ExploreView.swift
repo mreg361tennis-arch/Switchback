@@ -227,7 +227,8 @@ struct ExploreView: View {
                     if let t = selected, detent == .peek { selectedCard(t) }
                     sheetView(H)
                 }
-                if detent == .full { mapButton }
+                // the Map button belongs to the full-screen list only: hide it as soon as the list is dragged down
+                if detent == .full && drag <= 4 { mapButton }
             }
         }
         .coordinateSpace(name: "explore")
