@@ -72,8 +72,70 @@ final class HikeSession: NSObject, ObservableObject, CLLocationManagerDelegate {
         return Date().timeIntervalSince(s)
     }
 
-    func requestPermission() {
-        if manager.authorizationStatus == .notDetermined { manager.requestWhenInUseAuthorization() }
+    func requestPermission() { runPermissionChain() }
+
+    // MARK: first-open permissions, one prompt at a time
+
+    /// Location while using, then (as soon as she allows that) Always, then notifications. Each step waits for
+    /// the last prompt to be answered: the location steps go on from the authorization callback, notifications
+    /// from the app becoming active again once the Always prompt is gone. On a later open it asks only what was
+    /// never asked. Hiking works fully with while-using alone.
+    private var chainRunning = false
+    private var waitingForAlways = false
+    private var alwaysPromptShown = false
+    private static let askedAlwaysKey = "askedAlwaysLocation"
+
+    func runPermissionChain() {
+        guard !chainRunning else { return }
+        chainRunning = true
+        continuePermissionChain()
+    }
+
+    private func continuePermissionChain() {
+        guard chainRunning else { return }
+        switch manager.authorizationStatus {
+        case .notDetermined:
+            manager.requestWhenInUseAuthorization()          // the callback continues the chain
+        case .authorizedWhenInUse where !UserDefaults.standard.bool(forKey: Self.askedAlwaysKey):
+            // iOS shows the Always prompt once; ask only while no other alert is up (the app is active)
+            guard UIApplication.shared.applicationState == .active else { return }
+            UserDefaults.standard.set(true, forKey: Self.askedAlwaysKey)
+            waitingForAlways = true
+            alwaysPromptShown = false
+            manager.requestAlwaysAuthorization()
+            // if iOS shows no prompt (after Allow Once, for example) the app never leaves the active state
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+                guard let self, self.waitingForAlways, !self.alwaysPromptShown else { return }
+                self.waitingForAlways = false
+                self.askNotifications()
+            }
+        default:
+            askNotifications()
+        }
+    }
+
+    private func askNotifications() {
+        UNUserNotificationCenter.current().getNotificationSettings { settings in
+            guard settings.authorizationStatus == .notDetermined else {
+                Task { @MainActor in self.chainRunning = false }
+                return
+            }
+            UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in
+                Task { @MainActor in self.chainRunning = false }
+            }
+        }
+    }
+
+    /// The Always prompt took the screen (the app went inactive) and is now answered (active again).
+    func appWillResignActive() { if waitingForAlways { alwaysPromptShown = true } }
+    func appDidBecomeActive() {
+        if waitingForAlways, alwaysPromptShown {
+            waitingForAlways = false
+            askNotifications()
+        } else if chainRunning, !waitingForAlways, manager.authorizationStatus == .authorizedWhenInUse,
+                  !UserDefaults.standard.bool(forKey: Self.askedAlwaysKey) {
+            continuePermissionChain()
+        }
     }
 
     func start(trail: Trail?) {
@@ -98,9 +160,8 @@ final class HikeSession: NSObject, ObservableObject, CLLocationManagerDelegate {
         state = .running
         live.start(trailName: trail?.name ?? "Hike", startDate: startDate!, state: activityState())
         liveActivityOn = live.isRunning
-        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
-        if manager.authorizationStatus == .notDetermined { manager.requestWhenInUseAuthorization() }
-        if manager.authorizationStatus == .authorizedWhenInUse { manager.requestAlwaysAuthorization() }
+        // anything never asked (first open skipped under a test, say) is asked now, in the same order
+        if !Config.isUITest { runPermissionChain() }
         resumeUpdates()
         try? AVAudioSession.sharedInstance().setCategory(.playback, options: [.mixWithOthers, .duckOthers])
     }
@@ -298,7 +359,11 @@ final class HikeSession: NSObject, ObservableObject, CLLocationManagerDelegate {
 
     nonisolated func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
         let s = manager.authorizationStatus
-        Task { @MainActor in self.authorization = s }
+        Task { @MainActor in
+            self.authorization = s
+            // while-using was just answered: go on to Always, then notifications
+            if self.chainRunning, !self.waitingForAlways, s != .notDetermined { self.continuePermissionChain() }
+        }
     }
 
     nonisolated func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {

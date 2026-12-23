@@ -1,4 +1,6 @@
 import Network
+import UserNotifications
+import CoreLocation
 import PhotosUI
 import Security
 import SwiftUI
@@ -788,12 +790,37 @@ struct SettingsView: View {
     @State private var masked = KeyStore.masked
     @State private var npsField = ""
     @State private var npsMasked = KeyStore.maskedKey(service: KeyStore.npsService)
+    @AppStorage("permissionsRowHidden") private var permissionsRowHidden = false
+    @State private var locationAlways = true
+    @State private var notificationsOn = true
 
     var body: some View {
         Form {
+            // a permission she turned down isn't asked again; this row takes her to the iPhone's settings instead
+            if !permissionsRowHidden && (!locationAlways || !notificationsOn) {
+                Section {
+                    Button {
+                        if let u = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(u) }
+                    } label: {
+                        Label(!locationAlways && !notificationsOn ? "Turn on Always location and notifications"
+                              : !locationAlways ? "Set location to Always" : "Turn on notifications",
+                              systemImage: "gearshape")
+                    }
+                    .accessibilityIdentifier("openPhoneSettings")
+                    Button("Hide this", role: .cancel) { permissionsRowHidden = true }.font(.footnote)
+                } footer: {
+                    Text("Always lets a hike keep recording and warn you off-trail with the screen off; notifications carry those warnings and the sunset alert. Hiking works with location while using the app.")
+                }
+            }
             Section {
                 Toggle("Terrain shading and contours in quick downloads", isOn: $downloadExtras)
             } footer: { Text("Used by the download button on trail cards. Trail and park pages ask each time.") }
+                .task {
+                    let s = CLLocationManager().authorizationStatus
+                    locationAlways = s == .authorizedAlways || s == .notDetermined
+                    let n = await UNUserNotificationCenter.current().notificationSettings()
+                    notificationsOn = n.authorizationStatus != .denied
+                }
             Section {
                 Picker("Load reviews", selection: $loadingMode) {
                     ForEach(ReviewLoading.allCases) { Text($0.rawValue).tag($0.rawValue) }

@@ -71,5 +71,9 @@ struct RootView: View {
         }
         .tint(Color.brand)
         .onAppear { if !Config.isUITest { hike.requestPermission() } }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in hike.appWillResignActive() }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+            if !Config.isUITest { hike.appDidBecomeActive() }
+        }
     }
 }
