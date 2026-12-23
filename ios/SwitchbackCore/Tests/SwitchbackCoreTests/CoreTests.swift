@@ -382,6 +382,8 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(Search.trails("soldier pass", in: [t]).count, 1)
         XCTAssertEqual(t.cityState, "Sedona, AZ")
         XCTAssertTrue(t.placeLine.hasSuffix("Sedona, AZ"))
+    }
+
     func testTrailSplitsParseChainAndTrail() throws {
         let hits = TrailSplits.hits(Data(#"{"type":"FeatureCollection","features":[{"type":"Feature","geometry":{"type":"Point","coordinates":[-83.5,35.6]},"properties":{"osm_relation_id":123,"name":"Alum Cave","distance_m":7400,"ascent_m":700}},{"properties":{"name":""}}]}"#.utf8))
         XCTAssertEqual(hits.count, 1)
