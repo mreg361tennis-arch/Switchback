@@ -1,9 +1,8 @@
 name: iPhone app (unsigned IPA)
 
+# Started by hand only (Dec 23 2026): GitHub's Macs are scarce, so Codemagic builds first
+# and this run is the backup that puts the same version on the release page.
 on:
-  push:
-    branches: [main]
-    paths: ["ios/**", ".github/workflows/ios.yml"]
   workflow_dispatch:
     inputs:
       publish:
@@ -21,7 +20,7 @@ permissions:
 
 concurrency:
   group: ios
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   build:
@@ -99,6 +98,9 @@ jobs:
           zip -qry ../Switchback-no-widget.ipa Payload
           ls -la ../Switchback.ipa ../Switchback-no-widget.ipa
 
+      - name: Check the IPA (identifier, name, version, icon)
+        run: bash ci/check_ipa.sh Switchback.ipa Switchback-no-widget.ipa
+
       - uses: actions/upload-artifact@v4
         with:
           name: Switchback-ipa
@@ -136,6 +138,7 @@ jobs:
 
       - name: Quick check on an iPhone 16 simulator, after the IPA is published (never holds it back)
         id: uitest
+        if: ${{ inputs.full_ui }}
         working-directory: ios
         continue-on-error: true
         env:

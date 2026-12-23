@@ -1,50 +1,125 @@
 # Second place to build the iPhone app when GitHub's Macs are busy.
 # Builds start only by hand in Codemagic (no triggering events), so the free minutes last.
-# Compile and package only: the same unsigned IPAs as the GitHub workflow, no simulator checks.
+# Two workflows, same build:
+#   "Switchback unsigned IPA"            IPAs under Artifacts only. Needs nothing set up.
+#   "Switchback IPA to GitHub release"   also puts them on the app-latest release page.
+#       Needs a variable group named github_release in Codemagic's own settings, holding
+#       GITHUB_TOKEN (a fine-grained token for this one repository, Contents: read and write).
+#       The token lives only in Codemagic, never in this file. Without it, the upload is skipped.
+# Every step stops at the first error, and the IPA is opened and checked before it counts.
+
+definitions:
+  env: &env
+    xcode: 26.6          # same Xcode as GitHub's build (26.6); "latest" was 27.2
+    vars:
+      SITE_URL: https://mreg361tennis-arch.github.io/Switchback
+  scripts:
+    - &ship_data
+      name: Ship current trail data inside the app
+      script: |
+        set +e
+        mkdir -p ios/Switchback/Resources/Bundled
+        if curl -sf "$SITE_URL/data/regions.json" -o /tmp/regions.json; then
+          python3 - <<'PY'
+        import json, subprocess, os
+        idx = json.load(open("/tmp/regions.json"))
+        for r in idx["regions"]:
+            out = f"ios/Switchback/Resources/Bundled/region-{r['id']}.json"
+            subprocess.run(["curl", "-sf", os.environ["SITE_URL"] + "/" + r["bundle"], "-o", out], check=True)
+            print("bundled", r["id"], os.path.getsize(out))
+        PY
+        else
+          echo "trail data site not reachable; the app downloads it on first launch"
+        fi
+    - &generate
+      name: Generate Xcode project
+      script: |
+        set -euo pipefail
+        xcodebuild -version
+        cd ios
+        brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
+        xcodegen generate
+    - &build
+      name: Build unsigned IPA
+      script: |
+        set -euo pipefail
+        cd ios
+        mkdir -p "$CM_BUILD_DIR/logs"
+        LOG="$CM_BUILD_DIR/logs/xcodebuild.log"
+        if ! xcodebuild -project Switchback.xcodeproj -scheme Switchback -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build > "$LOG" 2>&1; then
+          tail -15 "$LOG"
+          echo
+          echo "================ COMPILE ERRORS (send a screenshot of these) ================"
+          grep -E "error:" "$LOG" | sed "s#$CM_BUILD_DIR/##" | sort -u | head -60
+          echo "============================================================================="
+          exit 1
+        fi
+        tail -5 "$LOG"
+        rm -rf Payload && mkdir Payload
+        cp -R build/Build/Products/Release-iphoneos/Switchback.app Payload/
+        zip -qry ../Switchback.ipa Payload
+        rm -rf Payload/Switchback.app/PlugIns
+        zip -qry ../Switchback-no-widget.ipa Payload
+        ls -la ../Switchback.ipa ../Switchback-no-widget.ipa
+    - &check
+      name: Check the IPA (identifier, name, version, icon)
+      script: |
+        set -euo pipefail
+        bash ci/check_ipa.sh Switchback.ipa Switchback-no-widget.ipa
+  artifacts: &artifacts
+    - Switchback.ipa
+    - Switchback-no-widget.ipa
+    - logs/*.log
+
 workflows:
   switchback-ipa:
     name: Switchback unsigned IPA
     instance_type: mac_mini_m2
     max_build_duration: 40
+    environment: *env
+    scripts: [*ship_data, *generate, *build, *check]
+    artifacts: *artifacts
+
+  switchback-ipa-release:
+    name: Switchback IPA to GitHub release
+    instance_type: mac_mini_m2
+    max_build_duration: 40
     environment:
-      xcode: latest
+      xcode: 26.6
+      groups:
+        - github_release
       vars:
         SITE_URL: https://mreg361tennis-arch.github.io/Switchback
     scripts:
-      - name: Ship current trail data inside the app
+      - *ship_data
+      - *generate
+      - *build
+      - *check
+      - name: Put the IPAs on the GitHub release page (app-latest)
         script: |
-          set +e
-          mkdir -p ios/Switchback/Resources/Bundled
-          if curl -sf "$SITE_URL/data/regions.json" -o /tmp/regions.json; then
-            python3 - <<'PY'
-          import json, subprocess, os
-          idx = json.load(open("/tmp/regions.json"))
-          for r in idx["regions"]:
-              out = f"ios/Switchback/Resources/Bundled/region-{r['id']}.json"
-              subprocess.run(["curl", "-sf", os.environ["SITE_URL"] + "/" + r["bundle"], "-o", out], check=True)
-              print("bundled", r["id"], os.path.getsize(out))
-          PY
-          else
-            echo "trail data site not reachable; the app downloads it on first launch"
+          set -euo pipefail
+          if [ -z "${GITHUB_TOKEN:-}" ]; then
+            echo "No GITHUB_TOKEN in the github_release group: skipping the release page. The IPAs are under Artifacts."
+            exit 0
           fi
-      - name: Generate Xcode project
-        script: |
-          cd ios
-          brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
-          xcodegen generate
-      - name: Build unsigned IPA
-        script: |
-          cd ios
-          set -o pipefail
-          xcodebuild -project Switchback.xcodeproj -scheme Switchback -configuration Release \
-            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build 2>&1 | tail -40
-          rm -rf Payload && mkdir Payload
-          cp -R build/Build/Products/Release-iphoneos/Switchback.app Payload/
-          zip -qry ../Switchback.ipa Payload
-          rm -rf Payload/Switchback.app/PlugIns
-          zip -qry ../Switchback-no-widget.ipa Payload
-          ls -la ../Switchback.ipa ../Switchback-no-widget.ipa
-    artifacts:
-      - Switchback.ipa
-      - Switchback-no-widget.ipa
+          export GH_TOKEN="$GITHUB_TOKEN"
+          command -v gh >/dev/null || brew install gh
+          REPO=mreg361tennis-arch/Switchback
+          V=$(grep -m1 MARKETING_VERSION ios/project.yml | sed 's/.*"\(.*\)".*/\1/')
+          B=$(grep -m1 CURRENT_PROJECT_VERSION ios/project.yml | sed 's/.*"\(.*\)".*/\1/')
+          SHA=$(git rev-parse --short HEAD)
+          FILES="Switchback.ipa Switchback-no-widget.ipa"
+          rm -rf prev && mkdir prev
+          if gh release download app-latest -R $REPO -D prev 2>/dev/null && ls prev/*.ipa >/dev/null 2>&1; then
+            PN=$(gh release view app-latest -R $REPO --json name --jq .name 2>/dev/null || echo "previous build")
+            gh release delete previous -R $REPO -y --cleanup-tag 2>/dev/null || true
+            gh release create previous prev/*.ipa -R $REPO --prerelease --latest=false --title "Previous: $PN" \
+              --notes "The build that was on app-latest before $(date -u +%Y-%m-%d), kept so it can be reinstalled." || true
+          fi
+          gh release delete app-latest -R $REPO -y --cleanup-tag 2>/dev/null || true
+          gh release create app-latest $FILES -R $REPO --title "Switchback $V ($B) (latest build)" \
+            --notes "Unsigned build of $SHA (version $V, build $B), built on Codemagic $(date -u +%Y-%m-%d). Sign and install Switchback.ipa with Feather. If the Lock Screen widget stops it installing, use Switchback-no-widget.ipa." --latest
+          echo "Published: https://github.com/$REPO/releases/tag/app-latest"
+    artifacts: *artifacts
