@@ -41,6 +41,7 @@ struct ExploreView: View {
     @AppStorage("layerHillshade") private var hillshade = true
     @AppStorage("layerContours") private var contours = true
     @AppStorage("layer3DBuildings") private var buildings3D = false
+    @AppStorage("layerSatellite") private var satellite = false
     @State private var filter = TrailFilter()
     @State private var query = ""
     @State private var sort = TrailSort.closest
@@ -175,7 +176,7 @@ struct ExploreView: View {
                      },
                      onLongPress: { p in directionsTo = Place(name: "Dropped pin", kind: "pin", coord: p) },
                      onRegionChange: { b, z in visible = b; zoom = z },
-                     onMapReady: { handle.map = $0 }, pins: store.pins, buildings3D: buildings3D)
+                     onMapReady: { handle.map = $0 }, pins: store.pins, buildings3D: buildings3D, satellite: satellite)
                 .ignoresSafeArea(edges: .top)
                 .accessibilityIdentifier("exploreMap")
 
@@ -202,9 +203,15 @@ struct ExploreView: View {
                     Menu {
                         Toggle("Terrain shading", isOn: $hillshade)
                         Toggle("Contour lines", isOn: $contours)
-                        Toggle("3D buildings", isOn: $buildings3D)
+                        Toggle("Satellite", isOn: $satellite)
                     } label: { circleIcon("square.3.layers.3d") }
                     .accessibilityLabel("Map layers")
+                    Divider().frame(width: 30)
+                    Button { buildings3D.toggle() } label: {
+                        Text(buildings3D ? "2D" : "3D").font(.system(size: 15, weight: .bold)).frame(width: 48, height: 48)
+                    }
+                    .accessibilityIdentifier("toggle3D")
+                    .accessibilityLabel(buildings3D ? "Flat map" : "Tilted map with 3D buildings")
                     Divider().frame(width: 30)
                     Button { prepareViewDownload(geo, sheet: sh) } label: { circleIcon("arrow.down.circle") }
                         .accessibilityIdentifier("downloadAreaButton")

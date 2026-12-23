@@ -13,6 +13,7 @@ struct NavigateView: View {
     @AppStorage("layerHillshade") private var hillshade = true
     @AppStorage("layerContours") private var contours = true
     @AppStorage("layer3DBuildings") private var buildings3D = false
+    @AppStorage("layerSatellite") private var satellite = false
     @State private var barHeight: CGFloat = 0
 
     var body: some View {
@@ -32,7 +33,7 @@ struct NavigateView: View {
         ZStack(alignment: .bottom) {
             TrailMap(mode: picked == nil ? .navigate : .detail, focus: picked, locateToken: locateToken,
                      cameraBounds: picked?.bbox, bottomInset: barHeight, hillshade: hillshade, contours: contours,
-                     pins: store.pins, buildings3D: buildings3D)
+                     pins: store.pins, buildings3D: buildings3D, satellite: satellite)
                 .id(picked?.id ?? "free")
                 .ignoresSafeArea(edges: .top)
                 .accessibilityIdentifier("navigateMap")
@@ -59,9 +60,14 @@ struct NavigateView: View {
                         Menu {
                             Toggle("Terrain shading", isOn: $hillshade)
                             Toggle("Contour lines", isOn: $contours)
-                            Toggle("3D buildings", isOn: $buildings3D)
+                            Toggle("Satellite", isOn: $satellite)
                         } label: { icon("square.3.layers.3d") }
                         .accessibilityLabel("Map layers")
+                        Divider().frame(width: 30)
+                        Button { buildings3D.toggle() } label: {
+                            Text(buildings3D ? "2D" : "3D").font(.system(size: 15, weight: .bold)).frame(width: 44, height: 44)
+                        }
+                        .accessibilityLabel(buildings3D ? "Flat map" : "Tilted map with 3D buildings")
                         Divider().frame(width: 30)
                         Menu {
                             Toggle("Spoken alerts and mile splits", isOn: $hike.voiceEnabled)
@@ -158,7 +164,7 @@ struct NavigateView: View {
                      bottomInset: panelHeight + 8, hillshade: hillshade, contours: contours,
                      northLock: northLock, routeReversed: returning, onFollowChange: { following = $0 },
                      pins: store.pins, cueMarker: hike.nextCueCoordinate,
-                     marker: navScrub.flatMap { d in hike.engine.map { $0.route.point(at: d) } }, buildings3D: buildings3D)
+                     marker: navScrub.flatMap { d in hike.engine.map { $0.route.point(at: d) } }, buildings3D: buildings3D, satellite: satellite)
                 .ignoresSafeArea(edges: .top)
             VStack(spacing: 8) {
                 if let cue = hike.nextCue, let d = hike.distanceToCue { turnPanel(cue, distance: d) }
@@ -201,10 +207,17 @@ struct NavigateView: View {
                         Menu {
                             Toggle("Terrain shading", isOn: $hillshade)
                             Toggle("Contour lines", isOn: $contours)
-                            Toggle("3D buildings", isOn: $buildings3D)
+                            Toggle("Satellite", isOn: $satellite)
                             Toggle("Spoken turns and alerts", isOn: $hike.voiceEnabled)
                         } label: { roundIcon("square.3.layers.3d") }
                         .accessibilityLabel("Map layers and voice")
+                        Button { buildings3D.toggle() } label: {
+                            Text(buildings3D ? "2D" : "3D").font(.system(size: 15, weight: .bold)).frame(width: 46, height: 46)
+                                .background(.regularMaterial, in: Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("toggle3DNav")
+                        .accessibilityLabel(buildings3D ? "Flat map" : "Tilted map with 3D buildings")
                     }
                 }
             }

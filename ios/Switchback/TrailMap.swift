@@ -38,7 +38,10 @@ struct TrailMap: UIViewRepresentable {
     var landmarks: [Landmark] = []            // viewpoints, peaks, springs, waterfalls, arches on the trail
     var cueMarker: LonLat? = nil              // navigate: where the next turn is
     var marker: LonLat? = nil                 // detail: the spot picked on the elevation chart
+    /// 3D: the map tilts and shows buildings in 3D (MapLibre on iPhone draws no raised terrain).
     var buildings3D = false
+    /// Aerial photos under the trails: USGS in the US, Sentinel-2 cloudless elsewhere.
+    var satellite = false
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -70,6 +73,22 @@ struct TrailMap: UIViewRepresentable {
             map.preferredFramesPerSecond = MLNMapViewPreferredFramesPerSecond(rawValue: 30)
         }
         context.coordinator.map = map
+        // the imagery credit, shown on the map while the photos are
+        let credit = UILabel()
+        credit.text = "Imagery: USGS The National Map · Sentinel-2 cloudless by EOX (Copernicus Sentinel data 2024)"
+        credit.font = .systemFont(ofSize: 9)
+        credit.textColor = .white
+        credit.backgroundColor = UIColor.black.withAlphaComponent(0.45)
+        credit.numberOfLines = 2
+        credit.isHidden = true
+        credit.translatesAutoresizingMaskIntoConstraints = false
+        map.addSubview(credit)
+        NSLayoutConstraint.activate([
+            credit.leadingAnchor.constraint(equalTo: map.leadingAnchor, constant: 6),
+            credit.trailingAnchor.constraint(lessThanOrEqualTo: map.trailingAnchor, constant: -40),
+            credit.bottomAnchor.constraint(equalTo: map.safeAreaLayoutGuide.bottomAnchor, constant: -4),
+        ])
+        context.coordinator.credit = credit
         let ready = onMapReady
         DispatchQueue.main.async { ready(map) }
         return map
@@ -121,6 +140,7 @@ struct TrailMap: UIViewRepresentable {
         weak var map: MLNMapView?
         var styleLoaded = false
         var lastLocateToken = 0
+        weak var credit: UILabel?
         var appliedLock = false
         private var shownRoute: String?
         var fittedBounds: [Double]?
@@ -144,7 +164,8 @@ struct TrailMap: UIViewRepresentable {
         }
         private var shownTrailIds: [String] = []
         private var shownParts: [[Double]] = []
-        private var shownLayers: (Bool, Bool, Bool)?
+        private var shownLayers: (Bool, Bool, Bool, Bool)?
+        private var shownTilt: Bool?
         private var shownPins: [UserPin] = []
         private var shownLandmarks: [Landmark] = []
         private var shownCue: LonLat?
@@ -256,12 +277,23 @@ struct TrailMap: UIViewRepresentable {
 
         func applyLayerVisibility() {
             guard styleLoaded, let style = map?.style else { return }
-            let want = (parent.hillshade, parent.contours, parent.buildings3D)
+            let want = (parent.hillshade, parent.contours, parent.buildings3D, parent.satellite)
             if let s = shownLayers, s == want { return }
             shownLayers = want
             style.layer(withIdentifier: "sb-hillshade")?.isVisible = want.0
             for id in ["sb-contours", "sb-contour-labels"] { style.layer(withIdentifier: id)?.isVisible = want.1 }
             for l in style.layers where l is MLNFillExtrusionStyleLayer { l.isVisible = want.2 }
+            for id in ["sb-sat-world", "sb-sat-us"] { style.layer(withIdentifier: id)?.isVisible = want.3 }
+            credit?.isHidden = !want.3
+            if shownTilt != want.2, let map {
+                let first = shownTilt == nil
+                shownTilt = want.2
+                if !(first && !want.2) {
+                    let cam = map.camera
+                    cam.pitch = want.2 ? 55 : 0
+                    map.setCamera(cam, animated: !first)
+                }
+            }
         }
         private var shownWalkedCount = -1
         private var shownFocus: String?
@@ -272,6 +304,7 @@ struct TrailMap: UIViewRepresentable {
             styleLoaded = true
             addLayers(style)
             shownTrailIds = []; shownWalkedCount = -1; shownFocus = nil; shownParts = []; shownLayers = nil; shownRoute = nil
+            shownTilt = nil
             shownPins = []; shownCue = nil; shownMarker = nil
             addOverlayLayers(style)
             refreshData()
@@ -316,7 +349,38 @@ struct TrailMap: UIViewRepresentable {
             NSExpression(format: "mgl_interpolate:withCurveType:parameters:stops:($zoomLevel, 'linear', nil, %@)", stops)
         }
 
+        /// Aerial photos, hidden until switched on, drawn over the land and water fills but under roads,
+        /// labels and trails, so those stay readable on top.
+        private func addSatellite(_ style: MLNStyle) {
+            let below = style.layers.first { l in
+                guard let line = l as? MLNLineStyleLayer else { return l is MLNSymbolStyleLayer }
+                let id = line.identifier.lowercased()
+                return id.contains("road") || id.contains("highway") || id.contains("transport") || id.contains("path")
+                    || id.contains("tunnel") || id.contains("bridge") || id.contains("boundary")
+            }
+            // Sentinel-2 cloudless, 10 m, everywhere (CC BY-NC-SA 4.0, credit required)
+            let world = MLNRasterTileSource(identifier: "sb-sat-world", tileURLTemplates: [
+                "https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2024_3857/default/GoogleMapsCompatible/{z}/{y}/{x}.jpg"],
+                options: [.tileSize: 256, .maximumZoomLevel: 14,
+                          .attributionHTMLString: "Sentinel-2 cloudless - https://s2maps.eu by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2024)"])
+            // USGS NAIP orthoimagery, about 1 m, in the US only (public domain)
+            let us = MLNRasterTileSource(identifier: "sb-sat-us", tileURLTemplates: [
+                "https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/{z}/{y}/{x}"],
+                options: [.tileSize: 256, .maximumZoomLevel: 16,
+                          .coordinateBounds: NSValue(mlnCoordinateBounds: MLNCoordinateBounds(
+                              sw: CLLocationCoordinate2D(latitude: 24.4, longitude: -125.0),
+                              ne: CLLocationCoordinate2D(latitude: 49.5, longitude: -66.8))),
+                          .attributionHTMLString: "USGS The National Map: Orthoimagery"])
+            style.addSource(world); style.addSource(us)
+            for src in [world, us] {
+                let l = MLNRasterStyleLayer(identifier: src.identifier, source: src)
+                l.isVisible = false
+                if let below { style.insertLayer(l, below: below) } else { style.addLayer(l) }
+            }
+        }
+
         func addLayers(_ style: MLNStyle) {
+            addSatellite(style)
             let trails = MLNShapeSource(identifier: "sb-trails", shape: nil, options: nil)
             style.addSource(trails)
             let walked = MLNShapeSource(identifier: "sb-walked", shape: nil, options: nil)
