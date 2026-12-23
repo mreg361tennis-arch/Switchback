@@ -577,7 +577,7 @@ struct ExploreView: View {
             ForEach(places.prefix(5)) { p in
                 Button { directionsTo = p } label: {
                     HStack(spacing: 10) {
-                        Image(systemName: p.symbol).frame(width: 24).foregroundStyle(Color.brand)
+                        Image(systemName: "mappin.circle.fill").font(.title3).frame(width: 24).foregroundStyle(Color.brand)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(p.name).font(.headline)
                             Text(p.subtitle + " · Directions").font(.caption).foregroundStyle(.secondary)

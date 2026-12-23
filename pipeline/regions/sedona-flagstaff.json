@@ -54,6 +54,7 @@
       "Sugar Loaf"
     ]
   ],
+  "drop_routes": ["Humphreys Peak via Abineau"],
   "via_checks": [
     {
       "to": "Cathedral Rock",

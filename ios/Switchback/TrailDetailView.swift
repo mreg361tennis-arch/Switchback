@@ -125,6 +125,9 @@ struct TrailDetailView: View {
                 Label(trail.scenicLine, systemImage: "sparkles").font(.subheadline).foregroundStyle(Color.brand)
                     .accessibilityIdentifier("scenicReasons")
             }
+            if let n = trail.endNote {
+                Label(n, systemImage: "arrow.up.to.line").font(.subheadline).foregroundStyle(.orange)
+            }
             if let side = trail.sideLine {
                 Label(side, systemImage: "arrow.turn.up.right").font(.subheadline).foregroundStyle(.secondary)
             }

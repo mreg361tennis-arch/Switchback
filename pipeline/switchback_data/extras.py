@@ -221,13 +221,14 @@ def mark_side_trails(trails, landmarks, log=print) -> int:
             by_core.setdefault(_core(n), []).append((c, n))
     count = 0
     for t in trails:
-        if t.get("source") in ("combo", "via") or t.get("length_m", 1e9) > 2 * 1609.344:
+        # a short trail off another one: at most 700 m each way (the cave spur, the arch spur), not the main trail
+        if t.get("source") in ("combo", "via") or t.get("one_way_m", t.get("length_m", 1e9)) > 700:
             continue
         marks = by_core.get(_core(t["name"]))
         if not marks:
             continue
         ends = [tuple(t["coords"][0]), tuple(t["coords"][-1])]
-        hit = next((n for c, n in marks for e in ends if haversine_m(c, e) <= 200), None)
+        hit = next((n for c, n in marks for e in ends if haversine_m(c, e) <= 200 and n.lower() != t["name"].lower()), None)
         if hit:
             t["side_to"] = hit
             count += 1

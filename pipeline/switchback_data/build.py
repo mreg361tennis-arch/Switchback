@@ -272,19 +272,57 @@ def main(argv=None):
         i = street_tree_all.nearest(shapely.Point(c))
         return round(shapely.Point(c).distance(street_tree_all.geometries[i]) * 100_000)
 
+    node_deg = Counter()
+    for ti, a0, a1, n0, n1, ln in net["edges"]:
+        node_deg[n0] += 1; node_deg[n1] += 1
+
+    def unnamed_end_m(steps):
+        """Metres at the end of a route on unnamed paths (links that are not a mapped, named trail)."""
+        m = 0.0
+        for k, _ in reversed(steps):
+            if net["edges"][k][0] < nt:
+                break
+            m += net["edges"][k][5]
+        return m
+
+    def dry_crossing_problem(steps):
+        """A year-round creek crossed on an unnamed path with no bridge or ford mapped. A named trail that
+        crosses the water itself is kept, with a label."""
+        for k, _ in steps:
+            if k in wet and net["edges"][k][0] >= nt and not wet[k][1]:
+                return wet[k][0]
+        return None
+
+    def ends_at_trail_end(v):
+        if v.get("_own_end"):
+            return True
+        if node_tree is None:
+            return False
+        i = node_tree.query_nearest(shapely.Point(tuple(v["coords"][-1])), max_distance=30 / 100_000.0)
+        return len(i) > 0 and node_deg[int(i[0])] == 1
+
+    removed = set(region.get("drop_routes", []))
     dropped = Counter()
     kept_vias, seen_steps = [], set()
     for v in via_recs:
         key = frozenset(k for k, _ in v["combo"]["edges"])
         reach = 800 if v.get("_own_end") else 400
-        if not drivable(v["start"]):
+        if v["name"] in removed:
+            dropped["route: removed by hand"] += 1
+        elif not drivable(v["start"]):
             dropped["route: no road or car park at the start"] += 1
         elif min(haversine_m(tuple(v["coords"][-1]), tuple(c)) for c in v.get("_to_coords", [v["coords"][-1]])) > reach:
             dropped["route: doesn't end at the place"] += 1
+        elif unnamed_end_m(v["combo"]["edges"]) >= 1000:
+            # the last kilometre or more on paths with no name: often a social trail (Humphreys Peak via Abineau)
+            dropped["route: reaches the place on an unnamed path"] += 1
+        elif dry_crossing_problem(v["combo"]["edges"]):
+            dropped["route: crosses a year-round creek off the trails, no bridge"] += 1
         elif v.get("_to_kind") in ("peak", "volcano") and v.get("_to_coord") and \
                 haversine_m(tuple(v["coords"][-1]), tuple(v["_to_coord"])) > 200 and \
-                v["profile"][-1][1] < float(sampler.profile([tuple(v["_to_coord"])])[0]) - 30:
-            # far from the summit point and more than 30 m (100 ft) below it; a flat-topped mesa reached at its rim passes
+                v["profile"][-1][1] < (top := float(sampler.profile([tuple(v["_to_coord"])])[0])) - 30 and \
+                not ends_at_trail_end(v):
+            # far from the summit point and more than 30 m (100 ft) below it, and not where a mapped trail ends
             dropped["route: ends below the summit"] += 1
         elif " via " in v["name"] and not any(network_short(p) in v["name"] for p in v["combo"]["parts"]):
             dropped["route: named for a trail it doesn't use"] += 1
@@ -292,16 +330,31 @@ def main(argv=None):
             dropped["route: duplicate"] += 1
         else:
             seen_steps.add(key)
+            if v.get("_to_kind") in ("peak", "volcano") and v.get("_to_coord") and \
+                    haversine_m(tuple(v["coords"][-1]), tuple(v["_to_coord"])) > 200:
+                below = float(sampler.profile([tuple(v["_to_coord"])])[0]) - v["profile"][-1][1]
+                if below > 30:
+                    v["end_note"] = (f"The mapped trail stops about {round(below * 3.28084, -1):.0f} ft below the top of "
+                                     f"{v['via_to']}; this route ends there.")
             kept_vias.append(v)
     kept_loops = []
     for lp in loops:
         if not drivable(lp["start"]):
             dropped["loop: no road or car park at the start"] += 1
+        elif dry_crossing_problem(lp["combo"]["edges"]):
+            dropped["loop: crosses a year-round creek off the trails, no bridge"] += 1
         else:
+            creek = next((wet[k] for k, _ in lp["combo"]["edges"] if k in wet), None)
+            if creek:
+                lp["wet_crossing"] = f"Crosses {creek[0]} at a ford" if creek[1] else f"Crosses {creek[0]}, no bridge mapped"
             kept_loops.append(lp)
     bad = [lp for lp in loops if lp not in kept_loops][:6]
     for lp in bad:
         log(f"check dropped loop: {lp['name']} ({lp.get('subtitle')}) start {lp['start']}, nearest street ~{street_gap(lp['start'])} m")
+    for c, name in od.trailheads:
+        if name and "soldier pass" in name.lower():
+            log(f"start check at {name}: {'passes' if drivable(c) else 'fails'} "
+                f"(street ~{street_gap(c)} m; walk-in limit {WALK_IN_M} m along trails)")
     total = len(via_recs) + len(loops)
     log(f"checks: kept {len(kept_vias)} of {len(via_recs)} suggested routes and {len(kept_loops)} of {len(loops)} loops; "
         f"dropped: {dict(dropped) or 'none'}")

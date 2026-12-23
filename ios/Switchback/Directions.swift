@@ -170,6 +170,7 @@ struct DirectionsView: View {
                     }
                     if let st = t.subtitle, !st.isEmpty { Text("From \(st)").font(.subheadline).foregroundStyle(.secondary) }
                     if let w = t.wetCrossing { Label(w, systemImage: "drop.triangle").font(.caption).foregroundStyle(.orange) }
+                    if let n = t.endNote { Label(n, systemImage: "arrow.up.to.line").font(.caption).foregroundStyle(.orange) }
                     HStack(spacing: 8) {
                         DifficultyBadge(difficulty: t.difficulty)
                         Text(t.lengthText); Text("·")
