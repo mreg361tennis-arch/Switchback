@@ -187,6 +187,9 @@ final class CoreTests: XCTestCase {
     func testFormats() {
         XCTAssertEqual(Units.miles(1609.344 * 2.26), "2.3 mi")
         XCTAssertEqual(Units.duration(minutes: 95), "1 h 35 min")
+        XCTAssertEqual(Units.shortDuration(minutes: 93), "1h 33m")
+        XCTAssertEqual(Units.shortDuration(minutes: 645), "10h 45m")
+        XCTAssertEqual(Units.shortDuration(minutes: 45), "45m")
         XCTAssertEqual(Units.pace(meters: 1609.344, seconds: 1200), "20:00 /mi")
     }
 

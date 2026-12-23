@@ -133,7 +133,7 @@ struct TrailDetailView: View {
                 Divider().frame(height: 36)
                 stat(Units.feet(trail.gainM), "Elev. gain")
                 Divider().frame(height: 36)
-                stat(Units.duration(minutes: trail.minutes), "Est. time")
+                stat(Units.shortDuration(minutes: trail.minutes), "Est. time")
                 Divider().frame(height: 36)
                 VStack(alignment: .leading, spacing: 2) {
                     Image(systemName: trail.routeType == .loop ? "arrow.triangle.capsulepath" : "arrow.left.and.right").font(.headline)

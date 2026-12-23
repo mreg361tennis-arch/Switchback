@@ -22,6 +22,13 @@ public enum Units {
         return m == 0 ? "\(h) h" : "\(h) h \(m) min"
     }
 
+    /// For tight columns: "45m", "1h 33m", "10h 45m", "2h".
+    public static func shortDuration(minutes: Int) -> String {
+        if minutes < 60 { return "\(minutes)m" }
+        let h = minutes / 60, m = minutes % 60
+        return m == 0 ? "\(h)h" : "\(h)h \(m)m"
+    }
+
     public static func clock(seconds: Double) -> String {
         let s = Int(seconds)
         return String(format: "%d:%02d:%02d", s / 3600, (s % 3600) / 60, s % 60)
