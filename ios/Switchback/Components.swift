@@ -70,6 +70,9 @@ struct TrailRow: View {
                 Text(trail.routeLabel)
             }
             .font(.caption).foregroundStyle(.secondary)
+            if !trail.scenicLine.isEmpty {
+                Text(trail.scenicLine).font(.caption).foregroundStyle(Color.brand).lineLimit(1)
+            }
         }
         .padding(.vertical, 4)
         .accessibilityIdentifier("trailRow-\(trail.name)")

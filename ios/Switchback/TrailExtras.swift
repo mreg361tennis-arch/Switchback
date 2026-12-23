@@ -12,7 +12,10 @@ struct CommonsPhoto: Codable, Hashable, Identifiable {
     var license: String
     var page: String          // the photo's Commons page
     var nameMatch: Bool
-    var id: String { title }
+    /// The trail whose folder holds the file (a loop shows its part trails' photos), and its name for the label.
+    var owner: String? = nil
+    var trailName: String? = nil
+    var id: String { (owner ?? "") + title }
 }
 
 struct WikiText: Codable, Hashable {
@@ -41,6 +44,8 @@ struct TrailExtrasCache: Codable {
     var alerts: [ParkAlert]? = nil
     var alertsPark: String? = nil
     var alertsFetched: Date? = nil
+    /// true when only the first photo was fetched (preloaded from search); the rest come when the page opens
+    var partial: Bool? = nil
 }
 
 @MainActor
@@ -49,6 +54,8 @@ final class TrailExtras: ObservableObject {
     @Published private(set) var loading = false
     @Published private(set) var rain: [Int: Double] = [:]
     @Published private(set) var note: String?
+    /// Seconds from opening the page to the first photo on screen, shown with the photo credit.
+    @Published private(set) var firstPhotoSeconds: Double?
     let trail: Trail
 
     init(trail: Trail) {
@@ -67,24 +74,35 @@ final class TrailExtras: ObservableObject {
         try? FileManager.default.createDirectory(at: u, withIntermediateDirectories: true)
         return u
     }
-    func image(_ p: CommonsPhoto) -> UIImage? { UIImage(contentsOfFile: Self.folder(trail.id).appendingPathComponent(p.file).path) }
+    func image(_ p: CommonsPhoto) -> UIImage? {
+        UIImage(contentsOfFile: Self.folder(p.owner ?? trail.id).appendingPathComponent(p.file).path)
+    }
 
     private func save() {
         guard let c = cache, let d = try? JSONEncoder().encode(c) else { return }
         try? d.write(to: Self.cacheURL(trail.id), options: .atomic)
     }
 
-    /// Refreshes photos and text at most once a week; what was saved stays usable offline.
-    func refresh(park: Park?) async {
+    /// Refreshes photos and text at most once a week; what was saved stays usable offline. The photo lookup,
+    /// the Wikipedia text and the park alerts run side by side; the best photo shows as soon as it arrives and
+    /// the others join it as they come. A loop uses the photos of the trails it is made of.
+    func refresh(park: Park?, parts: [Trail] = []) async {
         guard !Config.isOfflineTest else { return }
+        let started = Date()
         let stale = cache.map { $0.version != TrailExtrasCache.currentVersion || Date().timeIntervalSince($0.fetched) > 7 * 86_400 } ?? true
-        if stale {
+        let photosDue = stale || cache?.partial == true
+        if photosDue || !parts.isEmpty {
             loading = true
+            async let wiki: (WikiText?, WikiText?)? = stale ? (try? await fetchWiki(park: park)) : nil
+            if !parts.isEmpty {
+                await loadPartPhotos(parts, started: started)
+            } else if photosDue {
+                await loadPhotos(park: park, started: started)
+            }
             var c = cache ?? TrailExtrasCache(fetched: Date())
-            if let photos = try? await fetchPhotos(park: park) { c.photos = photos }
+            if let w = await wiki { c.about = w.0; c.guide = w.1 }
+            if stale { c.fetched = Date() }
             c.version = TrailExtrasCache.currentVersion
-            if let wiki = try? await fetchWiki(park: park) { c.about = wiki.0; c.guide = wiki.1 }
-            c.fetched = Date()
             cache = c
             save()
             loading = false
@@ -103,11 +121,87 @@ final class TrailExtras: ObservableObject {
         if let r = try? await fetchRain() { rain = r }
     }
 
-    // Wikimedia Commons: geotagged photos near the start and the middle of the route.
-    private func fetchPhotos(park: Park?) async throws -> [CommonsPhoto] {
-        let mid = trail.coords[trail.coords.count / 2]
-        var pages: [String: [String: Any]] = [:]
-        for p in [trail.start, mid] {
+    // MARK: photos
+
+    private func loadPhotos(park: Park?, started: Date) async {
+        var names = NameMatch.words(trail.name)
+        for n in [park?.name ?? ""] + (trail.landmarks ?? []).map(\.name) { names.formUnion(NameMatch.words(n)) }
+        let cands = await Self.lookup(trail: trail, names: names)
+        var c = cache ?? TrailExtrasCache(fetched: Date())
+        c.version = TrailExtrasCache.currentVersion
+        c.photos = []
+        guard let best = cands.first else { c.partial = false; cache = c; save(); return }
+        if let p = await Self.download(best, owner: trail.id, index: 0) {
+            c.photos = [p]
+            cache = c
+            firstPhotoSeconds = Date().timeIntervalSince(started)
+        }
+        // the rest, three at a time, each added as it arrives
+        let rest = Array(cands.dropFirst().prefix(9).enumerated())
+        await withTaskGroup(of: CommonsPhoto?.self) { group in
+            var next = 0
+            func addOne() {
+                guard next < rest.count else { return }
+                let (i, cand) = rest[next]; next += 1
+                let owner = trail.id
+                group.addTask { await TrailExtras.download(cand, owner: owner, index: i + 1) }
+            }
+            for _ in 0..<3 { addOne() }
+            for await p in group {
+                if let p { c.photos.append(p); cache = c }
+                addOne()
+            }
+        }
+        c.partial = false
+        cache = c
+        save()
+    }
+
+    /// A loop shows its part trails' photos, labelled by trail; a part with none saved gets its first photo now.
+    private func loadPartPhotos(_ parts: [Trail], started: Date) async {
+        var missing: [Trail] = []
+        for p in parts where Self.loadCache(p.id) == nil { missing.append(p) }
+        await withTaskGroup(of: Void.self) { group in
+            for p in missing.prefix(3) { group.addTask { await TrailExtras.fetchFirst(p) } }
+        }
+        var c = cache ?? TrailExtrasCache(fetched: Date())
+        var photos: [CommonsPhoto] = []
+        let lists = parts.map { p in (Self.loadCache(p.id)?.photos ?? []).map { ph -> CommonsPhoto in
+            var q = ph; q.owner = ph.owner ?? p.id; q.trailName = p.name; return q } }
+        // one from each part first, then the rest in turn
+        var i = 0
+        while photos.count < 10 && lists.contains(where: { i < $0.count }) {
+            for l in lists where i < l.count && photos.count < 10 { photos.append(l[i]) }
+            i += 1
+        }
+        c.photos = photos
+        c.partial = false
+        cache = c
+        if !photos.isEmpty && firstPhotoSeconds == nil { firstPhotoSeconds = Date().timeIntervalSince(started) }
+    }
+
+    static func loadCache(_ id: String) -> TrailExtrasCache? {
+        guard let c = try? JSONDecoder().decode(TrailExtrasCache.self, from: Data(contentsOf: cacheURL(id))),
+              c.version == TrailExtrasCache.currentVersion else { return nil }
+        return c
+    }
+
+    /// The first (best) photo only, for search preloading and a loop's part trails. Saves a partial cache.
+    static func fetchFirst(_ t: Trail, preload: Bool = false) async {
+        let cands = await lookup(trail: t, names: NameMatch.words(t.name), preload: preload)
+        guard !Task.isCancelled else { return }
+        var c = TrailExtrasCache(fetched: Date())
+        c.version = currentVersion
+        c.partial = true
+        if let best = cands.first, let p = await download(best, owner: t.id, index: 0, preload: preload) { c.photos = [p] }
+        guard !Task.isCancelled, let d = try? JSONEncoder().encode(c) else { return }
+        try? d.write(to: cacheURL(t.id), options: .atomic)
+    }
+
+    /// Geotagged Commons photos near the start and the middle of the route (both asked at once), checked by
+    /// PhotoPick and best first.
+    static func lookup(trail: Trail, names: Set<String>, preload: Bool = false) async -> [(CommonsPhoto, URL, Int)] {
+        func query(_ p: LonLat) async -> [String: [String: Any]] {
             var c = URLComponents(string: "https://commons.wikimedia.org/w/api.php")!
             c.queryItems = [.init(name: "action", value: "query"), .init(name: "format", value: "json"),
                             .init(name: "generator", value: "geosearch"), .init(name: "ggscoord", value: "\(p.lat)|\(p.lon)"),
@@ -115,14 +209,17 @@ final class TrailExtras: ObservableObject {
                             .init(name: "ggslimit", value: "30"), .init(name: "prop", value: "imageinfo"),
                             .init(name: "iiprop", value: "url|extmetadata"), .init(name: "iiurlwidth", value: "640"),
                             .init(name: "iiextmetadatafilter", value: "Artist|LicenseShortName|Categories|ImageDescription|ObjectName")]
-            let obj = try await Net.json(c.url!)
-            for (_, v) in ((obj["query"] as? [String: Any])?["pages"] as? [String: [String: Any]]) ?? [:] {
-                if let t = v["title"] as? String { pages[t] = v }
-            }
+            guard let obj = try? await Net.json(c.url!, timeout: 10, preload: preload) else { return [:] }
+            return ((obj["query"] as? [String: Any])?["pages"] as? [String: [String: Any]]) ?? [:]
+        }
+        let mid = trail.coords.isEmpty ? trail.start : trail.coords[trail.coords.count / 2]
+        async let a = query(trail.start)
+        async let b = query(mid)
+        var pages: [String: [String: Any]] = [:]
+        for (_, v) in (await a).merging(await b, uniquingKeysWith: { x, _ in x }) {
+            if let t = v["title"] as? String { pages[t] = v }
         }
         let key = NameMatch.words(trail.name)
-        var names = key
-        for n in [park?.name ?? ""] + (trail.landmarks ?? []).map(\.name) { names.formUnion(NameMatch.words(n)) }
         var rows: [(CommonsPhoto, URL, Int)] = []
         for (title, v) in pages {
             guard let info = (v["imageinfo"] as? [[String: Any]])?.first,
@@ -141,16 +238,17 @@ final class TrailExtras: ObservableObject {
             if a.2 != b.2 { return a.2 > b.2 }
             return a.0.title < b.0.title
         }
-        var out: [CommonsPhoto] = []
-        let dir = Self.folder(trail.id)
-        for (i, (p, url, _)) in rows.prefix(10).enumerated() {
-            guard let data = try? await Net.data(url) else { continue }
-            var q = p
-            q.file = "photo-\(i).jpg"
-            try? data.write(to: dir.appendingPathComponent(q.file), options: .atomic)
-            out.append(q)
-        }
-        return out
+        return rows
+    }
+
+    /// One photo, with a short time limit: a slow one is skipped rather than holding the others up.
+    static func download(_ cand: (CommonsPhoto, URL, Int), owner: String, index: Int, preload: Bool = false) async -> CommonsPhoto? {
+        guard let data = try? await Net.data(cand.1, timeout: 8, preload: preload) else { return nil }
+        var q = cand.0
+        q.file = "photo-\(index).jpg"
+        q.owner = owner
+        try? data.write(to: folder(owner).appendingPathComponent(q.file), options: .atomic)
+        return q
     }
 
     // Wikipedia article about the trail, its park or a landmark on it; Wikivoyage for the nearest town.
@@ -230,16 +328,25 @@ final class TrailExtras: ObservableObject {
 }
 
 enum Net {
-    static func data(_ url: URL, headers: [String: String] = [:]) async throws -> Data {
-        var req = URLRequest(url: url, timeoutInterval: 20)
+    /// For preloading only: stays off the network in Low Data Mode.
+    static let preloadSession: URLSession = {
+        let c = URLSessionConfiguration.default
+        c.allowsConstrainedNetworkAccess = false
+        c.allowsExpensiveNetworkAccess = true
+        c.httpMaximumConnectionsPerHost = 3
+        return URLSession(configuration: c)
+    }()
+
+    static func data(_ url: URL, headers: [String: String] = [:], timeout: TimeInterval = 20, preload: Bool = false) async throws -> Data {
+        var req = URLRequest(url: url, timeoutInterval: timeout)
         req.setValue(Config.userAgent, forHTTPHeaderField: "User-Agent")
         for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
-        let (d, r) = try await URLSession.shared.data(for: req)
+        let (d, r) = try await (preload ? preloadSession : URLSession.shared).data(for: req)
         guard (r as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
         return d
     }
-    static func json(_ url: URL, headers: [String: String] = [:]) async throws -> [String: Any] {
-        (try JSONSerialization.jsonObject(with: try await data(url, headers: headers)) as? [String: Any]) ?? [:]
+    static func json(_ url: URL, headers: [String: String] = [:], timeout: TimeInterval = 20, preload: Bool = false) async throws -> [String: Any] {
+        (try JSONSerialization.jsonObject(with: try await data(url, headers: headers, timeout: timeout, preload: preload)) as? [String: Any]) ?? [:]
     }
 }
 
@@ -649,8 +756,12 @@ struct PhotoHero: View {
                         if let img = extras.image(p) { Image(uiImage: img).resizable().scaledToFit().clipShape(RoundedRectangle(cornerRadius: 12)) }
                         Text(p.title.replacingOccurrences(of: "File:", with: "")).font(.headline)
                         Text("By \(p.author)\(p.license.isEmpty ? "" : " · \(p.license)")").font(.subheadline)
+                        if let n = p.trailName { Text("On \(n)").font(.subheadline) }
                         Text("From Wikimedia Commons, chosen because it was taken near this trail and its title or tags name the trail, the area or a landscape.")
                             .font(.caption).foregroundStyle(.secondary)
+                        if let s = extras.firstPhotoSeconds {
+                            Text(String(format: "First photo showed %.1f s after the page opened.", s)).font(.caption2).foregroundStyle(.secondary)
+                        }
                         if let u = URL(string: p.page) { Link("Open on Wikimedia Commons", destination: u) }
                     }
                     .padding()
@@ -659,5 +770,91 @@ struct PhotoHero: View {
             }
             .presentationDetents([.medium, .large])
         }
+    }
+}
+
+// MARK: - preloading photos from search
+
+/// Loads the first photo of the search results on screen, a few at a time, so trail pages open with a photo.
+/// It starts half a second after typing stops, follows the rows as they scroll into view, uses a loop's part
+/// trails' photos, and stops on a new search, on leaving Explore and when the app goes to the background.
+/// It never runs in Low Data Mode (its requests aren't allowed to use a constrained network).
+@MainActor
+final class PhotoPreloader: ObservableObject {
+    static let shared = PhotoPreloader()
+    /// Bumped when a first photo arrives, so result rows can show their thumbnail.
+    @Published private(set) var version = 0
+    private var active = false
+    private var visible: [String: (trail: Trail, rank: Int)] = [:]
+    private var queue: [Trail] = []
+    private var inFlight: Set<String> = []
+    private var tasks: [String: Task<Void, Never>] = [:]
+    private var thumbs = NSCache<NSString, UIImage>()
+    private var none: Set<String> = []
+    private let maxAtOnce = 3
+
+    /// A result row came on screen (rank = its place in the list).
+    func appeared(_ t: Trail, parts: [Trail], rank: Int) {
+        for x in t.isCombo ? parts : [t] { visible[x.id] = (x, rank) }
+        if active { fill() }
+    }
+
+    func disappeared(_ t: Trail, parts: [Trail]) {
+        for x in t.isCombo ? parts : [t] {
+            visible[x.id] = nil
+            queue.removeAll { $0.id == x.id }
+        }
+    }
+
+    /// Typing has paused: start on the rows that are showing.
+    func activate() { active = true; fill() }
+
+    /// A new search, leaving Explore or going to the background: stop what hasn't finished.
+    func stop() {
+        active = false
+        queue.removeAll()
+        for t in tasks.values { t.cancel() }
+        tasks.removeAll()
+        inFlight.removeAll()
+    }
+
+    private func fill() {
+        let have = Set(queue.map(\.id))
+        for (_, v) in visible.sorted(by: { $0.value.rank < $1.value.rank })
+        where !have.contains(v.trail.id) && !inFlight.contains(v.trail.id) && TrailExtras.loadCache(v.trail.id) == nil {
+            queue.append(v.trail)
+        }
+        pump()
+    }
+
+    private func pump() {
+        while active, inFlight.count < maxAtOnce, !queue.isEmpty {
+            let t = queue.removeFirst()
+            inFlight.insert(t.id)
+            tasks[t.id] = Task { [weak self] in
+                await TrailExtras.fetchFirst(t, preload: true)
+                guard let self else { return }
+                self.inFlight.remove(t.id)
+                self.tasks[t.id] = nil
+                if !Task.isCancelled { self.version += 1 }
+                self.pump()
+            }
+        }
+    }
+
+    /// The trail's first saved photo, small, for a result row (a loop uses its first part's).
+    func thumbnail(for t: Trail, parts: [Trail]) -> UIImage? {
+        for x in t.isCombo ? parts : [t] {
+            if let img = thumbs.object(forKey: x.id as NSString) { return img }
+            if none.contains(x.id) { continue }
+            guard let c = TrailExtras.loadCache(x.id) else { continue }
+            guard let p = c.photos.first,
+                  let full = UIImage(contentsOfFile: TrailExtras.folder(p.owner ?? x.id).appendingPathComponent(p.file).path)
+            else { none.insert(x.id); continue }
+            let small = full.preparingThumbnail(of: CGSize(width: 120, height: 120)) ?? full
+            thumbs.setObject(small, forKey: x.id as NSString)
+            return small
+        }
+        return nil
     }
 }

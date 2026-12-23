@@ -20,7 +20,7 @@ enum SheetDetent { case peek, half, full }
 
 enum TrailSort: String, CaseIterable, Identifiable {
     case closest = "Closest to map center", shortest = "Shortest", longest = "Longest",
-         leastGain = "Least climbing", mostGain = "Most climbing", name = "A to Z"
+         leastGain = "Least climbing", mostGain = "Most climbing", scenic = "Most scenic", name = "A to Z"
     var id: String { rawValue }
 }
 
@@ -55,6 +55,8 @@ struct ExploreView: View {
     @State private var drawing = false
     @State private var directionsTo: Place?
     @State private var showAllLoops = false
+    @StateObject private var preloader = PhotoPreloader.shared
+    @Environment(\.scenePhase) private var scenePhase
     @State private var handle = MapHandle()
     // area downloads
     @State private var selecting = false
@@ -79,6 +81,7 @@ struct ExploreView: View {
         case .longest: return inView.sorted { $0.lengthM > $1.lengthM }
         case .leastGain: return inView.sorted { $0.gainM < $1.gainM }
         case .mostGain: return inView.sorted { $0.gainM > $1.gainM }
+        case .scenic: return inView.sorted { ($0.scenic?.score ?? 0) > ($1.scenic?.score ?? 0) }
         case .name: return inView.sorted { $0.name < $1.name }
         }
     }
@@ -334,6 +337,15 @@ struct ExploreView: View {
         .background(Color(.tertiarySystemFill), in: Capsule())
         .onChange(of: searchFocused) { _, f in if f { withAnimation(.snappy) { detent = .full } } }
         .onChange(of: query) { _, _ in showAllLoops = false }
+        .task(id: query) {
+            // preload photos for the results half a second after typing stops; a new search stops the old one
+            preloader.stop()
+            guard !query.isEmpty else { return }
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            if !Task.isCancelled { preloader.activate() }
+        }
+        .onChange(of: scenePhase) { _, p in if p != .active { preloader.stop() } }
+        .onDisappear { preloader.stop() }
     }
 
     private var countRow: some View {
@@ -433,7 +445,7 @@ struct ExploreView: View {
         let found = Search.results(query, in: filtered, near: center)
         if !found.trails.isEmpty {
             Text("Trails").font(.headline)
-            ForEach(found.trails.prefix(60)) { t in resultRow(t) }
+            ForEach(Array(found.trails.prefix(60).enumerated()), id: \.element.id) { i, t in resultRow(t, rank: i) }
         }
         if !found.loops.isEmpty {
             HStack {
@@ -445,7 +457,7 @@ struct ExploreView: View {
                         .accessibilityIdentifier("showAllLoops")
                 }
             }
-            ForEach(found.loops.prefix(showAllLoops ? 60 : 3)) { t in resultRow(t) }
+            ForEach(Array(found.loops.prefix(showAllLoops ? 60 : 3).enumerated()), id: \.element.id) { i, t in resultRow(t, rank: 100 + i) }
         }
         if found.trails.isEmpty && found.loops.isEmpty {
             Text("No trails match \u{201C}\(query)\u{201D}.").foregroundStyle(.secondary)
@@ -453,14 +465,28 @@ struct ExploreView: View {
         TrailSplitsSearch(query: query)
     }
 
-    private func resultRow(_ t: Trail) -> some View {
-        VStack(spacing: 0) {
+    private func resultRow(_ t: Trail, rank: Int) -> some View {
+        let parts = t.isCombo ? store.parts(of: t) : []
+        let _ = preloader.version   // redraw when a photo arrives
+        return VStack(spacing: 0) {
             NavigationLink(value: t.id) {
-                TrailRow(trail: t, saved: store.isSaved(t)).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                HStack(spacing: 10) {
+                    if let img = preloader.thumbnail(for: t, parts: parts) {
+                        Image(uiImage: img).resizable().scaledToFill().frame(width: 54, height: 54)
+                            .clipShape(RoundedRectangle(cornerRadius: 8))
+                    } else {
+                        TrailShape(coords: t.coords).frame(width: 54, height: 54)
+                            .background(TrailShape.background, in: RoundedRectangle(cornerRadius: 8))
+                    }
+                    TrailRow(trail: t, saved: store.isSaved(t))
+                }
+                .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             Divider().padding(.top, 10)
         }
+        .onAppear { preloader.appeared(t, parts: parts, rank: rank) }
+        .onDisappear { preloader.disappeared(t, parts: parts) }
     }
 
     // MARK: downloads
@@ -700,6 +726,9 @@ struct TrailCard: View {
                 }
                 .font(.subheadline)
                 Text("\(Units.feet(trail.gainM)) gain · \(trail.routeLabel)").font(.subheadline).foregroundStyle(.secondary)
+                if !trail.scenicLine.isEmpty {
+                    Text(trail.scenicLine).font(.subheadline).foregroundStyle(Color.brand).lineLimit(2)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())

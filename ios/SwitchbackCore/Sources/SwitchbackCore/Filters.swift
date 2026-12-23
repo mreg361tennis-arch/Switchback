@@ -111,7 +111,13 @@ public enum Search {
             return a.t.name.count < b.t.name.count
         }
         let ts = hits.filter { !$0.t.isCombo }.map(\.t)
-        let ls = hits.filter { $0.t.isCombo }.map(\.t)
+        // loops: the best-matching first, and the most scenic first among those
+        let ls = hits.filter { $0.t.isCombo }.sorted { a, b in
+            if a.tier != b.tier { return a.tier < b.tier }
+            let na = a.dist < 30_000, nb = b.dist < 30_000
+            if na != nb { return na }
+            return (a.t.scenic?.score ?? 0) > (b.t.scenic?.score ?? 0)
+        }.map(\.t)
         return (ts, ls)
     }
 

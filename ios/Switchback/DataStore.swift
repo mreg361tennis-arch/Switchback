@@ -143,6 +143,11 @@ final class DataStore: ObservableObject {
         return trailById[id] ?? aliases[id].flatMap { trailById[$0] } ?? external[id]?.trail
     }
     var loops: [Trail] { bundleTrails.filter(\.isCombo) }
+
+    /// The trails a loop is made of (up to three), for their photos and ratings.
+    func parts(of t: Trail) -> [Trail] {
+        (t.combo?.parts ?? []).prefix(3).compactMap { n in trails.first { $0.name == n && !$0.isCombo && !$0.isCustom } }
+    }
     func park(_ id: String) -> Park? { parkById[id] }
     func trails(in park: Park) -> [Trail] { park.trailIds.compactMap { trailById[$0] } }
     func viewed(_ t: Trail) {

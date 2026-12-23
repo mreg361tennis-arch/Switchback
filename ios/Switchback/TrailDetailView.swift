@@ -71,7 +71,7 @@ struct TrailDetailView: View {
             }
         }
         .task { gpxURL = writeGPX(); store.viewed(self.trail) }
-        .task { await extras.refresh(park: self.trail.parkId.flatMap { store.park($0) }) }
+        .task { await extras.refresh(park: self.trail.parkId.flatMap { store.park($0) }, parts: store.parts(of: self.trail)) }
         .fullScreenCover(isPresented: $extending) { RouteEditorView(mode: .extend(trail)).environmentObject(store) }
         .fullScreenCover(isPresented: $directions) {
             DirectionsView(to: Place(name: "Start of \(trail.name)", kind: "trailhead", coord: trail.start), alternatives: false)
@@ -105,6 +105,10 @@ struct TrailDetailView: View {
                 Text(trail.placeRepeatsCity ? trail.placeLine : trail.place).font(.subheadline).foregroundStyle(.secondary)
             }
             if !trail.cityState.isEmpty && !trail.placeRepeatsCity { Text(trail.cityState).font(.subheadline).foregroundStyle(.secondary) }
+            if !trail.scenicLine.isEmpty {
+                Label(trail.scenicLine, systemImage: "sparkles").font(.subheadline).foregroundStyle(Color.brand)
+                    .accessibilityIdentifier("scenicReasons")
+            }
         }
     }
 
