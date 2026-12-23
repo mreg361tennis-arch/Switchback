@@ -52,6 +52,7 @@ struct TrailDetailView: View {
                             BusynessSection(trail: trail, extras: extras)
                             AboutSection(extras: extras)
                             nearby(trail)
+                            SomethingWrongButton(trail: trail)
                         }
                         Group {
                             if !trail.isCustom && !trail.isCombo {   // a suggested route gets reviews only if AllTrails has that same hike
