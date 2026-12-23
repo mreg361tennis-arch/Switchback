@@ -131,12 +131,15 @@ def apply(trails: List[dict], old: Optional[List[dict]], aliases: Dict[str, str]
         return {}
     m = match(trails, old, log=log)
     taken_by_old = {o["id"] for o in old}
+    old_trail_keys = {o["id"]: o.get("key") for o in old if kind(o) == "trail"}
     final_ids = set(m.values())
     rename = {}
     for t in trails:
         tid = t["id"]
         if tid in m:
             new_id = m[tid]
+        elif kind(t) == "trail" and tid in old_trail_keys and old_trail_keys[tid] == t.get("key") and tid not in final_ids:
+            new_id = tid   # a trail's id comes from its name and start: same name and start, same trail
         elif tid in taken_by_old or tid in final_ids:
             # this id meant a different hike before: a fresh one, so an old saved id doesn't open the wrong hike
             n = 2

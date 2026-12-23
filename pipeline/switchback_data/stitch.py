@@ -305,6 +305,13 @@ def route_for_piece(piece: Piece, start_hints: Sequence[Coord] = ()) -> Route:
         closed = haversine_m(coords[0], coords[-1]) <= SNAP_M * 2
         return Route(coords, closed, "loop" if closed else "out_and_back", display)
 
+    # a loop with side spurs ("several spurs", as park maps put it): walk the loop, plus the stem from the
+    # trailhead when it starts on a spur. Only when the loop is most of the trail.
+    if has_cycle:
+        r = _loop_with_spurs(piece, nearest)
+        if r is not None:
+            return r
+
     # branching network: longest of the shortest paths between ends
     ends = leaves or odd
     best = None
@@ -328,3 +335,42 @@ def route_for_piece(piece: Piece, start_hints: Sequence[Coord] = ()) -> Route:
         seq.append((e, cur))
         cur = e.b if e.a == cur else e.a
     return Route(_walk(seq), False, "out_and_back", display)
+
+
+def _loop_with_spurs(piece: Piece, nearest) -> Optional[Route]:
+    edges = list(piece.edges)
+    display = [e.coords for e in edges]
+    core = list(edges)
+    while True:   # trim spurs: drop edges with a dead end until none is left
+        deg = _degree(core)
+        trimmed = [e for e in core if deg[e.a] > 1 and deg[e.b] > 1]
+        if len(trimmed) == len(core):
+            break
+        core = trimmed
+    if not core:
+        return None
+    deg = _degree(core)
+    if any(d % 2 for d in deg.values()):
+        return None   # more than one loop, or a figure eight: leave it to the general rule
+    total = sum(e.length for e in edges)
+    if sum(e.length for e in core) < 0.5 * total:
+        return None
+    core_nodes = set(deg)
+    start = nearest(sorted(piece.nodes))
+    if start in core_nodes:
+        return Route(_walk(_euler(core, start)), True, "loop", display)
+    dist, prev = _dijkstra(edges, start)
+    join = min((n for n in core_nodes if n in dist), key=lambda n: dist[n], default=None)
+    if join is None:
+        return None
+    stem = _path_edges(prev, start, join)
+    seq = []
+    cur = start
+    for e in stem:
+        seq.append((e, cur))
+        cur = e.b if e.a == cur else e.a
+    seq += _euler(core, join)
+    for e in reversed(stem):
+        seq.append((e, cur))
+        cur = e.b if e.a == cur else e.a
+    return Route(_walk(seq), True, "lollipop", display)

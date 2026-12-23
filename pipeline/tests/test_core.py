@@ -307,3 +307,20 @@ def test_roads_open_to_vehicles_are_not_trails():
     assert not open_to_vehicles({"highway": "track", "name": "Some Road"}, in_hiking_route=True)
     assert not open_to_vehicles({"highway": "path", "name": "Soldier Pass Trail"})
     assert not open_to_vehicles({"highway": "track", "name": "Lower Road", "foot": "designated"})
+
+
+def test_loop_with_spurs_is_walked_as_a_loop():
+    # a 2 km loop with two short spurs, started from the end of one spur (the trailhead)
+    lat0, lon0 = 38.6, -90.7
+    k = 111_320 * math.cos(math.radians(lat0))
+    P = lambda x, y: (lon0 + x / k, lat0 + y / 110_540)
+    loop = [P(0, 0), P(500, 0), P(500, 500), P(0, 500), P(0, 0)]
+    spur1 = [P(0, 0), P(-150, 0)]            # from the trailhead
+    spur2 = [P(500, 500), P(600, 620)]        # to a viewpoint
+    pieces = build_pieces([loop, spur1, spur2])
+    assert len(pieces) == 1
+    r = route_for_piece(pieces[0], start_hints=[P(-150, 0)])
+    assert r.kind in ("loop", "lollipop") and r.closed
+    L = line_length_m(r.coords)
+    assert 2000 + 2 * 150 - 30 < L < 2000 + 2 * 150 + 30
+    assert haversine_m(r.coords[0], P(-150, 0)) < 20
