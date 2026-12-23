@@ -110,6 +110,7 @@ def main(argv=None):
     log(f"OSM: {len(od.named_ways)} named trail names, {len(od.route_ways)} routes, "
         f"{len(od.trailheads)} trailheads, {len(od.parking)} parking, {len(od.parks)} park areas, "
         f"{od.vehicle_tracks} named roads open to vehicles left out of the trail list")
+    log(f"borderline tracks kept (name says trail, tags say nothing about vehicles): {sorted(od.borderline_tracks)}")
 
     log("NPS trails")
     try:

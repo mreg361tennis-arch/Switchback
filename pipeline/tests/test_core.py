@@ -300,7 +300,10 @@ def test_roads_open_to_vehicles_are_not_trails():
     assert open_to_vehicles({"highway": "track", "name": "Schnebly Hill Road (High Profile Vehicles Only)"})
     assert open_to_vehicles({"highway": "track", "name": "FR 9004K"})
     assert not open_to_vehicles({"highway": "track", "name": "Old Jim Thompson Road", "motor_vehicle": "no"})
-    assert not open_to_vehicles({"highway": "track", "name": "Rocky Road Trail"})
+    assert not open_to_vehicles({"highway": "track", "name": "Rocky Road Trail"})   # borderline: kept
+    assert open_to_vehicles({"highway": "track", "name": "Broken Arrow Trail", "4wd_only": "yes"})
+    assert open_to_vehicles({"highway": "track", "name": "Diamondback Gulch Trail", "motor_vehicle": "yes"})
+    assert open_to_vehicles({"highway": "track", "name": "Jeep Trail 9"})
     assert not open_to_vehicles({"highway": "track", "name": "Some Road"}, in_hiking_route=True)
     assert not open_to_vehicles({"highway": "path", "name": "Soldier Pass Trail"})
     assert not open_to_vehicles({"highway": "track", "name": "Lower Road", "foot": "designated"})

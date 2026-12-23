@@ -31,6 +31,7 @@ class OsmData:
     # unnamed paths and parking-lot lanes: not listed as trails, but they join trails into a network
     connectors: List[List[Coord]] = field(default_factory=list)
     vehicle_tracks: int = 0   # named tracks open to vehicles, left out of the trail list
+    borderline_tracks: set = field(default_factory=set)   # tracks kept only because the name says trail
     landmarks: List[Tuple[Coord, Optional[str], str]] = field(default_factory=list)  # (coord, name, kind)
     public_parking: List[Tuple[Coord, Optional[str]]] = field(default_factory=list)  # (coord, name)
 
@@ -56,23 +57,28 @@ def public_parking(t) -> bool:
 
 
 def open_to_vehicles(tags, in_hiking_route: bool = False) -> bool:
-    """A track or road people can drive: forest roads and 4x4 roads are highway=track in OpenStreetMap.
-    Closed roads (motor vehicles no/private), ways marked for walking, and ways that are part of a
-    hiking route stay as trails."""
-    hw = tags.get("highway")
-    if hw != "track":
+    """A track people can drive: forest roads, jeep and 4x4 roads are highway=track in OpenStreetMap.
+    Kept as trails: tracks that are part of a hiking route or marked for walking, and tracks closed
+    to motor vehicles. Left out: tracks the tags open to motor vehicles or mark as 4x4, whatever the
+    name. A track with no tags either way counts as a road unless its name says trail (borderline)."""
+    if tags.get("highway") != "track":
         return False
-    if in_hiking_route:
+    if in_hiking_route or tags.get("foot") == "designated":
         return False
-    if tags.get("foot") == "designated":
+    if any(tags.get(k) in ("no", "private", "agricultural", "forestry") for k in ("motor_vehicle", "motorcar", "vehicle", "access")):
         return False
-    for k in ("motor_vehicle", "motorcar", "vehicle", "access"):
-        if tags.get(k) in ("no", "private", "agricultural", "forestry"):
-            return False
     name = (tags.get("name") or "").lower()
-    if " trail" in name or name.startswith("trail") or "trailhead" in name:
-        return False
-    return True
+    if any(tags.get(k) in ("yes", "designated", "permissive", "destination") for k in ("motor_vehicle", "motorcar", "4wd_only")) \
+            or tags.get("4wd_only") == "recommended" or "4x4" in name or "jeep" in name or "vehicle" in name or "ohv" in name:
+        return True
+    return not (" trail" in name or name.startswith("trail"))
+
+
+def borderline_track(tags, in_hiking_route: bool = False) -> bool:
+    """Tracks kept only because the name says trail, with nothing in the tags either way."""
+    return tags.get("highway") == "track" and not open_to_vehicles(tags, in_hiking_route) and not in_hiking_route \
+        and tags.get("foot") != "designated" \
+        and not any(tags.get(k) in ("no", "private", "agricultural", "forestry") for k in ("motor_vehicle", "motorcar", "vehicle", "access"))
 
 
 def _usable_trail(tags) -> bool:
@@ -151,6 +157,8 @@ class _Main(osmium.SimpleHandler):
             if sum(_seg_m(a, b) for a, b in zip(coords, coords[1:])) < 400:
                 self.data.connectors.append(coords)
             return
+        if t.get("name") and _usable_trail(t) and borderline_track(t, bool(routes)):
+            self.data.borderline_tracks.add(t.get("name"))
         if _usable_trail(t) or (routes and t.get("highway")):
             name = t.get("name")
             if name and _usable_trail(t):
