@@ -68,6 +68,22 @@ struct UserPin: Codable, Identifiable, Hashable {
     var trailId: String?
 }
 
+/// The user's own review of a trail, kept only on the phone.
+struct MyReview: Codable, Identifiable, Hashable {
+    var id = UUID()
+    var trailId: String
+    var date: Date
+    var stars: Int
+    var notes: String
+    var photos: [String] = []   // file names in the review-photos folder
+}
+
+/// A trail from TrailSplits, kept at most 30 days (their caching terms).
+struct ExternalTrail: Codable {
+    var trail: Trail
+    var fetched: Date
+}
+
 @MainActor
 final class DataStore: ObservableObject {
     @Published private(set) var trails: [Trail] = []
@@ -79,6 +95,8 @@ final class DataStore: ObservableObject {
     @Published var savedIds: Set<String> = [] { didSet { saveSaved() } }
     @Published private(set) var hikes: [RecordedHike] = []
     @Published private(set) var pins: [UserPin] = []
+    @Published private(set) var myReviews: [MyReview] = []
+    @Published private(set) var external: [String: ExternalTrail] = [:]
     /// Trails opened most recently, newest first (at most 30).
     @Published private(set) var recentIds: [String] = []
     /// Routes drawn or extended on the phone. Kept on the phone, work offline.
@@ -103,6 +121,11 @@ final class DataStore: ObservableObject {
         if let d = try? Data(contentsOf: pinsURL), let p = try? JSONDecoder().decode([UserPin].self, from: d) { pins = p }
         if let d = try? Data(contentsOf: routesURL), let r = try? JSONDecoder().decode([Trail].self, from: d) { myRoutes = r }
         loadHikes()
+        if let d = try? Data(contentsOf: reviewsURL), let r = try? JSONDecoder().decode([MyReview].self, from: d) { myReviews = r }
+        if let d = try? Data(contentsOf: externalURL), let e = try? JSONDecoder().decode([String: ExternalTrail].self, from: d) {
+            external = e.filter { Date().timeIntervalSince($0.value.fetched) < 30 * 86_400 }
+            if external.count != e.count { saveExternal() }
+        }
     }
 
     private func saveSaved() { UserDefaults.standard.set(Array(savedIds), forKey: "savedTrailIds") }
@@ -111,7 +134,7 @@ final class DataStore: ObservableObject {
     private(set) var aliases: [String: String] = [:]
     func trail(_ id: String) -> Trail? {
         if id.hasSuffix(Trail.reverseSuffix) { return trail(String(id.dropLast(Trail.reverseSuffix.count)))?.reversed() }
-        return trailById[id] ?? aliases[id].flatMap { trailById[$0] }
+        return trailById[id] ?? aliases[id].flatMap { trailById[$0] } ?? external[id]?.trail
     }
     var loops: [Trail] { bundleTrails.filter(\.isCombo) }
     func park(_ id: String) -> Park? { parkById[id] }
@@ -123,7 +146,7 @@ final class DataStore: ObservableObject {
         UserDefaults.standard.set(recentIds, forKey: "recentTrailIds")
     }
     var recentTrails: [Trail] { recentIds.compactMap { trail($0) } }
-    var savedTrails: [Trail] { trails.filter { savedIds.contains($0.id) } }
+    var savedTrails: [Trail] { trails.filter { savedIds.contains($0.id) } + external.values.map(\.trail).filter { savedIds.contains($0.id) } }
 
     func isSaved(_ t: Trail) -> Bool { savedIds.contains(t.id) }
     func toggleSaved(_ t: Trail) { if savedIds.contains(t.id) { savedIds.remove(t.id) } else { savedIds.insert(t.id) } }
@@ -262,4 +285,27 @@ final class DataStore: ObservableObject {
         hikes.removeAll { $0.id == h.id }
         if let d = try? JSONEncoder().encode(hikes) { try? d.write(to: hikesURL, options: .atomic) }
     }
+
+    // MARK: my reviews
+
+    private var reviewsURL: URL { dir.appendingPathComponent("my-reviews.json") }
+    var reviewPhotosDir: URL {
+        let d = dir.appendingPathComponent("review-photos", isDirectory: true)
+        try? fm.createDirectory(at: d, withIntermediateDirectories: true)
+        return d
+    }
+    func reviews(for trailId: String) -> [MyReview] { myReviews.filter { $0.trailId == trailId }.sorted { $0.date > $1.date } }
+    func addReview(_ r: MyReview) { myReviews.append(r); saveReviews() }
+    func deleteReview(_ r: MyReview) {
+        for f in r.photos { try? fm.removeItem(at: reviewPhotosDir.appendingPathComponent(f)) }
+        myReviews.removeAll { $0.id == r.id }
+        saveReviews()
+    }
+    private func saveReviews() { try? JSONEncoder().encode(myReviews).write(to: reviewsURL, options: .atomic) }
+
+    // MARK: TrailSplits trails
+
+    private var externalURL: URL { dir.appendingPathComponent("external-trails.json") }
+    func addExternal(_ t: Trail) { external[t.id] = ExternalTrail(trail: t, fetched: Date()); saveExternal() }
+    private func saveExternal() { try? JSONEncoder().encode(external).write(to: externalURL, options: .atomic) }
 }

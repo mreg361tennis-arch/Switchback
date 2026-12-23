@@ -30,6 +30,28 @@ class OsmData:
     places: List[Tuple[Coord, str, str]] = field(default_factory=list)  # (coord, name, kind)
     # unnamed paths and parking-lot lanes: not listed as trails, but they join trails into a network
     connectors: List[List[Coord]] = field(default_factory=list)
+    landmarks: List[Tuple[Coord, Optional[str], str]] = field(default_factory=list)  # (coord, name, kind)
+    public_parking: List[Tuple[Coord, Optional[str]]] = field(default_factory=list)  # (coord, name)
+
+
+def landmark_kind(t) -> Optional[str]:
+    """Kind of trail landmark for an OSM tag set, or None. Peaks only count when named."""
+    if t.get("tourism") == "viewpoint":
+        return "viewpoint"
+    nat = t.get("natural")
+    if nat == "peak" and t.get("name"):
+        return "peak"
+    if nat == "spring":
+        return "spring"
+    if nat == "arch" or t.get("geological") == "arch":
+        return "arch"
+    if t.get("waterway") == "waterfall" or nat == "waterfall":
+        return "waterfall"
+    return None
+
+
+def public_parking(t) -> bool:
+    return t.get("amenity") == "parking" and t.get("access", "yes") in ("yes", "public", "permissive", "")
 
 
 def _usable_trail(tags) -> bool:
@@ -76,6 +98,11 @@ class _Main(osmium.SimpleHandler):
             self.data.trailheads.append(((n.location.lon, n.location.lat), t.get("name")))
         elif t.get("amenity") == "parking":
             self.data.parking.append((n.location.lon, n.location.lat))
+            if public_parking(t):
+                self.data.public_parking.append(((n.location.lon, n.location.lat), t.get("name")))
+        kind = landmark_kind(t)
+        if kind:
+            self.data.landmarks.append(((n.location.lon, n.location.lat), t.get("name"), kind))
         if t.get("place") in PLACE_KINDS and t.get("name"):
             self.data.places.append(((n.location.lon, n.location.lat), t.get("name"), t.get("place")))
 
@@ -100,6 +127,8 @@ class _Main(osmium.SimpleHandler):
         if t.get("amenity") == "parking" and coords[0] == coords[-1]:
             xs, ys = zip(*coords)
             self.data.parking.append((sum(xs) / len(xs), sum(ys) / len(ys)))
+            if public_parking(t):
+                self.data.public_parking.append(((sum(xs) / len(xs), sum(ys) / len(ys)), t.get("name")))
         if t.get("highway") == "trailhead":
             self.data.trailheads.append((coords[0], t.get("name")))
 

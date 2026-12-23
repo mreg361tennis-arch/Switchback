@@ -40,6 +40,7 @@ targets:
         NSMotionUsageDescription: Uses the barometer for more accurate elevation gain.
         ITSAppUsesNonExemptEncryption: false
         NSSupportsLiveActivities: true
+        LSApplicationQueriesSchemes: [comgooglemaps]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.github.mreg361tennis-arch.switchback

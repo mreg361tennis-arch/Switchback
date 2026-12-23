@@ -6,6 +6,7 @@ struct TrailDetailView: View {
     @EnvironmentObject var offline: OfflineManager
     @EnvironmentObject var app: AppState
     var trail: Trail
+    @StateObject private var extras: TrailExtras
     @State private var gpxURL: URL?
     @State private var scrub: Double?
     @AppStorage("layer3DBuildings") private var buildings3D = false
@@ -14,14 +15,20 @@ struct TrailDetailView: View {
     @State private var confirmDelete = false
     @Environment(\.dismiss) private var dismiss
 
+    init(trail: Trail) {
+        self.trail = trail
+        _extras = StateObject(wrappedValue: TrailExtras(trail: trail))
+    }
+
     var body: some View {
         let trail = flipped ? self.trail.reversed() : self.trail
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 TrailMap(mode: .detail, focus: trail, showsUser: true, cameraBounds: trail.bbox,
-                         pins: store.pins, marker: scrub.map { Polyline(trail.coords).point(at: $0) }, buildings3D: buildings3D)
+                         pins: store.pins, landmarks: trail.landmarks ?? [], marker: scrub.map { Polyline(trail.coords).point(at: $0) }, buildings3D: buildings3D)
                     .frame(height: 240)
                     .clipShape(RoundedRectangle(cornerRadius: 14))
+                PhotoStrip(extras: extras)
 
                 VStack(alignment: .leading, spacing: 4) {
                     Text(trail.name).font(.title2.bold()).accessibilityIdentifier("trailTitle")
@@ -49,6 +56,8 @@ struct TrailDetailView: View {
                     }
                 }
                 .accessibilityIdentifier("trailStats")
+                Text(TrailDescription.make(trail)).font(.subheadline).fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("trailDescription")
                 if trail.routeType == .outAndBack {
                     Text("Out & back: \(Units.miles(trail.oneWayM)) each way.").font(.caption).foregroundStyle(.secondary)
                 }
@@ -122,6 +131,11 @@ struct TrailDetailView: View {
                 if let link = officialLink {
                     Link(destination: link) { Label("Official page", systemImage: "safari") }
                 }
+                LandmarksSection(trail: trail)
+                GettingThereSection(trail: trail)
+                ParkAlertsSection(extras: extras, park: trail.parkId.flatMap { store.park($0) })
+                BusynessSection(trail: trail, extras: extras)
+                AboutSection(extras: extras)
                 if !trail.isCustom && !trail.isCombo { ReviewsSection(trail: trail) }
                 if trail.isCustom {
                     Button(role: .destructive) { confirmDelete = true } label: { Label("Delete this route", systemImage: "trash") }
@@ -134,6 +148,7 @@ struct TrailDetailView: View {
         .navigationTitle(trail.name)
         .navigationBarTitleDisplayMode(.inline)
         .task { gpxURL = writeGPX(); store.viewed(self.trail) }
+        .task { await extras.refresh(park: self.trail.parkId.flatMap { store.park($0) }) }
         .fullScreenCover(isPresented: $extending) { RouteEditorView(mode: .extend(trail)).environmentObject(store) }
         .confirmationDialog("Delete \(self.trail.name)?", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Delete", role: .destructive) { store.deleteRoute(self.trail); dismiss() }

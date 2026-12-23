@@ -271,3 +271,25 @@ def test_unnamed_link_closes_loop_and_is_not_named():
     net = network.build([a, b], links)
     loops = network.find_loops([a, b], net)
     assert loops and "Loop" in loops[0]["name"] and loops[0]["name"].count(" to ") == 1
+def test_landmarks_and_parking():
+    from switchback_data import extras
+    # route due east 1 km at Sedona latitude
+    lat = 34.87
+    lon0 = -111.80
+    dlon = 1000 / (111_320 * math.cos(math.radians(lat)))
+    route = [(lon0, lat), (lon0 + dlon / 2, lat), (lon0 + dlon, lat)]
+    off = 50 / 110_540  # 50 m north
+    far = 600 / 110_540
+    cands = [((lon0 + dlon * 0.75, lat + off), "Overlook", "viewpoint"),
+             ((lon0 + dlon * 0.25, lat + off), None, "spring"),
+             ((lon0 + dlon * 0.5, lat + far), "Far Peak", "peak"),
+             ((lon0 + dlon * 0.252, lat + off), None, "spring")]  # duplicate spring
+    trails = [{"start": [lon0, lat], "coords": route, "_raw": route}]
+    extras.add_landmarks(trails, cands)
+    got = trails[0]["landmarks"]
+    assert [r[1] for r in got] == ["spring", "viewpoint"]
+    assert abs(got[0][0] - 250) < 5 and abs(got[1][0] - 750) < 5
+    extras.add_parking(trails, [((lon0 - 0.003, lat), "Lot A"), ((lon0 - 0.02, lat), "Lot B")])
+    assert trails[0]["parking"]["name"] == "Lot A" and 250 < trails[0]["parking"]["dist_m"] < 300
+    extras.add_parking(trails, [((lon0 - 0.02, lat), "Lot B")])
+    assert trails[0]["parking"] is None

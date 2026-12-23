@@ -1,0 +1,15 @@
+name: Photo coverage check
+on:
+  workflow_dispatch:
+  push:
+    branches-ignore: [main, ci-screens, ci-data]
+    paths: [ci/photo_coverage.py, .github/workflows/photos.yml]
+permissions:
+  contents: read
+jobs:
+  count:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 ci/photo_coverage.py
