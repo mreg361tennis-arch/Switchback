@@ -25,6 +25,9 @@ struct TrailMap: UIViewRepresentable {
     var hillshade = true
     var contours = true
     var onSelectTrail: (String) -> Void = { _ in }
+    /// explore: every trail and loop under a tap (pins at that trailhead and lines there), nearest first, and
+    /// where the tap was. When set, used instead of onSelectTrail.
+    var onSelectTrails: (([String], LonLat) -> Void)? = nil
     var onLongPress: ((LonLat) -> Void)? = nil  // explore: press and hold drops a pin
     var onRegionChange: ([Double], Double) -> Void = { _, _ in }
     var onMapReady: (MLNMapView) -> Void = { _ in }
@@ -344,14 +347,17 @@ struct TrailMap: UIViewRepresentable {
             style.addLayer(walkedLine)
 
             if parent.mode == .explore {
+                // one point per trailhead with how many hikes start there; zoom clusters add those counts up
                 let heads = MLNShapeSource(identifier: "sb-heads", shape: nil, options: [
                     .clustered: true, .clusterRadius: 60, .maximumZoomLevelForClustering: 12,
+                    .clusterProperties: ["total": [NSExpression(format: "sum:({$featureAccumulated, total})"),
+                                                   NSExpression(forKeyPath: "count")]],
                 ])
                 style.addSource(heads)
                 style.setImage(pillImage(), forName: "sb-pill")
                 let bubbles = MLNSymbolStyleLayer(identifier: "sb-clusters", source: heads)
                 bubbles.predicate = NSPredicate(format: "cluster == YES")
-                bubbles.text = NSExpression(format: "mgl_join({CAST(point_count, 'NSString'), ' trails'})")
+                bubbles.text = NSExpression(format: "mgl_join({CAST(total, 'NSString'), ' trails'})")
                 bubbles.textFontNames = NSExpression(forConstantValue: ["Noto Sans Regular"])
                 bubbles.textFontSize = NSExpression(forConstantValue: 12.5)
                 bubbles.textColor = NSExpression(forConstantValue: UIColor(white: 0.1, alpha: 1))
@@ -361,6 +367,20 @@ struct TrailMap: UIViewRepresentable {
                 bubbles.iconAllowsOverlap = NSExpression(forConstantValue: true)
                 bubbles.textAllowsOverlap = NSExpression(forConstantValue: true)
                 style.addLayer(bubbles)
+                // the hike that's showing, drawn over the others
+                let focusSrc = MLNShapeSource(identifier: "sb-focus", shape: nil, options: nil)
+                style.addSource(focusSrc)
+                let fCase = MLNLineStyleLayer(identifier: "sb-focus-casing", source: focusSrc)
+                fCase.lineColor = NSExpression(forConstantValue: UIColor.white)
+                fCase.lineWidth = zoomStops([9: 4, 14: 9, 17: 12])
+                fCase.lineCap = NSExpression(forConstantValue: "round"); fCase.lineJoin = NSExpression(forConstantValue: "round")
+                style.addLayer(fCase)
+                let fLine = MLNLineStyleLayer(identifier: "sb-focus-line", source: focusSrc)
+                fLine.lineColor = NSExpression(forConstantValue: UIColor(red: 0.05, green: 0.55, blue: 0.20, alpha: 1))
+                fLine.lineWidth = zoomStops([9: 2.5, 14: 5.5, 17: 8])
+                fLine.lineCap = NSExpression(forConstantValue: "round"); fLine.lineJoin = NSExpression(forConstantValue: "round")
+                style.addLayer(fLine)
+
                 let pins = MLNCircleStyleLayer(identifier: "sb-pins", source: heads)
                 pins.predicate = NSPredicate(format: "cluster != YES")
                 pins.circleColor = NSExpression(forConstantValue: UIColor.white)
@@ -368,6 +388,23 @@ struct TrailMap: UIViewRepresentable {
                 pins.circleStrokeColor = NSExpression(forConstantValue: MapColors.trail)
                 pins.circleStrokeWidth = NSExpression(forConstantValue: 2.5)
                 style.addLayer(pins)
+                // a trailhead with several hikes: a filled green dot with the number, unlike the white zoom pills
+                let multi = MLNCircleStyleLayer(identifier: "sb-pins-multi", source: heads)
+                multi.predicate = NSPredicate(format: "cluster != YES AND count > 1")
+                multi.circleColor = NSExpression(forConstantValue: MapColors.trail)
+                multi.circleRadius = zoomStops([8: 8, 14: 11])
+                multi.circleStrokeColor = NSExpression(forConstantValue: UIColor.white)
+                multi.circleStrokeWidth = NSExpression(forConstantValue: 2)
+                style.addLayer(multi)
+                let num = MLNSymbolStyleLayer(identifier: "sb-pins-count", source: heads)
+                num.predicate = NSPredicate(format: "cluster != YES AND count > 1")
+                num.text = NSExpression(format: "CAST(count, 'NSString')")
+                num.textFontNames = NSExpression(forConstantValue: ["Noto Sans Bold"])
+                num.textFontSize = NSExpression(forConstantValue: 11)
+                num.textColor = NSExpression(forConstantValue: UIColor.white)
+                num.textAllowsOverlap = NSExpression(forConstantValue: true)
+                num.textIgnoresPlacement = NSExpression(forConstantValue: true)
+                style.addLayer(num)
                 let selected = MLNCircleStyleLayer(identifier: "sb-selected", source: heads)
                 selected.predicate = NSPredicate(format: "id == ''")
                 selected.circleColor = NSExpression(forConstantValue: MapColors.trail)
@@ -442,10 +479,20 @@ struct TrailMap: UIViewRepresentable {
                 }
                 src.shape = MLNShapeCollectionFeature(shapes: feats)
                 if parent.mode == .explore, let heads = style.source(withIdentifier: "sb-heads") as? MLNShapeSource {
-                    let pts: [MLNPointFeature] = list.map { t in
+                    // hikes that start within about 20 m of each other share one pin
+                    var groups: [String: [Trail]] = [:]
+                    var order: [String] = []
+                    for t in list {
+                        let k = "\(Int((t.start.lon * 5000).rounded())),\(Int((t.start.lat * 5000).rounded()))"
+                        if groups[k] == nil { order.append(k) }
+                        groups[k, default: []].append(t)
+                    }
+                    let pts: [MLNPointFeature] = order.map { k in
+                        let g = groups[k]!
                         let p = MLNPointFeature()
-                        p.coordinate = CLLocationCoordinate2D(latitude: t.start.lat, longitude: t.start.lon)
-                        p.attributes = ["id": t.id, "name": t.name]
+                        p.coordinate = CLLocationCoordinate2D(latitude: g[0].start.lat, longitude: g[0].start.lon)
+                        p.attributes = ["id": g[0].id, "ids": g.map(\.id).joined(separator: ","), "name": g[0].name,
+                                        "count": g.count, "total": g.count]
                         return p
                     }
                     heads.shape = MLNShapeCollectionFeature(shapes: pts.map { $0 as MLNShape & MLNFeature })
@@ -459,7 +506,15 @@ struct TrailMap: UIViewRepresentable {
             if parent.mode == .explore, shownFocus != parent.focus?.id,
                let sel = style.layer(withIdentifier: "sb-selected") as? MLNCircleStyleLayer {
                 shownFocus = parent.focus?.id
-                sel.predicate = NSPredicate(format: "id == %@ AND cluster != YES", parent.focus?.id ?? "")
+                sel.predicate = NSPredicate(format: "ids CONTAINS %@ AND cluster != YES", parent.focus?.id ?? "#none#")
+                if let src = style.source(withIdentifier: "sb-focus") as? MLNShapeSource {
+                    var feats: [MLNShape & MLNFeature] = []
+                    for seg in parent.focus?.display ?? [] where seg.count > 1 {
+                        var c = seg.map { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon) }
+                        feats.append(MLNPolylineFeature(coordinates: &c, count: UInt(c.count)))
+                    }
+                    src.shape = feats.isEmpty ? nil : MLNShapeCollectionFeature(shapes: feats)
+                }
             }
             if parent.mode == .explore, parent.areaParts != shownParts, let src = style.source(withIdentifier: "sb-parts") as? MLNShapeSource {
                 shownParts = parent.areaParts
@@ -515,10 +570,16 @@ struct TrailMap: UIViewRepresentable {
                 map.setCenter(c.coordinate, zoomLevel: min(map.zoomLevel + 2, 15), animated: true)
                 return
             }
-            let pins = map.visibleFeatures(in: rect, styleLayerIdentifiers: ["sb-pins", "sb-trail-line"])
-            if let id = pins.first?.attribute(forKey: "id") as? String {
-                parent.onSelectTrail(id)
+            let hits = map.visibleFeatures(in: rect, styleLayerIdentifiers: ["sb-pins", "sb-pins-multi", "sb-trail-line"])
+            var ids: [String] = []
+            for f in hits {
+                let more = (f.attribute(forKey: "ids") as? String)?.split(separator: ",").map(String.init)
+                    ?? (f.attribute(forKey: "id") as? String).map { [$0] } ?? []
+                for i in more where !ids.contains(i) { ids.append(i) }
             }
+            guard let first = ids.first else { return }
+            let c = map.convert(pt, toCoordinateFrom: map)
+            if let many = parent.onSelectTrails { many(ids, LonLat(c.longitude, c.latitude)) } else { parent.onSelectTrail(first) }
         }
     }
 }

@@ -21,4 +21,15 @@ final class SearchTests: XCTestCase {
         XCTAssertEqual(r.trails.map(\.name), ["Soldier Pass Trail", "Soldier"])
         XCTAssertEqual(r.loops.map(\.name), ["Soldier to Bridge Loop"])
     }
+
+    func testATapShowsEveryHikeAtThatTrailheadAndLoopsUsingTheTrailNearestFirst() {
+        let th = LonLat(-111.80, 34.82), far = Geo.offset(th, east: 3000, north: 0)
+        let baldwin = trail("Baldwin Trail", at: th)
+        let all = [baldwin,
+                   trail("Red Rock Crossing Trail", at: Geo.offset(th, east: 20, north: 10)),
+                   trail("Baldwin to Templeton Loop", at: far, combo: ["Baldwin Trail", "Templeton Trail"]),
+                   trail("Bell Rock Trail", at: far)]
+        let r = Search.hikesAt(tapped: [baldwin], all: all, tap: th)
+        XCTAssertEqual(r.map(\.name), ["Baldwin Trail", "Red Rock Crossing Trail", "Baldwin to Templeton Loop"])
+    }
 }

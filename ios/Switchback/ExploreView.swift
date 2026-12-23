@@ -1,3 +1,4 @@
+import Charts
 import MapLibre
 import SwiftUI
 import SwitchbackCore
@@ -46,6 +47,9 @@ struct ExploreView: View {
     @State private var visible: [Double] = [-112.1, 34.6, -111.35, 35.45]
     @State private var zoom: Double = 10
     @State private var selectedId: String?
+    /// Every hike behind the last map tap, shown one at a time with arrows ("1 / 3").
+    @State private var tapHits: [String] = []
+    @State private var tapIndex = 0
     @State private var detent = SheetDetent.peek
     // the finger's offset while the panel is dragged; reset in the same animation as the snap, so it doesn't jump
     @State private var drag: CGFloat = 0
@@ -163,6 +167,12 @@ struct ExploreView: View {
                      cameraBounds: store.regionInfos.first?.bbox, bottomInset: selecting ? 170 : min(restingHeight(H), H * 0.6),
                      areaParts: plan?.parts ?? [], hillshade: hillshade, contours: contours,
                      onSelectTrail: { id in selectedId = id; withAnimation(.snappy) { detent = .peek } },
+                     onSelectTrails: { ids, p in
+                         let r = Search.hikesAt(tapped: ids.compactMap { store.trail($0) }, all: filtered, tap: p)
+                         tapHits = r.map(\.id); tapIndex = 0
+                         selectedId = r.first?.id
+                         withAnimation(.snappy) { detent = .peek }
+                     },
                      onLongPress: { p in directionsTo = Place(name: "Dropped pin", kind: "pin", coord: p) },
                      onRegionChange: { b, z in visible = b; zoom = z },
                      onMapReady: { handle.map = $0 }, pins: store.pins, buildings3D: buildings3D)
@@ -224,7 +234,7 @@ struct ExploreView: View {
         }
         .padding(.horizontal, 14)
         .padding(.top, 8)
-        .padding(.bottom, sh + (selected != nil && detent == .peek ? 110 : 12))
+        .padding(.bottom, sh + (selected != nil && detent == .peek ? 250 : 12))
     }
 
     private func circleIcon(_ name: String) -> some View {
@@ -249,20 +259,70 @@ struct ExploreView: View {
         .accessibilityIdentifier("showMapButton")
     }
 
+    /// The hike picked on the map: name, numbers, elevation, Start and Download; arrows step through every
+    /// hike at that spot.
     private func selectedCard(_ t: Trail) -> some View {
-        Button { path.append(t.id) } label: {
-            HStack(spacing: 12) {
-                TrailShape(coords: t.coords).frame(width: 72, height: 72)
-                    .background(TrailShape.background, in: RoundedRectangle(cornerRadius: 10))
-                TrailRow(trail: t, saved: store.isSaved(t))
+        let many = tapHits.count > 1 && tapHits.contains(t.id)
+        return VStack(alignment: .leading, spacing: 8) {
+            if many {
+                HStack {
+                    Button { step(-1) } label: { Image(systemName: "chevron.left").frame(width: 36, height: 30) }
+                        .disabled(tapIndex == 0).accessibilityLabel("Previous hike here")
+                    Spacer()
+                    Text("\(tapIndex + 1) / \(tapHits.count)").font(.subheadline.weight(.semibold)).monospacedDigit()
+                    Spacer()
+                    Button { step(1) } label: { Image(systemName: "chevron.right").frame(width: 36, height: 30) }
+                        .disabled(tapIndex >= tapHits.count - 1).accessibilityLabel("Next hike here")
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("tapPager")
             }
-            .padding(10)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+            Button { path.append(t.id) } label: {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text(t.name).font(.headline).lineLimit(2).multilineTextAlignment(.leading)
+                        KindBadge(trail: t)
+                        Spacer(minLength: 0)
+                        Image(systemName: "chevron.right").font(.caption.weight(.bold)).foregroundStyle(.secondary)
+                    }
+                    Text("\(Units.miles(t.lengthM)) · \(Units.feet(t.gainM)) gain · \(Units.shortDuration(minutes: t.minutes)) · \(t.routeLabel)")
+                        .font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                    if !t.scenicLine.isEmpty { Text(t.scenicLine).font(.caption).foregroundStyle(Color.brand).lineLimit(1) }
+                    if t.profile.count > 1 { ElevationChart(profile: t.profile).frame(height: 64).chartXAxis(.hidden).chartYAxis(.hidden) }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            HStack(spacing: 10) {
+                DownloadButton(kind: .trail, id: t.id, estimate: t.downloadBytes, bbox: t.bbox, compact: true) {
+                    offline.download(.trail(t), layers: $0)
+                }
+                Button {
+                    app.pendingNavigationTrail = t
+                    app.tab = .navigate
+                } label: {
+                    Label("Start", systemImage: "location.north.line.fill").font(.headline).frame(maxWidth: .infinity).frame(height: 44)
+                        .background(Color.brand, in: Capsule()).foregroundStyle(.white)
+                }
+                .buttonStyle(.plain)
+            }
         }
-        .buttonStyle(.plain)
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
         .padding(.horizontal, 12)
+        .gesture(DragGesture(minimumDistance: 30).onEnded { v in
+            guard many else { return }
+            if v.translation.width < -40 { step(1) } else if v.translation.width > 40 { step(-1) }
+        })
         .accessibilityIdentifier("selectedTrailCard")
+    }
+
+    private func step(_ d: Int) {
+        let i = tapIndex + d
+        guard tapHits.indices.contains(i) else { return }
+        tapIndex = i
+        selectedId = tapHits[i]
     }
 
     // MARK: sheet
