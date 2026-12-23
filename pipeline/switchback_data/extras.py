@@ -20,6 +20,9 @@ Coord = Tuple[float, float]
 
 NEAR_M = 150.0       # landmark this close to the route counts as on the trail
 PEAK_NEAR_M = 300.0  # a summit trail often stops short of the mapped peak point
+# big or off-path features: a cave or pool sits up a short side path, a named rock is seen from the trail
+NEAR_BY_KIND = {"peak": PEAK_NEAR_M, "rock": 400.0, "cave": 300.0, "pool": 300.0, "sinkhole": 250.0,
+                "historic": 250.0, "attraction": 250.0, "saddle": 200.0}
 PARK_M = 500.0       # parking this close to the start serves the trailhead
 MAX_LANDMARKS = 15
 
@@ -46,7 +49,7 @@ def landmarks_for(route: Sequence[Coord], cands: Sequence[Tuple[Coord, Optional[
     out = []
     for c, name, kind in cands:
         d, along = _project_along(xy, proj([c])[0])
-        if d <= (PEAK_NEAR_M if kind == "peak" else NEAR_M):
+        if d <= NEAR_BY_KIND.get(kind, NEAR_M):
             out.append([round(along, 1), kind, name or "", round(c[0], 6), round(c[1], 6), d])
     # nameless duplicates of the same kind within 40 m (two viewpoint nodes on one ledge)
     out.sort(key=lambda r: (r[0], r[5]))
@@ -69,7 +72,7 @@ def add_landmarks(trails: List[dict], landmarks: Sequence[Tuple[Coord, Optional[
     proj = Projector(lat0)
     pts = [shapely.Point(c) for c, _, _ in landmarks]
     tree = STRtree(pts) if pts else None
-    pad = PEAK_NEAR_M / 90_000.0
+    pad = max(NEAR_BY_KIND.values()) / 90_000.0
     for t in trails:
         route = t.get("_raw") or t["coords"]
         if tree is None:

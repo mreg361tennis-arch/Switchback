@@ -93,7 +93,9 @@ jobs:
 
       - name: Publish test-trail geometry to the ci-data branch (for review)
         run: |
-          mkdir -p /tmp/ci-data && cp pipeline/.cache/debug/*.json /tmp/ci-data/ && cd /tmp/ci-data
+          mkdir -p /tmp/ci-data && cp pipeline/.cache/debug/*.json /tmp/ci-data/
+          for f in site/data/regions/*.json; do case "$f" in *.meta.json) ;; *) gzip -c "$f" > "/tmp/ci-data/$(basename "$f").gz";; esac; done
+          ls -la /tmp/ci-data; cd /tmp/ci-data
           git init -q -b ci-data
           git -c user.name=ci -c user.email=ci@users.noreply.github.com add -A
           git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm "Test trails for ${GITHUB_SHA}"

@@ -13,6 +13,7 @@ import math
 import os
 import sys
 import time
+import re
 from collections import Counter
 
 from shapely.geometry import LineString, Point, mapping
@@ -24,6 +25,12 @@ from .elevation import TerrainSampler
 from .geo import haversine_m, line_length_m, simplify_m
 from .validate import validate
 from . import combos, dedupe, extras, junctions, network
+
+
+def kind_watch(p) -> bool:
+    """Places worth printing in the build log while landmarks are being checked."""
+    n = p[0].lower()
+    return any(w in n for w in ("soldier", "sacred", "devil", "cave", "kitchen"))
 
 
 def log(*a):
@@ -190,16 +197,32 @@ def main(argv=None):
                   if bbox[0] <= c[0] <= bbox[2] and bbox[1] <= c[1] <= bbox[3]]
     # named places people walk to, for search and directions: [name, kind, lon, lat]
     inside = lambda c: bbox[0] <= c[0] <= bbox[2] and bbox[1] <= c[1] <= bbox[3]
-    places_out, seen_places = [], set()
+    places_out = []
+    # one hill mapped twice ("Sugarloaf" and "Sugar Loaf Summit" 200 m apart) is one place; same-name hills
+    # far apart stay separate, and each carries its nearest town so they can be told apart
+    def core_name(n):
+        w = re.sub(r"[^a-z0-9 ]", " ", n.lower()).split()
+        w = [x for x in w if x not in ("the", "summit", "mountain", "mount", "mt", "peak", "point", "butte", "hill")]
+        return "".join(w)
     for c, n, kind in list(od.landmarks) + [(c, n, "trailhead") for c, n in od.trailheads]:
         if not n or not inside(c):
             continue
-        key = (n.lower(), kind, round(c[0], 3), round(c[1], 3))
-        if key in seen_places:
+        dup = next((p for p in places_out if p[1] == kind and core_name(p[0]) == core_name(n)
+                    and haversine_m(c, (p[2], p[3])) < 1500), None)
+        if dup is not None:
+            if len(n) > len(dup[0]):   # keep the fuller name ("Sugar Loaf Summit" over "Sugarloaf")
+                dup[0] = n
             continue
-        seen_places.add(key)
-        places_out.append([n, kind, round(c[0], 6), round(c[1], 6)])
+        places_out.append([n, kind, round(c[0], 6), round(c[1], 6), trails_mod.nearest_city(c, od.places)])
+    for p in places_out:
+        if "sugar" in p[0].lower() or kind_watch(p):
+            log("place:", p)
     log(f"places: {len(places_out)} named ({Counter(p[1] for p in places_out)})")
+
+    named_dump = [r for r in od.debug_named if inside((r[2], r[3]))]
+    os.makedirs(os.path.join(args.cache, "debug"), exist_ok=True)
+    json.dump(named_dump, open(os.path.join(args.cache, "debug", f"{region['id']}-named-features.json"), "w"))
+    log(f"named features dumped: {len(named_dump)}; landmark kinds: {Counter(k for _, _, k in od.landmarks)}")
 
     test_keys = {trails_mod.name_key(x["name"]) for x in region["test_trails"]}
     for t in trails:

@@ -35,14 +35,22 @@ class OsmData:
     borderline_tracks: set = field(default_factory=set)   # tracks kept only because the name says trail
     landmarks: List[Tuple[Coord, Optional[str], str]] = field(default_factory=list)  # (coord, name, kind)
     public_parking: List[Tuple[Coord, Optional[str]]] = field(default_factory=list)  # (coord, name)
+    # every named point, path or area with a nature, tourism or history tag: written to the ci-data branch
+    # so landmark gaps can be checked without downloading the extract
+    debug_named: List[list] = field(default_factory=list)
+
+
+WATER_KINDS = {"pond", "pool", "lake", "reservoir", "basin", "lagoon", "stream_pool", "rock_pool", "tinaja"}
+HISTORIC_KINDS = {"archaeological_site", "ruins", "monument", "memorial", "rock_art", "petroglyph", "building", "cabin", "mine", "yes"}
 
 
 def landmark_kind(t) -> Optional[str]:
-    """Kind of trail landmark for an OSM tag set, or None. Peaks only count when named."""
+    """Kind of trail landmark for an OSM tag set, or None. Peaks, rocks, water and ruins only count when named."""
+    name = t.get("name")
     if t.get("tourism") == "viewpoint":
         return "viewpoint"
     nat = t.get("natural")
-    if nat == "peak" and t.get("name"):
+    if nat == "peak" and name:
         return "peak"
     if nat == "spring":
         return "spring"
@@ -50,7 +58,29 @@ def landmark_kind(t) -> Optional[str]:
         return "arch"
     if t.get("waterway") == "waterfall" or nat == "waterfall":
         return "waterfall"
+    if nat == "cave_entrance" or (name and t.get("geological") == "cave"):
+        return "cave"
+    if nat == "sinkhole" and name:
+        return "sinkhole"
+    if name and (nat == "water" or t.get("water") in WATER_KINDS) and \
+            t.get("water") not in ("wastewater", "canal", "ditch", "river") and t.get("landuse") != "reservoir":
+        return "pool"
+    if name and (nat in ("rock", "stone", "cliff", "saddle", "ridge", "rock_formation") or
+                 t.get("geological") in ("outcrop", "hoodoo", "volcanic_vent")):
+        return "rock" if nat != "saddle" else "saddle"
+    if name and (t.get("historic") in HISTORIC_KINDS or t.get("historic") == "archaeological_site"):
+        return "historic"
+    if name and t.get("tourism") == "attraction" and not t.get("highway") and not t.get("amenity") and not t.get("shop"):
+        return "attraction"
     return None
+
+
+DEBUG_KEYS = ("natural", "tourism", "historic", "geological", "water", "waterway", "leisure", "highway", "place",
+              "man_made", "landuse", "ele", "access", "foot")
+
+
+def _debug_tags(t) -> dict:
+    return {k: t.get(k) for k in DEBUG_KEYS if t.get(k)}
 
 
 def public_parking(t) -> bool:
@@ -137,6 +167,8 @@ class _Main(osmium.SimpleHandler):
         kind = landmark_kind(t)
         if kind:
             self.data.landmarks.append(((n.location.lon, n.location.lat), t.get("name"), kind))
+        if t.get("name") and any(t.get(k) for k in DEBUG_KEYS[:8]):
+            self.data.debug_named.append(["n", t.get("name"), round(n.location.lon, 6), round(n.location.lat, 6), _debug_tags(t), kind])
         if t.get("place") in PLACE_KINDS and t.get("name"):
             self.data.places.append(((n.location.lon, n.location.lat), t.get("name"), t.get("place")))
 
@@ -149,6 +181,15 @@ class _Main(osmium.SimpleHandler):
         if len(coords) < 2:
             return
         routes = self.way_routes.get(w.id, [])
+        if t.get("name") and (any(t.get(k) for k in DEBUG_KEYS[:8]) or t.get("highway") in TRAIL_HIGHWAYS):
+            xs, ys = zip(*coords)
+            self.data.debug_named.append(["w", t.get("name"), round(sum(xs) / len(xs), 6), round(sum(ys) / len(ys), 6),
+                                          _debug_tags(t), landmark_kind(t),
+                                          [[round(coords[0][0], 6), round(coords[0][1], 6)], [round(coords[-1][0], 6), round(coords[-1][1], 6)]]])
+        if coords[0] != coords[-1] and landmark_kind(t) in ("cave", "rock", "saddle", "historic", "attraction"):
+            # a named feature drawn as an open line: pin it at its middle
+            mid = coords[len(coords) // 2]
+            self.data.landmarks.append((mid, t.get("name"), landmark_kind(t)))
         if not t.get("name") and not routes and t.get("access") not in ("private", "no") and t.get("foot") not in ("private", "no") \
                 and (_usable_trail(t) or (t.get("highway") == "service" and t.get("service") == "parking_aisle")):
             self.data.connectors.append(coords)
@@ -185,6 +226,16 @@ class _Main(osmium.SimpleHandler):
         name = t.get("name")
         if not name:
             return
+        lk = landmark_kind(t)
+        if lk and lk not in ("viewpoint", "spring", "waterfall"):
+            # pools, caves, sinkholes, rock formations and ruins are often drawn as areas
+            try:
+                g = shapely.wkb.loads(self.wkb.create_multipolygon(a), hex=True)
+                rp = g.representative_point()
+                if g.area < 0.0004:   # about 4 km2: a pool or a ruin, not a lake or a mesa top
+                    self.data.landmarks.append(((rp.x, rp.y), name, lk))
+            except Exception:
+                pass
         kind = None
         for k, v in PARK_TAGS:
             if t.get(k) == v:
