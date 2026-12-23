@@ -25,6 +25,7 @@ struct TrailMap: UIViewRepresentable {
     var hillshade = true
     var contours = true
     var onSelectTrail: (String) -> Void = { _ in }
+    var onLongPress: ((LonLat) -> Void)? = nil  // explore: press and hold drops a pin
     var onRegionChange: ([Double], Double) -> Void = { _, _ in }
     var onMapReady: (MLNMapView) -> Void = { _ in }
     var northLock = false                     // navigate: false turns the map with the phone, true keeps north up
@@ -55,6 +56,9 @@ struct TrailMap: UIViewRepresentable {
             let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.tapped(_:)))
             for g in map.gestureRecognizers ?? [] where g is UITapGestureRecognizer { tap.require(toFail: g) }
             map.addGestureRecognizer(tap)
+            let hold = UILongPressGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.held(_:)))
+            hold.minimumPressDuration = 0.5
+            map.addGestureRecognizer(hold)
         }
         if mode == .navigate {
             map.userTrackingMode = northLock ? .follow : .followWithHeading
@@ -493,6 +497,13 @@ struct TrailMap: UIViewRepresentable {
                     src.shape = nil
                 }
             }
+        }
+
+        @objc func held(_ g: UILongPressGestureRecognizer) {
+            guard g.state == .began, let map, let cb = parent.onLongPress else { return }
+            let c = map.convert(g.location(in: map), toCoordinateFrom: map)
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            cb(LonLat(c.longitude, c.latitude))
         }
 
         @objc func tapped(_ g: UITapGestureRecognizer) {

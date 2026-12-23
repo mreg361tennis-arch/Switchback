@@ -103,6 +103,12 @@ final class DataStore: ObservableObject {
     @Published private(set) var myRoutes: [Trail] = []
     /// Builds routes on the trail network shipped with the data (nil until the data has a network).
     private(set) var routeBuilder: RouteBuilder?
+    /// Named peaks, viewpoints, springs, waterfalls, arches and trailheads from the trail data.
+    @Published private(set) var places: [Place] = []
+    /// The user's pins, as places to get directions to or from.
+    var savedPlaces: [Place] {
+        pins.map { Place(name: $0.note.isEmpty ? $0.kind.label : $0.note, kind: "saved", coord: $0.coord) }
+    }
     private var bundleTrails: [Trail] = []
 
     private(set) var trailById: [String: Trail] = [:]
@@ -178,6 +184,9 @@ final class DataStore: ObservableObject {
         for b in bundles { ts += b.trails; ps += b.parks; tileStats = b.tiles ?? tileStats }
         regionInfos = bundles.map(\.region)
         bundleTrails = ts
+        places = bundles.flatMap { $0.places ?? [] } + bundles.flatMap { b in
+            b.trailheads.compactMap { th in th.name.map { Place(name: $0, kind: "trailhead", coord: th.coord) } }
+        }.filter { th in !(bundles.flatMap { $0.places ?? [] }).contains { $0.name == th.name && $0.kind == "trailhead" } }
         if let net = bundles.first(where: { $0.network != nil })?.network {
             routeBuilder = RouteBuilder(network: net, trails: ts)
         }

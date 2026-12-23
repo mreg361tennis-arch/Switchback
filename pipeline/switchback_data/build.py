@@ -184,6 +184,18 @@ def main(argv=None):
 
     trailheads = [{"name": n, "coord": [round(c[0], 6), round(c[1], 6)]} for c, n in od.trailheads
                   if bbox[0] <= c[0] <= bbox[2] and bbox[1] <= c[1] <= bbox[3]]
+    # named places people walk to, for search and directions: [name, kind, lon, lat]
+    inside = lambda c: bbox[0] <= c[0] <= bbox[2] and bbox[1] <= c[1] <= bbox[3]
+    places_out, seen_places = [], set()
+    for c, n, kind in list(od.landmarks) + [(c, n, "trailhead") for c, n in od.trailheads]:
+        if not n or not inside(c):
+            continue
+        key = (n.lower(), kind, round(c[0], 3), round(c[1], 3))
+        if key in seen_places:
+            continue
+        seen_places.add(key)
+        places_out.append([n, kind, round(c[0], 6), round(c[1], 6)])
+    log(f"places: {len(places_out)} named ({Counter(p[1] for p in places_out)})")
 
     test_keys = {trails_mod.name_key(x["name"]) for x in region["test_trails"]}
     for t in trails:
@@ -225,6 +237,7 @@ def main(argv=None):
         "trails": trails,
         "parks": park_recs,
         "trailheads": trailheads,
+        "places": places_out,
         "aliases": aliases,
         "network": network_out,
         "tiles": tile_meta,

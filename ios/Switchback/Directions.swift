@@ -1,0 +1,320 @@
+import MapKit
+import SwiftUI
+import SwitchbackCore
+
+/// Directions like Apple Maps' From/To panel. Each end can be your location, a place from search,
+/// a saved place or a spot picked on the map. The walk follows trails; a drive to the trailhead is
+/// handed to Apple Maps.
+struct DirectionsView: View {
+    @EnvironmentObject var store: DataStore
+    @EnvironmentObject var app: AppState
+    @Environment(\.dismiss) private var dismiss
+    @StateObject private var loc = OneShotLocation()
+
+    @State var to: Place?
+    @State var from: Place? = nil
+    /// Several options for places; one for a trail's own start.
+    var alternatives = true
+
+    @State private var picking: End?
+    @State private var pickOnMap: End?
+    @State private var options: [DirectionOption] = []
+    @State private var selected = 0
+    @State private var trailheadChoices: [(Place, Double)] = []
+    @State private var walkStart: Place?
+    @State private var problem: String?
+    @State private var savedNote: String?
+    @State private var photo: UIImage?
+
+    enum End: String, Identifiable { case from, to; var id: String { rawValue } }
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                DrawMap(route: options.indices.contains(selected) ? options[selected].trail.coords : [],
+                        taps: [walkStart?.coord ?? from?.coord, to?.coord].compactMap { $0 },
+                        bounds: mapBounds, onTap: { p in
+                            guard let end = pickOnMap else { return }
+                            let place = Place(name: "Dropped pin", kind: "pin", coord: p)
+                            if end == .from { from = place } else { to = place }
+                            pickOnMap = nil
+                            compute()
+                        })
+                    .frame(height: 260)
+                    .overlay(alignment: .top) {
+                        if let e = pickOnMap {
+                            Text("Tap the map to set \(e == .from ? "the start" : "the destination")")
+                                .font(.callout).padding(8).background(.regularMaterial, in: Capsule()).padding(8)
+                        }
+                    }
+                List {
+                    Section {
+                        endRow("From", from?.name ?? (loc.location != nil ? "My location" : "Choose a start"), .from)
+                        endRow("To", to?.name ?? "Choose a destination", .to)
+                    }
+                    if let p = problem { Section { Text(p).foregroundStyle(.secondary) } }
+                    if let w = walkStart, w.id != from?.id, !options.isEmpty {
+                        Section {
+                            Button { openDrive(to: w.coord) } label: {
+                                Label("Drive to \(w.name) in Apple Maps", systemImage: "car.fill")
+                            }
+                            .accessibilityIdentifier("driveLeg")
+                        } footer: { Text("Your start is away from the trails, so the walk starts at \(w.name).") }
+                    }
+                    if !options.isEmpty {
+                        Section {
+                            if let photo {
+                                Image(uiImage: photo).resizable().scaledToFill().frame(height: 150).clipped()
+                                    .listRowInsets(EdgeInsets())
+                            }
+                            ForEach(Array(options.enumerated()), id: \.element.id) { i, o in optionRow(i, o) }
+                        } header: { Text(options.count > 1 ? "Ways to walk there" : "Walk") }
+                    }
+                    if trailheadChoices.count > 1 {
+                        Section("Start from another trailhead") {
+                            ForEach(trailheadChoices, id: \.0.id) { th, d in
+                                Button {
+                                    from = th; compute()
+                                } label: {
+                                    HStack { Text(th.name); Spacer(); Text(Units.miles(d) + " away").foregroundStyle(.secondary) }
+                                }
+                            }
+                        }
+                    }
+                    if let s = savedNote { Section { Text(s).foregroundStyle(.secondary) } }
+                }
+                .listStyle(.insetGrouped)
+            }
+            .navigationTitle("Directions")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
+            .sheet(item: $picking) { end in
+                PlacePicker(title: end == .from ? "Start" : "Destination", allowMyLocation: end == .from,
+                            onPick: { p in
+                                if end == .from { from = p } else { to = p }
+                                picking = nil; compute()
+                            },
+                            onPickOnMap: { picking = nil; pickOnMap = end })
+                    .environmentObject(store)
+            }
+            .onAppear { loc.request() }
+            .onChange(of: loc.location) { _, _ in if from == nil { compute() } }
+            .task { compute(); await loadPhoto() }
+        }
+    }
+
+    private func endRow(_ label: String, _ value: String, _ end: End) -> some View {
+        Button { picking = end } label: {
+            HStack {
+                Text(label).foregroundStyle(.secondary).frame(width: 44, alignment: .leading)
+                Text(value).foregroundStyle(.primary).lineLimit(1)
+                Spacer()
+                Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+            }
+        }
+        .accessibilityIdentifier("directions-\(end.rawValue)")
+    }
+
+    private func optionRow(_ i: Int, _ o: DirectionOption) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Button { selected = i } label: {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text(o.label).font(.caption.weight(.semibold)).padding(.horizontal, 6).padding(.vertical, 2)
+                            .background(Color.brand.opacity(0.15), in: Capsule()).foregroundStyle(Color.brand)
+                        if i == selected { Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.brand) }
+                    }
+                    Text(o.title).font(.headline).foregroundStyle(.primary)
+                    HStack(spacing: 8) {
+                        DifficultyBadge(difficulty: o.trail.difficulty)
+                        Text(Units.miles(o.trail.lengthM)); Text("·")
+                        Text(Units.feet(o.trail.gainM) + " climb"); Text("·")
+                        Text(Units.duration(minutes: o.trail.minutes))
+                    }
+                    .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            .buttonStyle(.plain)
+            if i == selected {
+                HStack {
+                    Button {
+                        app.pendingNavigationTrail = o.trail
+                        app.tab = .navigate
+                        dismiss()
+                    } label: { Label("Start", systemImage: "location.north.line.fill") }
+                        .buttonStyle(.borderedProminent)
+                        .accessibilityIdentifier("directionsStart")
+                    Button {
+                        var t = o.trail
+                        t.id = "custom-" + UUID().uuidString.prefix(8).lowercased()
+                        t.name = o.title + (o.label == "Loop" ? " Loop" : "")
+                        store.saveRoute(t)
+                        savedNote = "Saved \(t.name) to Saved > My routes."
+                    } label: { Label("Save", systemImage: "bookmark") }
+                        .buttonStyle(.bordered)
+                }
+            }
+        }
+        .accessibilityIdentifier("directionOption-\(o.label)")
+    }
+
+    private var mapBounds: [Double]? {
+        let pts = [from?.coord ?? loc.location, to?.coord].compactMap { $0 }
+        guard !pts.isEmpty else { return store.regionInfos.first?.bbox }
+        let lons = pts.map(\.lon), lats = pts.map(\.lat)
+        let pad = 0.01
+        return [lons.min()! - pad, lats.min()! - pad, lons.max()! + pad, lats.max()! + pad]
+    }
+
+    /// Trailheads and car parks named in the data, as possible walk starts.
+    private var trailheadPlaces: [Place] {
+        store.places.filter { $0.kind == "trailhead" }
+    }
+
+    private func compute() {
+        options = []; problem = nil; selected = 0; trailheadChoices = []; walkStart = nil
+        guard let b = store.routeBuilder else { problem = "Directions need the latest trail data. Connect to the internet once and open the app again."; return }
+        guard let to else { return }
+        guard let toPt = b.snap(to.coord, within: 400) else {
+            problem = "No trail comes within a quarter mile of \(to.name)."
+            return
+        }
+        // where the walk starts: the start itself if it's on a trail, otherwise the trailhead with the shortest walk
+        let startCoord = from?.coord ?? loc.location
+        let nearby = trailheadPlaces.map { ($0, Geo.distance($0.coord, to.coord)) }.sorted { $0.1 < $1.1 }.prefix(5)
+        trailheadChoices = Array(nearby.prefix(3))
+        var startPt: NetPoint?
+        if let s = startCoord, let p = b.snap(s, within: 300) {
+            startPt = p
+            walkStart = from ?? Place(name: "My location", kind: "me", coord: s)
+        } else {
+            var best: (Place, NetPoint, Double)?
+            for (th, _) in nearby {
+                guard let p = b.snap(th.coord, within: 300), let path = b.path(from: p, to: toPt) else { continue }
+                let len = path.reduce(0) { $0 + $1.length }
+                if len < (best?.2 ?? .infinity) { best = (th, p, len) }
+            }
+            if let best { startPt = best.1; walkStart = best.0 }
+        }
+        guard let a = startPt else {
+            problem = startCoord == nil ? "Choose a start, or allow location." : "No trailhead with a trail to \(to.name) was found nearby."
+            return
+        }
+        let marks = store.places.filter { ["viewpoint", "peak", "arch", "waterfall", "spring"].contains($0.kind) }.map(\.coord)
+        options = b.directions(from: a, to: toPt, landmarks: marks, alternatives: alternatives)
+        if options.isEmpty {
+            if Geo.distance(a.point, toPt.point) < 60 { problem = "\(walkStart?.name ?? "The start") is already at \(to.name)." }
+            else { problem = "The trails here don't connect \(walkStart?.name ?? "the start") with \(to.name)." }
+        }
+    }
+
+    private func openDrive(to p: LonLat) {
+        let lat = String(format: "%.6f", p.lat), lon = String(format: "%.6f", p.lon)
+        if let u = URL(string: "https://maps.apple.com/?daddr=\(lat),\(lon)&dirflg=d") { UIApplication.shared.open(u) }
+    }
+
+    /// One Commons photo taken near the destination (a single request, only when Directions opens).
+    private func loadPhoto() async {
+        guard !Config.isOfflineTest, let to else { return }
+        var c = URLComponents(string: "https://commons.wikimedia.org/w/api.php")!
+        c.queryItems = [.init(name: "action", value: "query"), .init(name: "format", value: "json"),
+                        .init(name: "generator", value: "geosearch"), .init(name: "ggscoord", value: "\(to.coord.lat)|\(to.coord.lon)"),
+                        .init(name: "ggsradius", value: "500"), .init(name: "ggsnamespace", value: "6"), .init(name: "ggslimit", value: "10"),
+                        .init(name: "prop", value: "imageinfo"), .init(name: "iiprop", value: "url"), .init(name: "iiurlwidth", value: "800")]
+        guard let url = c.url, let obj = try? await Net.json(url),
+              let pages = (obj["query"] as? [String: Any])?["pages"] as? [String: [String: Any]] else { return }
+        let key = NameMatch.words(to.name)
+        let ranked = pages.values.compactMap { v -> (Bool, URL)? in
+            guard let t = v["title"] as? String, t.lowercased().hasSuffix(".jpg") || t.lowercased().hasSuffix(".jpeg"),
+                  let u = ((v["imageinfo"] as? [[String: Any]])?.first?["thumburl"] as? String).flatMap(URL.init(string:)) else { return nil }
+            return (!key.isDisjoint(with: NameMatch.words(t)), u)
+        }.sorted { $0.0 && !$1.0 }
+        if let u = ranked.first?.1, let d = try? await Net.data(u) { photo = UIImage(data: d) }
+    }
+}
+
+/// Picks one end of a route: your location, a place from search (trail data, saved places or an
+/// address from Apple Maps), or a spot on the map.
+struct PlacePicker: View {
+    @EnvironmentObject var store: DataStore
+    var title: String
+    var allowMyLocation: Bool
+    var onPick: (Place?) -> Void
+    var onPickOnMap: () -> Void
+    @State private var query = ""
+    @State private var addresses: [Place] = []
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if allowMyLocation {
+                    Button { onPick(nil) } label: { Label("My location", systemImage: "location.fill") }
+                }
+                Button { onPickOnMap() } label: { Label("Pick on the map", systemImage: "mappin.and.ellipse") }
+                if !store.savedPlaces.isEmpty && query.isEmpty {
+                    Section("Saved places") { ForEach(store.savedPlaces) { p in row(p) } }
+                }
+                if !query.isEmpty {
+                    let found = Search.places(query, in: store.places + store.savedPlaces).prefix(20)
+                    if !found.isEmpty { Section("Places") { ForEach(Array(found)) { p in row(p) } } }
+                    if !addresses.isEmpty { Section("Addresses (Apple Maps)") { ForEach(addresses) { p in row(p) } } }
+                }
+            }
+            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Peaks, viewpoints, trailheads, addresses")
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .task(id: query) { await searchAddresses() }
+        }
+    }
+
+    private func row(_ p: Place) -> some View {
+        Button { onPick(p) } label: {
+            HStack {
+                Image(systemName: p.symbol).frame(width: 24).foregroundStyle(Color.brand)
+                VStack(alignment: .leading) {
+                    Text(p.name).foregroundStyle(.primary)
+                    Text(p.kindLabel).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    /// Apple's on-device map search for addresses and businesses; only while online.
+    private func searchAddresses() async {
+        addresses = []
+        let q = query.trimmingCharacters(in: .whitespaces)
+        guard q.count >= 3, !Config.isOfflineTest else { return }
+        try? await Task.sleep(nanoseconds: 400_000_000)
+        guard !Task.isCancelled else { return }
+        let req = MKLocalSearch.Request()
+        req.naturalLanguageQuery = q
+        if let b = store.regionInfos.first?.bbox, b.count == 4 {
+            req.region = MKCoordinateRegion(center: CLLocationCoordinate2D(latitude: (b[1] + b[3]) / 2, longitude: (b[0] + b[2]) / 2),
+                                            span: MKCoordinateSpan(latitudeDelta: (b[3] - b[1]) * 1.2, longitudeDelta: (b[2] - b[0]) * 1.2))
+        }
+        guard let r = try? await MKLocalSearch(request: req).start() else { return }
+        addresses = r.mapItems.prefix(6).map { m in
+            let c = m.placemark.coordinate
+            let addr = [m.placemark.thoroughfare, m.placemark.locality].compactMap { $0 }.joined(separator: ", ")
+            return Place(name: [m.name ?? "", addr].filter { !$0.isEmpty }.joined(separator: ", "), kind: "address", coord: LonLat(c.longitude, c.latitude))
+        }
+    }
+}
+
+/// Your position once, for the start of directions.
+@MainActor
+final class OneShotLocation: NSObject, ObservableObject, CLLocationManagerDelegate {
+    @Published var location: LonLat?
+    private let manager = CLLocationManager()
+    func request() {
+        manager.delegate = self
+        manager.desiredAccuracy = kCLLocationAccuracyNearestTenMeters
+        if manager.authorizationStatus == .notDetermined { manager.requestWhenInUseAuthorization() }
+        manager.requestLocation()
+    }
+    nonisolated func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
+        guard let c = locations.last?.coordinate else { return }
+        Task { @MainActor in self.location = LonLat(c.longitude, c.latitude) }
+    }
+    nonisolated func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {}
+}

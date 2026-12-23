@@ -35,6 +35,7 @@ struct AreaPlan: Identifiable {
 
 struct ExploreView: View {
     @EnvironmentObject var store: DataStore
+    @EnvironmentObject var app: AppState
     @EnvironmentObject var offline: OfflineManager
     @AppStorage("layerHillshade") private var hillshade = true
     @AppStorage("layerContours") private var contours = true
@@ -51,6 +52,7 @@ struct ExploreView: View {
     @State private var locateToken = 0
     @State private var path = NavigationPath()
     @State private var drawing = false
+    @State private var directionsTo: Place?
     @State private var handle = MapHandle()
     // area downloads
     @State private var selecting = false
@@ -98,6 +100,7 @@ struct ExploreView: View {
             }
             .toolbar(.hidden, for: .navigationBar)
             .fullScreenCover(isPresented: $drawing) { RouteEditorView(mode: .draw).environmentObject(store) }
+            .fullScreenCover(item: $directionsTo) { p in DirectionsView(to: p).environmentObject(store).environmentObject(app) }
             .sheet(item: $plan, onDismiss: { plan = nil }) { p in
                 AreaPartsSheet(plan: p).environmentObject(offline).environmentObject(store)
                     .presentationDetents([.fraction(0.45), .large])
@@ -148,6 +151,7 @@ struct ExploreView: View {
                      cameraBounds: store.regionInfos.first?.bbox, bottomInset: selecting ? 170 : min(sh, H * 0.6),
                      areaParts: plan?.parts ?? [], hillshade: hillshade, contours: contours,
                      onSelectTrail: { id in selectedId = id; withAnimation(.snappy) { detent = .peek } },
+                     onLongPress: { p in directionsTo = Place(name: "Dropped pin", kind: "pin", coord: p) },
                      onRegionChange: { b, z in visible = b; zoom = z },
                      onMapReady: { handle.map = $0 }, pins: store.pins, buildings3D: buildings3D)
                 .ignoresSafeArea(edges: .top)
@@ -389,6 +393,25 @@ struct ExploreView: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+            }
+        }
+        let places = Search.places(query, in: store.places + store.savedPlaces)
+        if !places.isEmpty {
+            Text("Places").font(.headline)
+            ForEach(places.prefix(5)) { p in
+                Button { directionsTo = p } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: p.symbol).frame(width: 24).foregroundStyle(Color.brand)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(p.name).font(.headline)
+                            Text(p.kindLabel + " · Directions").font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("placeRow-\(p.name)")
             }
         }
         Text("Trails").font(.headline)

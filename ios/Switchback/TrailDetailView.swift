@@ -12,6 +12,7 @@ struct TrailDetailView: View {
     @AppStorage("layer3DBuildings") private var buildings3D = false
     @State private var flipped = false
     @State private var extending = false
+    @State private var directions = false
     @State private var confirmDelete = false
     @Environment(\.dismiss) private var dismiss
 
@@ -116,6 +117,11 @@ struct TrailDetailView: View {
                     }
                     .buttonStyle(.bordered)
                 }
+                Button { directions = true } label: {
+                    Label("Directions", systemImage: "arrow.triangle.turn.up.right.diamond").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+                .accessibilityIdentifier("trailDirectionsButton")
                 if let b = store.routeBuilder, !b.pieces(for: trail).isEmpty {
                     Button { extending = true } label: {
                         Label("Extend this hike", systemImage: "point.topleft.down.to.point.bottomright.curvepath").frame(maxWidth: .infinity)
@@ -150,6 +156,10 @@ struct TrailDetailView: View {
         .task { gpxURL = writeGPX(); store.viewed(self.trail) }
         .task { await extras.refresh(park: self.trail.parkId.flatMap { store.park($0) }) }
         .fullScreenCover(isPresented: $extending) { RouteEditorView(mode: .extend(trail)).environmentObject(store) }
+        .fullScreenCover(isPresented: $directions) {
+            DirectionsView(to: Place(name: "Start of \(trail.name)", kind: "trailhead", coord: trail.start), alternatives: false)
+                .environmentObject(store).environmentObject(app)
+        }
         .confirmationDialog("Delete \(self.trail.name)?", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Delete", role: .destructive) { store.deleteRoute(self.trail); dismiss() }
         }

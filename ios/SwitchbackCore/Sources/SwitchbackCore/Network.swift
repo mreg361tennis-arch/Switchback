@@ -681,3 +681,142 @@ struct MinHeap {
         return top
     }
 }
+
+// MARK: - Places and directions (version 5)
+
+/// A named spot people walk to: a peak, viewpoint, spring, waterfall, arch or trailhead. [name, kind, lon, lat].
+public struct Place: Codable, Hashable, Sendable, Identifiable {
+    public var name: String
+    public var kind: String
+    public var coord: LonLat
+    public var id: String { "\(kind)-\(name)-\(Int(coord.lon * 1e5))-\(Int(coord.lat * 1e5))" }
+    public init(name: String, kind: String, coord: LonLat) { self.name = name; self.kind = kind; self.coord = coord }
+    public init(from decoder: Decoder) throws {
+        var c = try decoder.unkeyedContainer()
+        name = try c.decode(String.self)
+        kind = try c.decode(String.self)
+        coord = LonLat(try c.decode(Double.self), try c.decode(Double.self))
+    }
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.unkeyedContainer()
+        try c.encode(name); try c.encode(kind); try c.encode(coord.lon); try c.encode(coord.lat)
+    }
+    public var kindLabel: String {
+        switch kind {
+        case "peak": return "Peak"
+        case "viewpoint": return "Viewpoint"
+        case "spring": return "Spring"
+        case "waterfall": return "Waterfall"
+        case "arch": return "Arch"
+        case "trailhead": return "Trailhead"
+        case "parking": return "Parking"
+        case "saved": return "Saved place"
+        case "address": return "Address"
+        default: return kind.capitalized
+        }
+    }
+    public var symbol: String {
+        switch kind {
+        case "peak": return "mountain.2.fill"
+        case "viewpoint": return "binoculars.fill"
+        case "spring": return "drop.fill"
+        case "waterfall": return "water.waves"
+        case "arch": return "circle.bottomhalf.filled"
+        case "trailhead": return "figure.hiking"
+        case "parking": return "car.fill"
+        case "saved": return "mappin"
+        default: return "mappin.and.ellipse"
+        }
+    }
+}
+
+extension Search {
+    public static func places(_ query: String, in all: [Place]) -> [Place] {
+        all.map { ($0, score(query, name: $0.name, place: $0.kindLabel)) }
+            .filter { $0.1 > 0 }
+            .sorted { $0.1 != $1.1 ? $0.1 > $1.1 : $0.0.name.count < $1.0.name.count }
+            .map { $0.0 }
+    }
+}
+
+/// One way to walk from one point to another.
+public struct DirectionOption: Sendable, Identifiable {
+    public var id: String
+    public var label: String          // "Most direct", "Easier", "Loop", "More views"
+    public var pieces: [RoutePiece]
+    public var trail: Trail           // ready to show and navigate
+    public var names: [String]
+    public var title: String { names.isEmpty ? "Unnamed paths" : names.map(TrailDescription.short).joined(separator: " to ") }
+}
+
+extension RouteBuilder {
+    /// Metres climbed walking each stretch forward and backward, from the trails' elevation profiles.
+    func climb(_ p: RoutePiece) -> Double {
+        guard let prof = profiles[p.line] else { return 0 }
+        let n = max(1, Int(p.length / 20))
+        var up = 0.0
+        var prev = Self.interp(prof.d, prof.e, p.from * prof.scale)
+        for i in 1...n {
+            let a = p.from + (p.to - p.from) * Double(i) / Double(n)
+            let e = Self.interp(prof.d, prof.e, a * prof.scale)
+            if e > prev { up += e - prev }
+            prev = e
+        }
+        return up
+    }
+
+    /// Ways to walk from `a` to `b`: the most direct first, then up to three different ones, each
+    /// labelled for what sets it apart. `loops` adds a way back by a different route.
+    public func directions(from a: NetPoint, to b: NetPoint, landmarks: [LonLat] = [], alternatives: Bool = true) -> [DirectionOption] {
+        guard let direct = path(from: a, to: b), !direct.isEmpty else { return [] }
+        var out: [DirectionOption] = []
+        func add(_ label: String, _ pieces: [RoutePiece]) {
+            guard !pieces.isEmpty else { return }
+            let edges = Set(pieces.map(\.edge))
+            if out.contains(where: { Set($0.pieces.map(\.edge)) == edges }) { return }
+            let name = (namesInOrder(pieces).map(TrailDescription.short)).joined(separator: " to ")
+            guard let t = makeTrail(pieces, name: name.isEmpty ? "Route" : name, id: "dir-\(label.lowercased().replacingOccurrences(of: " ", with: "-"))-\(out.count)") else { return }
+            out.append(DirectionOption(id: "\(label)-\(out.count)", label: label, pieces: pieces, trail: t, names: namesInOrder(pieces)))
+        }
+        add("Most direct", direct)
+        guard alternatives else { return out }
+        let directLen = direct.reduce(0) { $0 + $1.length }
+        // Easier: climbing counts as extra distance (Naismith: 100 m of climb is like 800 m on the flat)
+        let climbCost: [Int: Double] = Dictionary(uniqueKeysWithValues: network.edges.indices.map { k in
+            let e = network.edges[k]
+            let f = climb(RoutePiece(line: e.line, from: e.a0, to: e.a1, edge: k))
+            let r = climb(RoutePiece(line: e.line, from: e.a1, to: e.a0, edge: k))
+            return (k, max(f, r) * 8 / max(1, e.length))
+        })
+        if let easy = path(from: a, to: b, extra: { 1 + (climbCost[$0] ?? 0) }) {
+            let len = easy.reduce(0) { $0 + $1.length }
+            if len <= directLen * 1.6 { add("Easier", easy) }
+        }
+        // More views: stretches that pass within 150 m of a landmark count for less
+        if !landmarks.isEmpty {
+            var near = Set<Int>()
+            for (k, e) in network.edges.enumerated() {
+                guard let pl = lines[e.line] else { continue }
+                let mid = pl.point(at: (e.a0 + e.a1) / 2)
+                if landmarks.contains(where: { Geo.distance($0, mid) < 150 + e.length / 2 }) { near.insert(k) }
+            }
+            if let scenic = path(from: a, to: b, extra: { near.contains($0) ? 0.5 : 1.2 }) {
+                let len = scenic.reduce(0) { $0 + $1.length }
+                if len <= directLen * 1.8 { add("More views", scenic) }
+            }
+        }
+        // Loop: out the direct way, back a different way
+        let used = Set(direct.map(\.edge))
+        if let back = path(from: b, to: a, extra: { used.contains($0) ? 6 : 1 }) {
+            let overlap = back.filter { used.contains($0.edge) }.reduce(0) { $0 + $1.length }
+            let len = back.reduce(0) { $0 + $1.length }
+            if overlap < 0.5 * len && len <= directLen * 2.5 { add("Loop", direct + back) }
+        }
+        return Array(out.prefix(4))
+    }
+
+    /// Network points near a place: the nearest trail within `within` metres.
+    public func nearestTrailheads(to p: LonLat, among trailheads: [LonLat], limit: Int = 3) -> [(LonLat, Double)] {
+        trailheads.map { ($0, Geo.distance($0, p)) }.sorted { $0.1 < $1.1 }.prefix(limit).map { ($0.0, $0.1) }
+    }
+}

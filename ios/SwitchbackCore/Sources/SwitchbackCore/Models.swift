@@ -266,9 +266,11 @@ public struct RegionBundle: Codable, Sendable {
     public var aliases: [String: String]? = nil
     /// Every trail and short link path cut at its junctions, for drawing and extending routes.
     public var network: TrailNetwork? = nil
+    /// Named peaks, viewpoints, springs, waterfalls, arches and trailheads.
+    public var places: [Place]? = nil
 
     enum CodingKeys: String, CodingKey {
-        case schema, region, trails, parks, trailheads, tiles, aliases, network
+        case schema, region, trails, parks, trailheads, tiles, aliases, network, places
         case builtAt = "built_at"
     }
 
