@@ -31,6 +31,9 @@ struct ParkAlert: Codable, Hashable, Identifiable {
 }
 
 struct TrailExtrasCache: Codable {
+    /// 2 = photos checked by PhotoPick (Dec 23 2026); older caches are refreshed so a wrong photo goes away
+    static let currentVersion = 2
+    var version: Int? = nil
     var fetched: Date
     var photos: [CommonsPhoto] = []
     var about: WikiText?
@@ -74,11 +77,12 @@ final class TrailExtras: ObservableObject {
     /// Refreshes photos and text at most once a week; what was saved stays usable offline.
     func refresh(park: Park?) async {
         guard !Config.isOfflineTest else { return }
-        let stale = cache.map { Date().timeIntervalSince($0.fetched) > 7 * 86_400 } ?? true
+        let stale = cache.map { $0.version != TrailExtrasCache.currentVersion || Date().timeIntervalSince($0.fetched) > 7 * 86_400 } ?? true
         if stale {
             loading = true
             var c = cache ?? TrailExtrasCache(fetched: Date())
-            if let photos = try? await fetchPhotos() { c.photos = photos }
+            if let photos = try? await fetchPhotos(park: park) { c.photos = photos }
+            c.version = TrailExtrasCache.currentVersion
             if let wiki = try? await fetchWiki(park: park) { c.about = wiki.0; c.guide = wiki.1 }
             c.fetched = Date()
             cache = c
@@ -100,7 +104,7 @@ final class TrailExtras: ObservableObject {
     }
 
     // Wikimedia Commons: geotagged photos near the start and the middle of the route.
-    private func fetchPhotos() async throws -> [CommonsPhoto] {
+    private func fetchPhotos(park: Park?) async throws -> [CommonsPhoto] {
         let mid = trail.coords[trail.coords.count / 2]
         var pages: [String: [String: Any]] = [:]
         for p in [trail.start, mid] {
@@ -110,33 +114,36 @@ final class TrailExtras: ObservableObject {
                             .init(name: "ggsradius", value: "600"), .init(name: "ggsnamespace", value: "6"),
                             .init(name: "ggslimit", value: "30"), .init(name: "prop", value: "imageinfo"),
                             .init(name: "iiprop", value: "url|extmetadata"), .init(name: "iiurlwidth", value: "640"),
-                            .init(name: "iiextmetadatafilter", value: "Artist|LicenseShortName")]
+                            .init(name: "iiextmetadatafilter", value: "Artist|LicenseShortName|Categories|ImageDescription|ObjectName")]
             let obj = try await Net.json(c.url!)
             for (_, v) in ((obj["query"] as? [String: Any])?["pages"] as? [String: [String: Any]]) ?? [:] {
                 if let t = v["title"] as? String { pages[t] = v }
             }
         }
         let key = NameMatch.words(trail.name)
-        var rows: [(CommonsPhoto, URL)] = []
+        var names = key
+        for n in [park?.name ?? ""] + (trail.landmarks ?? []).map(\.name) { names.formUnion(NameMatch.words(n)) }
+        var rows: [(CommonsPhoto, URL, Int)] = []
         for (title, v) in pages {
             guard let info = (v["imageinfo"] as? [[String: Any]])?.first,
                   let thumb = (info["thumburl"] as? String).flatMap(URL.init(string:)) else { continue }
-            let lower = title.lowercased()
-            guard lower.hasSuffix(".jpg") || lower.hasSuffix(".jpeg") || lower.hasSuffix(".png") else { continue }
             let meta = info["extmetadata"] as? [String: Any] ?? [:]
             func val(_ k: String) -> String { ((meta[k] as? [String: Any])?["value"] as? String).map(NameMatch.stripHTML) ?? "" }
+            guard let score = PhotoPick.score(title: title, categories: val("Categories"),
+                                              description: val("ImageDescription") + " " + val("ObjectName"), names: names)
+            else { continue }   // a lichen or a bird near the trail is worse than no photo
             let page = info["descriptionurl"] as? String ?? "https://commons.wikimedia.org/wiki/\(title)"
             let match = !key.isDisjoint(with: NameMatch.words(title))
             rows.append((CommonsPhoto(title: title, file: "", author: val("Artist").isEmpty ? "Unknown" : val("Artist"),
-                                      license: val("LicenseShortName"), page: page, nameMatch: match), thumb))
+                                      license: val("LicenseShortName"), page: page, nameMatch: match), thumb, score))
         }
         rows.sort { a, b in
-            if a.0.nameMatch != b.0.nameMatch { return a.0.nameMatch }
+            if a.2 != b.2 { return a.2 > b.2 }
             return a.0.title < b.0.title
         }
         var out: [CommonsPhoto] = []
         let dir = Self.folder(trail.id)
-        for (i, (p, url)) in rows.prefix(10).enumerated() {
+        for (i, (p, url, _)) in rows.prefix(10).enumerated() {
             guard let data = try? await Net.data(url) else { continue }
             var q = p
             q.file = "photo-\(i).jpg"
@@ -381,7 +388,7 @@ struct LandmarksSection: View {
                         Image(systemName: m.symbol).foregroundStyle(.blue).frame(width: 24)
                         VStack(alignment: .leading) {
                             Text(m.title)
-                            Text(m.name.isEmpty ? Units.miles(m.along) + " in" : "\(m.kind.capitalized) · \(Units.miles(m.along)) in")
+                            Text(m.name.isEmpty ? Units.miles(m.along) + " in" : "\(m.kindLabel) · \(Units.miles(m.along)) in")
                                 .font(.caption).foregroundStyle(.secondary)
                         }
                     }
@@ -552,5 +559,97 @@ struct TrailSplitsSearch: View {
             store.addExternal(t)
             openId = t.id
         } catch { message = "Couldn't load that trail from TrailSplits." }
+    }
+}
+
+// MARK: - trail page hero: a slideshow of the checked photos, with the route drawn in a corner
+
+/// Photos across the top of a trail page. Swipe between them; they move on every 5 seconds by themselves
+/// until the photos are touched, the hero scrolls out of sight, or Reduce Motion is on. With no photo that
+/// passed the check, the route itself fills the space. Tap a photo for its author and license.
+struct PhotoHero: View {
+    @ObservedObject var extras: TrailExtras
+    var trail: Trail
+    var onMapTap: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var index = 0
+    @State private var touched = false
+    @State private var onScreen = true
+    @State private var credit: CommonsPhoto?
+
+    private var photos: [CommonsPhoto] { (extras.cache?.photos ?? []).filter { extras.image($0) != nil } }
+
+    var body: some View {
+        ZStack(alignment: .bottomTrailing) {
+            if photos.isEmpty {
+                ZStack {
+                    TrailShape.background
+                    TrailShape(coords: trail.coords).padding(24)
+                    if extras.loading {
+                        VStack { Spacer(); HStack { ProgressView(); Text("Looking for photos…").font(.caption) }.padding(8)
+                            .background(.regularMaterial, in: Capsule()).padding(.bottom, 12) }
+                    }
+                }
+                .onTapGesture { onMapTap() }
+                .accessibilityIdentifier("heroRouteShape")
+            } else {
+                TabView(selection: $index) {
+                    ForEach(Array(photos.enumerated()), id: \.element.id) { i, p in
+                        if let img = extras.image(p) {
+                            Image(uiImage: img).resizable().scaledToFill()
+                                .frame(maxWidth: .infinity, maxHeight: .infinity).clipped()
+                                .contentShape(Rectangle())
+                                .onTapGesture { touched = true; credit = p }
+                                .tag(i)
+                        }
+                    }
+                }
+                .tabViewStyle(.page(indexDisplayMode: photos.count > 1 ? .always : .never))
+                .simultaneousGesture(DragGesture(minimumDistance: 10).onChanged { _ in touched = true })
+                .accessibilityIdentifier("photoHero")
+                // small route map in the corner, like a thumbnail of where the photos are
+                Button { onMapTap() } label: {
+                    TrailShape(coords: trail.coords)
+                        .frame(width: 78, height: 78)
+                        .background(TrailShape.background, in: RoundedRectangle(cornerRadius: 12))
+                        .overlay(RoundedRectangle(cornerRadius: 12).stroke(.white, lineWidth: 2))
+                        .shadow(color: .black.opacity(0.25), radius: 4)
+                }
+                .buttonStyle(.plain)
+                .padding(.trailing, 14).padding(.bottom, photos.count > 1 ? 34 : 14)
+                .accessibilityLabel("Show the trail map")
+            }
+        }
+        .frame(height: 290)
+        .clipped()
+        .background(GeometryReader { g in
+            Color.clear.onChange(of: g.frame(in: .global).maxY, initial: true) { _, y in onScreen = y > 60 }
+        })
+        .task(id: photos.count) {
+            // slideshow: one photo every 5 seconds, only while nobody is touching it and it can be seen
+            guard photos.count > 1, !reduceMotion else { return }
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 5_000_000_000)
+                if Task.isCancelled || touched { return }
+                if onScreen { withAnimation(.easeInOut(duration: 0.5)) { index = (index + 1) % photos.count } }
+            }
+        }
+        .sheet(item: $credit) { p in
+            NavigationStack {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 10) {
+                        if let img = extras.image(p) { Image(uiImage: img).resizable().scaledToFit().clipShape(RoundedRectangle(cornerRadius: 12)) }
+                        Text(p.title.replacingOccurrences(of: "File:", with: "")).font(.headline)
+                        Text("By \(p.author)\(p.license.isEmpty ? "" : " · \(p.license)")").font(.subheadline)
+                        Text("From Wikimedia Commons, chosen because it was taken near this trail and its title or tags name the trail, the area or a landscape.")
+                            .font(.caption).foregroundStyle(.secondary)
+                        if let u = URL(string: p.page) { Link("Open on Wikimedia Commons", destination: u) }
+                    }
+                    .padding()
+                }
+                .toolbar { Button("Done") { credit = nil } }
+            }
+            .presentationDetents([.medium, .large])
+        }
     }
 }

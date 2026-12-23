@@ -47,7 +47,8 @@ struct ExploreView: View {
     @State private var zoom: Double = 10
     @State private var selectedId: String?
     @State private var detent = SheetDetent.peek
-    @GestureState private var drag: CGFloat = 0
+    // the finger's offset while the panel is dragged; reset in the same animation as the snap, so it doesn't jump
+    @State private var drag: CGFloat = 0
     @State private var headerHeight: CGFloat = 150
     @State private var locateToken = 0
     @State private var path = NavigationPath()
@@ -137,6 +138,13 @@ struct ExploreView: View {
         return (peek, max(peek, H * 0.5), H)
     }
 
+    /// Where the panel rests, ignoring a drag in progress. The map only moves when this changes,
+    /// so dragging the panel doesn't slide the map or re-sort the list under the finger.
+    private func restingHeight(_ H: CGFloat) -> CGFloat {
+        let h = heights(H)
+        return detent == .peek ? h.peek : detent == .half ? h.half : h.full
+    }
+
     private func sheetHeight(_ H: CGFloat) -> CGFloat {
         let h = heights(H)
         let base: CGFloat = detent == .peek ? h.peek : detent == .half ? h.half : h.full
@@ -148,7 +156,7 @@ struct ExploreView: View {
         let sh = selecting ? 0 : sheetHeight(H)
         ZStack(alignment: .bottom) {
             TrailMap(mode: .explore, trails: filtered, focus: selected, locateToken: locateToken,
-                     cameraBounds: store.regionInfos.first?.bbox, bottomInset: selecting ? 170 : min(sh, H * 0.6),
+                     cameraBounds: store.regionInfos.first?.bbox, bottomInset: selecting ? 170 : min(restingHeight(H), H * 0.6),
                      areaParts: plan?.parts ?? [], hillshade: hillshade, contours: contours,
                      onSelectTrail: { id in selectedId = id; withAnimation(.snappy) { detent = .peek } },
                      onLongPress: { p in directionsTo = Place(name: "Dropped pin", kind: "pin", coord: p) },
@@ -257,7 +265,10 @@ struct ExploreView: View {
 
     private var dragGesture: some Gesture {
         DragGesture(minimumDistance: 6, coordinateSpace: .global)
-            .updating($drag) { v, s, _ in s = v.translation.height }
+            .onChanged { v in
+                var t = Transaction(); t.disablesAnimations = true
+                withTransaction(t) { drag = v.translation.height }
+            }
             .onEnded { v in
                 let h = heights(availableHeight)
                 let base: CGFloat = detent == .peek ? h.peek : detent == .half ? h.half : h.full
@@ -265,7 +276,7 @@ struct ExploreView: View {
                 let options: [(SheetDetent, CGFloat)] = [(.peek, h.peek), (.half, h.half), (.full, h.full)]
                 let next = options.min { abs($0.1 - target) < abs($1.1 - target) }!.0
                 if next != .full { searchFocused = false }
-                withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) { detent = next }
+                withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) { detent = next; drag = 0 }
             }
     }
     @State private var availableHeight: CGFloat = 700
@@ -284,8 +295,11 @@ struct ExploreView: View {
             }
             .padding(.bottom, 8)
             .measureHeight($headerHeight)
-            // the list is only built while it can be seen, so a closed sheet costs nothing
-            if detent != .peek || drag != 0 { resultList }
+            // the list stays in place while the panel moves (lazy rows cost little); it is only hidden and
+            // untouchable when the panel is closed, so it never pops in or fades over the search box mid-drag
+            resultList
+                .opacity(detent == .peek && drag == 0 ? 0 : 1)
+                .allowsHitTesting(detent != .peek)
         }
         .padding(.horizontal, 16)
         .frame(height: sheetHeight(H), alignment: .top)
@@ -404,7 +418,7 @@ struct ExploreView: View {
                         Image(systemName: p.symbol).frame(width: 24).foregroundStyle(Color.brand)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(p.name).font(.headline)
-                            Text(p.kindLabel + " · Directions").font(.caption).foregroundStyle(.secondary)
+                            Text(p.subtitle + " · Directions").font(.caption).foregroundStyle(.secondary)
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)

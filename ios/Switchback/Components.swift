@@ -116,6 +116,8 @@ struct DownloadButton: View {
     var estimate: Int?
     var bbox: [Double]? = nil       // for splitting the estimate into base map and extras
     var includeShared = true
+    /// A round icon button for the trail page's bottom bar, instead of the wide labelled one.
+    var compact = false
     var start: (Set<DownloadInfo.Layer>) -> Void
     @State private var asking = false
 
@@ -131,7 +133,9 @@ struct DownloadButton: View {
     }
 
     var body: some View {
-        if let g = offline.group(kind: kind, id: id) {
+        if compact {
+            compactBody
+        } else if let g = offline.group(kind: kind, id: id) {
             if g.isComplete {
                 Label("Downloaded · \(Units.bytes(Int(g.bytes)))", systemImage: "checkmark.circle.fill")
                     .foregroundStyle(.green)
@@ -143,6 +147,43 @@ struct DownloadButton: View {
                 Label(estimate.map { "Download (about \(Units.bytes($0 + (includeShared ? OfflineManager.sharedResourceBytes : 0))))" } ?? "Download",
                       systemImage: "arrow.down.circle")
             }
+            .modifier(downloadChoice)
+        }
+    }
+
+    private var compactBody: some View {
+        Button { if offline.group(kind: kind, id: id) == nil { asking = true } } label: {
+            ZStack {
+                Circle().fill(Color(.secondarySystemBackground))
+                if let g = offline.group(kind: kind, id: id) {
+                    if g.isComplete {
+                        Image(systemName: "checkmark").font(.headline).foregroundStyle(.green)
+                    } else {
+                        Circle().trim(from: 0, to: max(0.03, g.fraction)).stroke(Color.brand, lineWidth: 3).rotationEffect(.degrees(-90)).padding(4)
+                        Image(systemName: "arrow.down").font(.caption.weight(.bold))
+                    }
+                } else {
+                    Image(systemName: "arrow.down").font(.headline)
+                }
+            }
+            .frame(width: 50, height: 50)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(offline.group(kind: kind, id: id)?.isComplete == true ? "Downloaded" : "Download for offline use")
+        .modifier(downloadChoice)
+    }
+
+    private var downloadChoice: DownloadChoice {
+        DownloadChoice(asking: $asking, split: split, start: start)
+    }
+}
+
+private struct DownloadChoice: ViewModifier {
+    @Binding var asking: Bool
+    var split: (base: Int, extras: Int)?
+    var start: (Set<DownloadInfo.Layer>) -> Void
+    func body(content: Content) -> some View {
+        content
             .confirmationDialog("What to download", isPresented: $asking, titleVisibility: .visible) {
                 Button(split.map { "Map, terrain shading and contours (about \(Units.bytes($0.base + $0.extras)))" } ?? "Map, terrain shading and contours") {
                     start(Set(DownloadInfo.Layer.allCases))
@@ -152,7 +193,6 @@ struct DownloadButton: View {
             } message: {
                 Text("You can add or remove terrain shading and contour lines later on the Downloads page.")
             }
-        }
     }
 }
 

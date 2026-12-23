@@ -302,3 +302,37 @@ public enum PageRatingText {
         return nil
     }
 }
+
+/// Decides whether a geotagged Commons photo shows the trail or its landscape. A nearby photo of a lichen,
+/// a bird or a museum case is worse than no photo, so a photo has to earn its place: the trail's, park's or a
+/// landmark's name, or landscape words, in its title, categories or description. Species shots (the
+/// "Genus species 123456789.jpg" files iNaturalist uploads) and close-ups never pass.
+public enum PhotoPick {
+    static let excluded = ["lichen", "fungi", "fungus", "mushroom", "moss", "insect", "beetle", "butterfly", "moth",
+                           "dragonfly", "spider", "arachnid", "bird", "aves", "lizard", "snake", "reptile", "mammal",
+                           "squirrel", "rodent", "plant", "flower", "flora", "fauna", "wildflower", "taxon", "species",
+                           "inaturalist", "specimen", "herbarium", "macro", "close-up", "closeup", "close up", "map of",
+                           "logo", "diagram", "locator", "seal of", "flag of", "coat of arms", "museum", "interior",
+                           "artifact", "pottery", "sherd", "portrait", "selfie", "car ", "vehicle", "license plate"]
+    static let landscape = ["trail", "trailhead", "canyon", "mesa", "butte", "rock", "red rock", "wilderness", "view",
+                            "vista", "hike", "hiking", "landscape", "mountain", "peak", "summit", "ridge", "panorama",
+                            "national monument", "national forest", "national park", "sunset", "sunrise", "cliff",
+                            "overlook", "desert", "creek", "valley", "spire", "arch", "cave", "pool", "pass", "formation",
+                            "scenery", "sedona", "coconino", "flagstaff", "cliff dwelling", "pueblo", "ruins"]
+
+    /// nil when the photo should not be shown; otherwise a score, higher for a better match.
+    public static func score(title: String, categories: String, description: String, names: Set<String>) -> Int? {
+        let bare = title.replacingOccurrences(of: "File:", with: "")
+        let text = (bare + " | " + categories + " | " + description).lowercased()
+        if excluded.contains(where: { text.contains($0) }) { return nil }
+        // "Rusavskia elegans 263872241.jpg": two Latin-looking words and a long number
+        if bare.range(of: #"^[A-Z][a-z]+ [a-z]{3,}( [a-z]+)? \d{5,}\.(jpe?g|png)$"#, options: .regularExpression) != nil { return nil }
+        let lower = bare.lowercased()
+        guard lower.hasSuffix(".jpg") || lower.hasSuffix(".jpeg") || lower.hasSuffix(".png") else { return nil }
+        let words = Set(text.map { $0.isLetter || $0.isNumber ? $0 : " " }.split(separator: " ").map(String.init))
+        var s = 0
+        if !names.isEmpty && !names.isDisjoint(with: words) { s += 3 }
+        if landscape.contains(where: { text.contains($0) }) { s += 2 }
+        return s >= 2 ? s : nil
+    }
+}

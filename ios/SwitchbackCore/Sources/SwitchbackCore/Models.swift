@@ -100,15 +100,54 @@ public struct Landmark: Codable, Hashable, Sendable, Identifiable {
         try c.encode(along); try c.encode(kind); try c.encode(name); try c.encode(coord.lon); try c.encode(coord.lat)
     }
     /// "Viewpoint", or the name when it has one.
-    public var title: String { name.isEmpty ? kind.capitalized : name }
-    public var symbol: String {
+    public var title: String { name.isEmpty ? kindLabel : name }
+    public var kindLabel: String { LandmarkKind.label(kind) }
+    public var symbol: String { LandmarkKind.symbol(kind) }
+}
+
+/// Labels and map symbols shared by trail landmarks and searchable places.
+public enum LandmarkKind {
+    public static let all = ["viewpoint", "peak", "spring", "waterfall", "arch", "cave", "pool", "sinkhole",
+                             "rock", "saddle", "historic", "attraction"]
+    public static func label(_ kind: String) -> String {
+        switch kind {
+        case "viewpoint": return "Viewpoint"
+        case "peak": return "Peak"
+        case "spring": return "Spring"
+        case "waterfall": return "Waterfall"
+        case "arch": return "Arch"
+        case "cave": return "Cave"
+        case "pool": return "Pool"
+        case "sinkhole": return "Sinkhole"
+        case "rock": return "Rock formation"
+        case "saddle": return "Pass"
+        case "historic": return "Historic site"
+        case "attraction": return "Sight"
+        case "trailhead": return "Trailhead"
+        case "parking": return "Parking"
+        case "saved": return "Saved place"
+        case "address": return "Address"
+        default: return kind.capitalized
+        }
+    }
+    public static func symbol(_ kind: String) -> String {
         switch kind {
         case "viewpoint": return "binoculars.fill"
         case "peak": return "mountain.2.fill"
         case "spring": return "drop.fill"
         case "waterfall": return "water.waves"
         case "arch": return "circle.bottomhalf.filled"
-        default: return "mappin"
+        case "cave": return "circle.inset.filled"
+        case "pool": return "drop.circle.fill"
+        case "sinkhole": return "circle.dashed"
+        case "rock": return "triangle.fill"
+        case "saddle": return "chevron.up.chevron.down"
+        case "historic": return "building.columns.fill"
+        case "attraction": return "star.fill"
+        case "trailhead": return "figure.hiking"
+        case "parking": return "car.fill"
+        case "saved": return "mappin"
+        default: return "mappin.and.ellipse"
         }
     }
 }

@@ -21,138 +21,47 @@ struct TrailDetailView: View {
         _extras = StateObject(wrappedValue: TrailExtras(trail: trail))
     }
 
+    @State private var showAllText = false
+
     var body: some View {
         let trail = flipped ? self.trail.reversed() : self.trail
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                TrailMap(mode: .detail, focus: trail, showsUser: true, cameraBounds: trail.bbox,
-                         pins: store.pins, landmarks: trail.landmarks ?? [], marker: scrub.map { Polyline(trail.coords).point(at: $0) }, buildings3D: buildings3D)
-                    .frame(height: 240)
-                    .clipShape(RoundedRectangle(cornerRadius: 14))
-                PhotoStrip(extras: extras)
-
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(trail.name).font(.title2.bold()).accessibilityIdentifier("trailTitle")
-                    if !trail.place.isEmpty {
-                        if let pid = trail.parkId, store.park(pid) != nil {
-                            NavigationLink(value: pid) { Text(trail.place) }.font(.subheadline)
-                        } else {
-                            Text(trail.placeRepeatsCity ? trail.placeLine : trail.place).font(.subheadline).foregroundStyle(.secondary)
+        ScrollViewReader { reader in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    PhotoHero(extras: extras, trail: trail) { withAnimation { reader.scrollTo("trailMap", anchor: .top) } }
+                    VStack(alignment: .leading, spacing: 16) {
+                        header(trail)
+                        statRow(trail)
+                        description(trail)
+                        details(trail)
+                        mapSection(trail).id("trailMap")
+                        actions(trail)
+                        LandmarksSection(trail: trail)
+                        GettingThereSection(trail: trail)
+                        ParkAlertsSection(extras: extras, park: trail.parkId.flatMap { store.park($0) })
+                        BusynessSection(trail: trail, extras: extras)
+                        AboutSection(extras: extras)
+                        if !trail.isCustom && !trail.isCombo { ReviewsSection(trail: trail) }
+                        if trail.isCustom {
+                            Button(role: .destructive) { confirmDelete = true } label: { Label("Delete this route", systemImage: "trash") }
                         }
+                        Text("Trail line from \(sourceName). Stats computed from USGS elevation data.")
+                            .font(.caption).foregroundStyle(.secondary)
                     }
-                    if !trail.cityState.isEmpty && !trail.placeRepeatsCity { Text(trail.cityState).font(.caption).foregroundStyle(.secondary) }
-                    HStack { DifficultyBadge(difficulty: trail.difficulty); Text("Difficulty, time and gain are estimates from map data").font(.caption).foregroundStyle(.secondary) }
+                    .padding()
                 }
-
-                Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 12) {
-                    GridRow {
-                        StatTile(title: "Length", value: Units.miles(trail.lengthM))
-                        StatTile(title: "Elevation gain", value: Units.feet(trail.gainM))
-                        StatTile(title: "Route type", value: trail.routeLabel)
-                    }
-                    GridRow {
-                        StatTile(title: "Est. time", value: Units.duration(minutes: trail.minutes))
-                        StatTile(title: "High point", value: Units.feet(trail.maxEleM))
-                        StatTile(title: "Start", value: Units.feet(trail.startEleM))
-                    }
-                }
-                .accessibilityIdentifier("trailStats")
-                Text(TrailDescription.make(trail)).font(.subheadline).fixedSize(horizontal: false, vertical: true)
-                    .accessibilityIdentifier("trailDescription")
-                if trail.routeType == .outAndBack {
-                    Text("Out & back: \(Units.miles(trail.oneWayM)) each way.").font(.caption).foregroundStyle(.secondary)
-                }
-                if let c = trail.combo {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("Made from " + c.parts.joined(separator: ", ")).font(.subheadline)
-                        if c.stemM > 30 {
-                            Text("Includes \(Units.miles(c.stemM)) each way between the start and the loop.").font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
-                    .accessibilityIdentifier("comboParts")
-                }
-                if trail.routeType == .loop && trail.routeLabel == "Loop" && trail.coords.count > 2 {
-                    HStack(alignment: .center, spacing: 10) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(flipped ? "Walking it the other way" : "Suggested direction").font(.subheadline.weight(.semibold))
-                            Text(directionNote).font(.caption).foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        Button { flipped.toggle() } label: { Label("Flip", systemImage: "arrow.triangle.2.circlepath") }
-                            .buttonStyle(.bordered)
-                            .accessibilityIdentifier("flipDirectionButton")
-                    }
-                    .padding(10)
-                    .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
-                }
-
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Elevation").font(.headline)
-                    NavElevationChart(profile: trail.profile, onScrub: { scrub = $0 }).frame(height: 160)
-                        .accessibilityIdentifier("trailElevationChart")
-                    Group {
-                        if let d = scrub, let e = ProfileMath.elevation(trail.profile, at: d) {
-                            let g = ProfileMath.grade(trail.profile, at: d) * 100
-                            Text("\(Units.miles(d)) · \(Units.feet(e)) · \(String(format: "%+.0f", g))% grade")
-                        } else {
-                            Text("Drag along the chart to see a spot on the map.")
-                        }
-                    }
-                    .font(.caption).foregroundStyle(.secondary)
-                    if trail.routeType == .outAndBack { Text("Shown one way.").font(.caption).foregroundStyle(.secondary) }
-                }
-
-                HStack(spacing: 12) {
-                    Button {
-                        app.pendingNavigationTrail = trail
-                        app.tab = .navigate
-                    } label: {
-                        Label("Navigate", systemImage: "location.north.line.fill").frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .accessibilityIdentifier("navigateButton")
-                    Button { store.toggleSaved(trail) } label: {
-                        Label(store.isSaved(trail) ? "Saved" : "Save", systemImage: store.isSaved(trail) ? "heart.fill" : "heart")
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.bordered)
-                }
-                Button { directions = true } label: {
-                    Label("Directions", systemImage: "arrow.triangle.turn.up.right.diamond").frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.bordered)
-                .accessibilityIdentifier("trailDirectionsButton")
-                if let b = store.routeBuilder, !b.pieces(for: trail).isEmpty {
-                    Button { extending = true } label: {
-                        Label("Extend this hike", systemImage: "point.topleft.down.to.point.bottomright.curvepath").frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.bordered)
-                    .accessibilityIdentifier("extendHikeButton")
-                }
-                DownloadButton(kind: .trail, id: trail.id, estimate: trail.downloadBytes, bbox: trail.bbox) { offline.download(.trail(trail), layers: $0) }
-                    .accessibilityIdentifier("downloadTrailButton")
-                if let url = gpxURL {
-                    ShareLink(item: url) { Label("Export GPX", systemImage: "square.and.arrow.up") }
-                }
-                if let link = officialLink {
-                    Link(destination: link) { Label("Official page", systemImage: "safari") }
-                }
-                LandmarksSection(trail: trail)
-                GettingThereSection(trail: trail)
-                ParkAlertsSection(extras: extras, park: trail.parkId.flatMap { store.park($0) })
-                BusynessSection(trail: trail, extras: extras)
-                AboutSection(extras: extras)
-                if !trail.isCustom && !trail.isCombo { ReviewsSection(trail: trail) }
-                if trail.isCustom {
-                    Button(role: .destructive) { confirmDelete = true } label: { Label("Delete this route", systemImage: "trash") }
-                }
-                Text("Trail line from \(sourceName). Stats computed from USGS elevation data.")
-                    .font(.caption).foregroundStyle(.secondary)
             }
-            .padding()
         }
+        .safeAreaInset(edge: .bottom) { bottomBar(trail) }
         .navigationTitle(trail.name)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                if let url = gpxURL {
+                    ShareLink(item: url) { Image(systemName: "square.and.arrow.up") }.accessibilityLabel("Export GPX")
+                }
+            }
+        }
         .task { gpxURL = writeGPX(); store.viewed(self.trail) }
         .task { await extras.refresh(park: self.trail.parkId.flatMap { store.park($0) }) }
         .fullScreenCover(isPresented: $extending) { RouteEditorView(mode: .extend(trail)).environmentObject(store) }
@@ -163,6 +72,185 @@ struct TrailDetailView: View {
         .confirmationDialog("Delete \(self.trail.name)?", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Delete", role: .destructive) { store.deleteRoute(self.trail); dismiss() }
         }
+    }
+
+    // name, then rating, difficulty and park in one row, then where it is
+    @ViewBuilder private func header(_ trail: Trail) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(trail.name).font(.title.bold()).accessibilityIdentifier("trailTitle")
+                KindBadge(trail: trail)
+            }
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    if let r = savedRating {
+                        chip { Label(String(format: "%.1f", r.rating), systemImage: "star.fill").labelStyle(.titleAndIcon) }
+                            .accessibilityLabel("Rated \(String(format: "%.1f", r.rating)) on \(r.source)")
+                    }
+                    chip { HStack(spacing: 5) { Circle().fill(trail.difficulty.color).frame(width: 9, height: 9); Text(trail.difficulty.label) } }
+                    if let pid = trail.parkId, let park = store.park(pid) {
+                        NavigationLink(value: pid) { chip { Text(park.name).lineLimit(1) } }.buttonStyle(.plain)
+                    }
+                }
+            }
+            if !trail.place.isEmpty && trail.parkId == nil {
+                Text(trail.placeRepeatsCity ? trail.placeLine : trail.place).font(.subheadline).foregroundStyle(.secondary)
+            }
+            if !trail.cityState.isEmpty && !trail.placeRepeatsCity { Text(trail.cityState).font(.subheadline).foregroundStyle(.secondary) }
+        }
+    }
+
+    private func chip<C: View>(@ViewBuilder _ c: () -> C) -> some View {
+        c().font(.subheadline.weight(.medium))
+            .padding(.horizontal, 11).padding(.vertical, 6)
+            .background(Color(.secondarySystemBackground), in: Capsule())
+    }
+
+    /// The rating only ever comes from a review page read on this phone (never from a model's guess).
+    private var savedRating: (rating: Double, source: String)? {
+        for src in [ReviewSource.alltrails, .google, .googleTrailhead] {
+            if let s = SummaryStore.load(trail, src.rawValue), let r = s.rating { return (r, src.rawValue) }
+        }
+        return nil
+    }
+
+    private func statRow(_ trail: Trail) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 0) {
+                stat(Units.miles(trail.lengthM), "Length")
+                Divider().frame(height: 36)
+                stat(Units.feet(trail.gainM), "Elev. gain")
+                Divider().frame(height: 36)
+                stat(Units.duration(minutes: trail.minutes), "Est. time")
+                Divider().frame(height: 36)
+                VStack(alignment: .leading, spacing: 2) {
+                    Image(systemName: trail.routeType == .loop ? "arrow.triangle.capsulepath" : "arrow.left.and.right").font(.headline)
+                    Text(trail.routeLabel).font(.caption).foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 10)
+                .accessibilityElement(children: .combine).accessibilityIdentifier("stat-Route type")
+            }
+            .accessibilityIdentifier("trailStats")
+            Text("High point \(Units.feet(trail.maxEleM)) · Start \(Units.feet(trail.startEleM))\(trail.routeType == .outAndBack ? " · \(Units.miles(trail.oneWayM)) each way" : "")")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    private func stat(_ value: String, _ title: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(value).font(.headline).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
+            Text(title).font(.caption).foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.leading, title == "Length" ? 0 : 10)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("stat-\(title)")
+    }
+
+    private func description(_ trail: Trail) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(TrailDescription.make(trail)).font(.body)
+                .lineLimit(showAllText ? nil : 3)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("trailDescription")
+            Button(showAllText ? "Show less" : "Show more") { withAnimation { showAllText.toggle() } }
+                .font(.subheadline.weight(.semibold))
+            Text("Difficulty, time and gain are estimates from map data.").font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    @ViewBuilder private func details(_ trail: Trail) -> some View {
+        if let c = trail.combo {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Made from " + c.parts.joined(separator: ", ")).font(.subheadline)
+                if c.stemM > 30 {
+                    Text("Includes \(Units.miles(c.stemM)) each way between the start and the loop.").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            .accessibilityIdentifier("comboParts")
+        }
+        if trail.routeType == .loop && trail.routeLabel == "Loop" && trail.coords.count > 2 {
+            HStack(alignment: .center, spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(flipped ? "Walking it the other way" : "Suggested direction").font(.subheadline.weight(.semibold))
+                    Text(directionNote).font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button { flipped.toggle() } label: { Label("Flip", systemImage: "arrow.triangle.2.circlepath") }
+                    .buttonStyle(.bordered)
+                    .accessibilityIdentifier("flipDirectionButton")
+            }
+            .padding(10)
+            .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
+        }
+    }
+
+    private func mapSection(_ trail: Trail) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Map and elevation").font(.headline)
+            TrailMap(mode: .detail, focus: trail, showsUser: true, cameraBounds: trail.bbox,
+                     pins: store.pins, landmarks: trail.landmarks ?? [], marker: scrub.map { Polyline(trail.coords).point(at: $0) }, buildings3D: buildings3D)
+                .frame(height: 260)
+                .clipShape(RoundedRectangle(cornerRadius: 14))
+            NavElevationChart(profile: trail.profile, onScrub: { scrub = $0 }).frame(height: 160)
+                .accessibilityIdentifier("trailElevationChart")
+            Group {
+                if let d = scrub, let e = ProfileMath.elevation(trail.profile, at: d) {
+                    let g = ProfileMath.grade(trail.profile, at: d) * 100
+                    Text("\(Units.miles(d)) · \(Units.feet(e)) · \(String(format: "%+.0f", g))% grade")
+                } else {
+                    Text("Drag along the chart to see a spot on the map.")
+                }
+            }
+            .font(.caption).foregroundStyle(.secondary)
+            if trail.routeType == .outAndBack { Text("Shown one way.").font(.caption).foregroundStyle(.secondary) }
+        }
+    }
+
+    @ViewBuilder private func actions(_ trail: Trail) -> some View {
+        Button { directions = true } label: {
+            Label("Directions", systemImage: "arrow.triangle.turn.up.right.diamond").frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.bordered)
+        .accessibilityIdentifier("trailDirectionsButton")
+        if let b = store.routeBuilder, !b.pieces(for: trail).isEmpty {
+            Button { extending = true } label: {
+                Label("Extend this hike", systemImage: "point.topleft.down.to.point.bottomright.curvepath").frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+            .accessibilityIdentifier("extendHikeButton")
+        }
+        if let link = officialLink {
+            Link(destination: link) { Label("Official page", systemImage: "safari") }
+        }
+    }
+
+    /// Start, download and Save stay at the bottom of the screen while the page scrolls.
+    private func bottomBar(_ trail: Trail) -> some View {
+        HStack(spacing: 10) {
+            Button {
+                app.pendingNavigationTrail = trail
+                app.tab = .navigate
+            } label: {
+                Label("Start", systemImage: "location.north.line.fill").font(.headline).frame(maxWidth: .infinity).frame(height: 50)
+                    .background(Color.brand, in: Capsule()).foregroundStyle(.white)
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("navigateButton")
+            DownloadButton(kind: .trail, id: trail.id, estimate: trail.downloadBytes, bbox: trail.bbox, compact: true) {
+                offline.download(.trail(trail), layers: $0)
+            }
+            .accessibilityIdentifier("downloadTrailButton")
+            Button { store.toggleSaved(self.trail) } label: {
+                Label(store.isSaved(self.trail) ? "Saved" : "Save", systemImage: store.isSaved(self.trail) ? "heart.fill" : "heart")
+                    .font(.headline).frame(maxWidth: .infinity).frame(height: 50)
+                    .background(Color(.secondarySystemBackground), in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("saveTrailButton")
+        }
+        .padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 6)
+        .background(.bar)
     }
 
     private var directionNote: String {

@@ -150,6 +150,24 @@ final class NetworkTests: XCTestCase {
         XCTAssertEqual(r.profile.first?.elevation ?? 0, t.profile.last?.elevation ?? 0, accuracy: 0.1)
     }
 
+    func testExtendCanLeaveTheTrailAtAJunctionPartWay() throws {
+        // Ridge Trail passes the Lookout junction at 1500 m; leaving there drops the rest of Ridge
+        let ridgePieces = builder.pieces(alongTrail: "ridge")
+        let js = builder.junctionsAlong(ridgePieces)
+        let j = try XCTUnwrap(js.first)
+        XCTAssertEqual(j.names, ["Lookout Trail"])
+        XCTAssertEqual(j.along, 1500, accuracy: 1)
+        var d = RouteDraft()
+        d.start(at: NetPoint(edge: ridgePieces[0].edge, along: ridgePieces[0].from, point: P(0, 0)))
+        d.append(ridgePieces, endingAt: NetPoint(edge: ridgePieces.last!.edge, along: ridgePieces.last!.to, point: P(1000, 1000)))
+        let pt = try XCTUnwrap(builder.nodePoint(j.node))
+        d.cut(keeping: j.pieceCount, endingAt: pt)
+        XCTAssertEqual(d.length, 1500, accuracy: 1)
+        XCTAssertEqual(d.taps.count, 2)
+        let end = try XCTUnwrap(builder.endNode(of: d.pieces))
+        XCTAssertEqual(builder.connections(at: end, excluding: d.pieces.last?.edge).map(\.name), ["Lookout Trail", "Ridge Trail"])
+    }
+
     func testJunctionDecodesOldAndNewShapes() throws {
         let old = try JSONDecoder().decode(Junction.self, from: Data("[12.5, -40, \"Tea Cup Trail\"]".utf8))
         XCTAssertNil(old.onto)

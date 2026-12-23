@@ -23,6 +23,8 @@ struct DirectionsView: View {
     @State private var trailheadChoices: [(Place, Double)] = []
     @State private var walkStart: Place?
     @State private var problem: String?
+    /// Another place of the same name that trails do reach ("Did you mean Sugar Loaf Summit near Sedona?")
+    @State private var suggestion: Place?
     @State private var savedNote: String?
     @State private var photo: UIImage?
 
@@ -52,7 +54,17 @@ struct DirectionsView: View {
                         endRow("From", from?.name ?? (loc.location != nil ? "My location" : "Choose a start"), .from)
                         endRow("To", to?.name ?? "Choose a destination", .to)
                     }
-                    if let p = problem { Section { Text(p).foregroundStyle(.secondary) } }
+                    if let p = problem {
+                        Section {
+                            Text(p).foregroundStyle(.secondary)
+                            if let s = suggestion {
+                                Button { to = s; compute() } label: {
+                                    Label("Go to \(s.name)\(s.near.map { " near \($0)" } ?? "") instead", systemImage: "arrow.triangle.turn.up.right.diamond")
+                                }
+                                .accessibilityIdentifier("directionsSuggestion")
+                            }
+                        }
+                    }
                     if let w = walkStart, w.id != from?.id, !options.isEmpty {
                         Section {
                             Button { openDrive(to: w.coord) } label: {
@@ -172,11 +184,15 @@ struct DirectionsView: View {
     }
 
     private func compute() {
-        options = []; problem = nil; selected = 0; trailheadChoices = []; walkStart = nil
+        options = []; problem = nil; suggestion = nil; selected = 0; trailheadChoices = []; walkStart = nil
         guard let b = store.routeBuilder else { problem = "Directions need the latest trail data. Connect to the internet once and open the app again."; return }
         guard let to else { return }
         guard let toPt = b.snap(to.coord, within: 400) else {
-            problem = "No trail comes within a quarter mile of \(to.name)."
+            problem = "No trail comes within a quarter mile of this \(to.name)\(to.near.map { " (near \($0))" } ?? "")."
+            // a hill of the same name that a trail does reach, nearest first
+            let same = store.places.filter { $0.id != to.id && $0.kind == to.kind && $0.coreName == to.coreName }
+                .sorted { Geo.distance($0.coord, to.coord) < Geo.distance($1.coord, to.coord) }
+            suggestion = same.first { b.snap($0.coord, within: 400) != nil }
             return
         }
         // where the walk starts: the start itself if it's on a trail, otherwise the trailhead with the shortest walk
@@ -220,15 +236,20 @@ struct DirectionsView: View {
         c.queryItems = [.init(name: "action", value: "query"), .init(name: "format", value: "json"),
                         .init(name: "generator", value: "geosearch"), .init(name: "ggscoord", value: "\(to.coord.lat)|\(to.coord.lon)"),
                         .init(name: "ggsradius", value: "500"), .init(name: "ggsnamespace", value: "6"), .init(name: "ggslimit", value: "10"),
-                        .init(name: "prop", value: "imageinfo"), .init(name: "iiprop", value: "url"), .init(name: "iiurlwidth", value: "800")]
+                        .init(name: "prop", value: "imageinfo"), .init(name: "iiprop", value: "url|extmetadata"),
+                        .init(name: "iiextmetadatafilter", value: "Categories|ImageDescription|ObjectName"), .init(name: "iiurlwidth", value: "800")]
         guard let url = c.url, let obj = try? await Net.json(url),
               let pages = (obj["query"] as? [String: Any])?["pages"] as? [String: [String: Any]] else { return }
         let key = NameMatch.words(to.name)
-        let ranked = pages.values.compactMap { v -> (Bool, URL)? in
-            guard let t = v["title"] as? String, t.lowercased().hasSuffix(".jpg") || t.lowercased().hasSuffix(".jpeg"),
-                  let u = ((v["imageinfo"] as? [[String: Any]])?.first?["thumburl"] as? String).flatMap(URL.init(string:)) else { return nil }
-            return (!key.isDisjoint(with: NameMatch.words(t)), u)
-        }.sorted { $0.0 && !$1.0 }
+        let ranked = pages.values.compactMap { v -> (Int, URL)? in
+            guard let t = v["title"] as? String, let info = (v["imageinfo"] as? [[String: Any]])?.first,
+                  let u = (info["thumburl"] as? String).flatMap(URL.init(string:)) else { return nil }
+            let meta = info["extmetadata"] as? [String: Any] ?? [:]
+            func val(_ k: String) -> String { ((meta[k] as? [String: Any])?["value"] as? String).map(NameMatch.stripHTML) ?? "" }
+            guard let score = PhotoPick.score(title: t, categories: val("Categories"),
+                                              description: val("ImageDescription") + " " + val("ObjectName"), names: key) else { return nil }
+            return (score, u)
+        }.sorted { $0.0 > $1.0 }
         if let u = ranked.first?.1, let d = try? await Net.data(u) { photo = UIImage(data: d) }
     }
 }
@@ -273,7 +294,7 @@ struct PlacePicker: View {
                 Image(systemName: p.symbol).frame(width: 24).foregroundStyle(Color.brand)
                 VStack(alignment: .leading) {
                     Text(p.name).foregroundStyle(.primary)
-                    Text(p.kindLabel).font(.caption).foregroundStyle(.secondary)
+                    Text(p.subtitle).font(.caption).foregroundStyle(.secondary)
                 }
             }
         }

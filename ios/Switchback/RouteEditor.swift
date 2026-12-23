@@ -12,6 +12,8 @@ struct RouteEditorView: View {
     var mode: Mode
 
     @State private var draft = RouteDraft()
+    /// Each change pushes the route as it was, so Undo steps back exactly one change (a cut included).
+    @State private var history: [RouteDraft] = []
     @State private var note: String?
     @State private var retraced = false
     @State private var headedBack = false
@@ -103,11 +105,29 @@ struct RouteEditorView: View {
                 }
                 HStack {
                     Button { undo() } label: { Label("Undo", systemImage: "arrow.uturn.backward") }
-                        .disabled(draft.taps.count < (isDraw ? 1 : 2))
+                        .disabled(history.isEmpty && draft.taps.count < (isDraw ? 1 : 2))
                         .accessibilityIdentifier("routeUndo")
                     Spacer()
                 }
                 .buttonStyle(.bordered)
+                if !headedBack, let lastLeg = draft.legs.last, lastLeg.count > 1 {
+                    let js = b.junctionsAlong(draft.pieces, from: draft.pieces.count - lastLeg.count)
+                    if !js.isEmpty {
+                        Text("Turn off earlier").font(.headline)
+                        Text("Or tap a junction on the map.").font(.caption).foregroundStyle(.secondary)
+                        ForEach(js) { j in
+                            Button { cut(at: j, b) } label: {
+                                HStack {
+                                    Image(systemName: "arrow.turn.down.right")
+                                    Text(j.names.map(shortName).joined(separator: ", ")).lineLimit(1)
+                                    Spacer()
+                                    Text(Units.miles(j.along) + " in").foregroundStyle(.secondary)
+                                }
+                            }
+                            .accessibilityIdentifier("junction-\(j.names.first ?? "")")
+                        }
+                    }
+                }
                 if !headedBack, let end = b.endNode(of: draft.pieces) {
                     let cons = b.connections(at: end, excluding: draft.pieces.last?.edge)
                     if !cons.isEmpty {
@@ -166,8 +186,17 @@ struct RouteEditorView: View {
     }
 
     private func tap(_ p: LonLat, _ b: RouteBuilder) {
-        guard isDraw, !headedBack else { return }
-        switch draft.add(p, using: b) {
+        guard !headedBack else { return }
+        if !isDraw {
+            // extending: a tap near a junction on the route ends the route there
+            let near = b.junctionsAlong(draft.pieces).map { ($0, Geo.distance($0.point, p)) }.min { $0.1 < $1.1 }
+            if let n = near, n.1 < 80 { cut(at: n.0, b) } else { show("Tap a junction on the route to turn off there.") }
+            return
+        }
+        let before = draft
+        let result = draft.add(p, using: b)
+        if draft.taps.count != before.taps.count || draft.pieces.count != before.pieces.count { history.append(before) }
+        switch result {
         case .started: show("Start set. Tap further along the trails.")
         case .added(let back): retraced = back; if !back { note = nil }
         case .ignoredWobble: show("Ignored a tiny move back along the same trail.")
@@ -178,6 +207,7 @@ struct RouteEditorView: View {
 
     private func add(_ ps: [RoutePiece], _ b: RouteBuilder) {
         guard let last = ps.last else { return }
+        history.append(draft)
         let c = b.coords([last])
         if draft.taps.isEmpty, let first = ps.first {
             draft.start(at: NetPoint(edge: first.edge, along: first.from, point: b.coords([first]).first ?? LonLat(0, 0)))
@@ -187,8 +217,16 @@ struct RouteEditorView: View {
         note = nil
     }
 
+    private func cut(at j: RouteJunction, _ b: RouteBuilder) {
+        guard let pt = b.nodePoint(j.node) else { return }
+        history.append(draft)
+        draft.cut(keeping: j.pieceCount, endingAt: NetPoint(edge: pt.edge, along: pt.along, point: j.point))
+        retraced = false
+        show("Route ends at the junction with \(j.names.map(shortName).joined(separator: ", ")). Pick a trail to keep going.")
+    }
+
     private func undo() {
-        draft.undo()
+        if let prev = history.popLast() { draft = prev } else { draft.undo() }
         headedBack = false
         retraced = false
         note = nil

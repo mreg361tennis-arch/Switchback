@@ -163,7 +163,7 @@ struct TrailMap: UIViewRepresentable {
         func addOverlayLayers(_ style: MLNStyle) {
             let marks = MLNShapeSource(identifier: "sb-landmarks", shape: nil, options: nil)
             style.addSource(marks)
-            for k in ["viewpoint", "peak", "spring", "waterfall", "arch"] {
+            for k in LandmarkKind.all {
                 let l = Landmark(along: 0, kind: k, name: "", coord: LonLat(0, 0))
                 style.setImage(symbolImage(l.symbol, fill: UIColor(red: 0.20, green: 0.38, blue: 0.62, alpha: 1), size: 24), forName: "sb-lm-\(k)")
             }

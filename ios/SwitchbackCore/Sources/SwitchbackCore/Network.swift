@@ -178,6 +178,16 @@ public struct Connection: Sendable, Identifiable, Hashable {
     public var length: Double      // to the far end of that trail
 }
 
+/// A place along a route where other trails join: where Extend this hike can leave the route.
+public struct RouteJunction: Sendable, Identifiable, Hashable {
+    public var node: Int
+    public var pieceCount: Int      // pieces of the route up to and including this junction
+    public var along: Double        // metres from the route's start
+    public var names: [String]      // the other trails that meet here
+    public var point: LonLat
+    public var id: Int { node * 10_000 + pieceCount }
+}
+
 public final class RouteBuilder: @unchecked Sendable {
     public let network: TrailNetwork
     let lines: [String: Polyline]
@@ -351,6 +361,28 @@ public final class RouteBuilder: @unchecked Sendable {
         if abs(first.from - e.a0) < 1 { return e.n0 }
         if abs(first.from - e.a1) < 1 { return e.n1 }
         return nil
+    }
+
+    /// Junctions along the route (not its end) where another trail or path joins, from piece `from` on.
+    public func junctionsAlong(_ pieces: [RoutePiece], from start: Int = 0) -> [RouteJunction] {
+        var out: [RouteJunction] = []
+        var along = 0.0
+        for i in pieces.indices {
+            along += pieces[i].length
+            guard i >= start, i < pieces.count - 1, let n = endNode(of: [pieces[i]]) else { continue }
+            let onRoute: Set<Int> = [pieces[i].edge, pieces[i + 1].edge]
+            let others = adj[n].filter { !onRoute.contains($0.edge) }
+            guard !others.isEmpty else { continue }
+            var names: [String] = []
+            for o in others {
+                var nm = name(of: network.edges[o.edge].line)
+                if nm.isEmpty, let c = connections(at: n, excluding: pieces[i].edge).first(where: { $0.edge == o.edge }) { nm = c.name }
+                if !nm.isEmpty, nm != name(of: pieces[i].line), !names.contains(nm) { names.append(nm) }
+            }
+            guard !names.isEmpty else { continue }   // only an unnamed path that leads nowhere named
+            out.append(RouteJunction(node: n, pieceCount: i + 1, along: along, names: names, point: network.nodes[n]))
+        }
+        return out
     }
 
     /// Named trails that leave the end of the route, each followed to its far end (or to where it
@@ -640,6 +672,19 @@ public struct RouteDraft: Sendable {
     }
 
     public mutating func start(at p: NetPoint) { taps = [p]; legs = [] }
+
+    /// Ends the route after its first `count` pieces (at a junction along it), dropping the rest, so the
+    /// trails that join there can be added. Undo still steps back one leg at a time.
+    public mutating func cut(keeping count: Int, endingAt p: NetPoint) {
+        var kept: [[RoutePiece]] = [], n = 0
+        for leg in legs where n < count {
+            let take = min(leg.count, count - n)
+            kept.append(Array(leg.prefix(take)))
+            n += take
+        }
+        legs = kept
+        taps = Array(taps.prefix(kept.count)) + [p]
+    }
 }
 
 // MARK: - helpers
@@ -684,55 +729,45 @@ struct MinHeap {
 
 // MARK: - Places and directions (version 5)
 
-/// A named spot people walk to: a peak, viewpoint, spring, waterfall, arch or trailhead. [name, kind, lon, lat].
+/// A named spot people walk to: a peak, viewpoint, spring, cave, pool, ruin or trailhead.
+/// [name, kind, lon, lat, nearest town] (the town is missing in data built before Dec 23 2026).
 public struct Place: Codable, Hashable, Sendable, Identifiable {
     public var name: String
     public var kind: String
     public var coord: LonLat
+    public var near: String? = nil
     public var id: String { "\(kind)-\(name)-\(Int(coord.lon * 1e5))-\(Int(coord.lat * 1e5))" }
-    public init(name: String, kind: String, coord: LonLat) { self.name = name; self.kind = kind; self.coord = coord }
+    public init(name: String, kind: String, coord: LonLat, near: String? = nil) {
+        self.name = name; self.kind = kind; self.coord = coord; self.near = near
+    }
     public init(from decoder: Decoder) throws {
         var c = try decoder.unkeyedContainer()
         name = try c.decode(String.self)
         kind = try c.decode(String.self)
         coord = LonLat(try c.decode(Double.self), try c.decode(Double.self))
+        if !c.isAtEnd, let n = try? c.decode(String.self), !n.isEmpty { near = n }
     }
     public func encode(to encoder: Encoder) throws {
         var c = encoder.unkeyedContainer()
         try c.encode(name); try c.encode(kind); try c.encode(coord.lon); try c.encode(coord.lat)
+        if let near { try c.encode(near) }
     }
-    public var kindLabel: String {
-        switch kind {
-        case "peak": return "Peak"
-        case "viewpoint": return "Viewpoint"
-        case "spring": return "Spring"
-        case "waterfall": return "Waterfall"
-        case "arch": return "Arch"
-        case "trailhead": return "Trailhead"
-        case "parking": return "Parking"
-        case "saved": return "Saved place"
-        case "address": return "Address"
-        default: return kind.capitalized
-        }
-    }
-    public var symbol: String {
-        switch kind {
-        case "peak": return "mountain.2.fill"
-        case "viewpoint": return "binoculars.fill"
-        case "spring": return "drop.fill"
-        case "waterfall": return "water.waves"
-        case "arch": return "circle.bottomhalf.filled"
-        case "trailhead": return "figure.hiking"
-        case "parking": return "car.fill"
-        case "saved": return "mappin"
-        default: return "mappin.and.ellipse"
-        }
+    public var kindLabel: String { LandmarkKind.label(kind) }
+    public var symbol: String { LandmarkKind.symbol(kind) }
+    /// "Peak · near Sedona"
+    public var subtitle: String { near.map { "\(kindLabel) · near \($0)" } ?? kindLabel }
+    /// The name without spelling differences or words like Summit and Mountain, to spot the same hill
+    /// mapped under two names ("Sugarloaf", "Sugar Loaf Summit").
+    public var coreName: String {
+        let skip: Set<String> = ["the", "summit", "mountain", "mount", "mt", "peak", "point", "butte", "hill"]
+        return name.lowercased().map { $0.isLetter || $0.isNumber ? $0 : " " }.split(separator: " ")
+            .map(String.init).filter { !skip.contains($0) }.joined()
     }
 }
 
 extension Search {
     public static func places(_ query: String, in all: [Place]) -> [Place] {
-        all.map { ($0, score(query, name: $0.name, place: $0.kindLabel)) }
+        all.map { ($0, score(query, name: $0.name, place: $0.kindLabel + " " + ($0.near ?? ""))) }
             .filter { $0.1 > 0 }
             .sorted { $0.1 != $1.1 ? $0.1 > $1.1 : $0.0.name.count < $1.0.name.count }
             .map { $0.0 }
