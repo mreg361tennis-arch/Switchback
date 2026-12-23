@@ -329,7 +329,8 @@ public enum PhotoPick {
         if bare.range(of: #"^[A-Z][a-z]+ [a-z]{3,}( [a-z]+)? \d{5,}\.(jpe?g|png)$"#, options: .regularExpression) != nil { return nil }
         let lower = bare.lowercased()
         guard lower.hasSuffix(".jpg") || lower.hasSuffix(".jpeg") || lower.hasSuffix(".png") else { return nil }
-        let words = Set(text.map { $0.isLetter || $0.isNumber ? $0 : " " }.split(separator: " ").map(String.init))
+        let cleaned: [Character] = text.map { (ch: Character) -> Character in ch.isLetter || ch.isNumber ? ch : " " }
+        let words: Set<String> = Set(String(cleaned).split(separator: " ").map { String($0) })
         var s = 0
         if !names.isEmpty && !names.isDisjoint(with: words) { s += 3 }
         if landscape.contains(where: { text.contains($0) }) { s += 2 }
