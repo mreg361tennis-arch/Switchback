@@ -24,7 +24,31 @@ from . import sources, tiles, trails as trails_mod
 from .elevation import TerrainSampler
 from .geo import haversine_m, line_length_m, simplify_m
 from .validate import validate
-from . import combos, dedupe, extras, junctions, network
+from . import combos, dedupe, extras, junctions, network, scenic
+
+
+LOOPS_PER_START = 5
+
+
+def trim_loops(trails: list, log) -> list:
+    """The loop search keeps a few extra loops per start; here each start keeps its LOOPS_PER_START most scenic
+    (side-trip versions go with the loop they extend)."""
+    base = [t for t in trails if t.get("source") != "combo"]
+    loops = [t for t in trails if t.get("source") == "combo"]
+    by_start = {}
+    for t in loops:
+        if " with " in t["name"] and t.get("combo", {}).get("spur_of"):
+            continue
+        by_start.setdefault((round(t["start"][0], 4), round(t["start"][1], 4)), []).append(t)
+    keep = set()
+    for group in by_start.values():
+        for t in sorted(group, key=lambda t: -t["scenic"]["score"])[:LOOPS_PER_START]:
+            keep.add(t["id"])
+    kept = [t for t in loops if t["id"] in keep or (t.get("combo", {}).get("spur_of") in keep)]
+    log(f"loops kept after the per-start limit (most scenic {LOOPS_PER_START} per start): {len(kept)} of {len(loops)}")
+    for t in kept:
+        t.get("combo", {}).pop("spur_of", None)
+    return base + kept
 
 
 def kind_watch(p) -> bool:
@@ -184,6 +208,16 @@ def main(argv=None):
     extras.add_landmarks(trails, od.landmarks)
     extras.add_parking(trails, od.public_parking)
     log(f"landmarks on side trails added to the trails they leave from: {extras.add_side_landmarks(trails, net, od.landmarks)}")
+    t0 = time.time()
+    grid = scenic.Grid(TerrainSampler, os.path.join(args.cache, "terrain12"), bbox)
+    scenic.score_all(trails, grid, od.streets, log=log)
+    trails = trim_loops(trails, log)
+    log(f"scenic scoring took {time.time() - t0:.0f} s")
+    ranked = sorted(trails, key=lambda t: -t["scenic"]["score"])
+    for label, test in (("Sedona", lambda t: (t.get("city") or "") == "Sedona"), ("Flagstaff", lambda t: (t.get("city") or "") == "Flagstaff")):
+        top = [t for t in ranked if test(t)][:20]
+        log(f"most scenic, {label}: " + " | ".join(f"{t['name']} ({t['length_m'] / 1609.344:.1f} mi, {t['scenic']['score']:.0f}: "
+                                                   f"{'; '.join(t['scenic']['reasons'])})" for t in top))
     log(f"landmarks: {len(od.landmarks)} in OSM, {sum(len(t['landmarks']) for t in trails)} on "
         f"{sum(1 for t in trails if t['landmarks'])} trails; parking found for "
         f"{sum(1 for t in trails if t['parking'])} of {len(trails)} trails")

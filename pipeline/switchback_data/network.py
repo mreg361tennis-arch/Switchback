@@ -326,7 +326,8 @@ def _path(tree, n):
     return list(reversed(edges))
 
 
-LOOPS_PER_TRAIL = 1.25  # the loop budget grows with the trails in the region (worldwide data later), not a flat cap
+PER_START_CANDIDATES = 8  # the data build keeps the 5 most scenic of these per start (build.trim_loops)
+LOOPS_PER_TRAIL = 1.6   # the loop budget grows with the trails in the region (worldwide data later), not a flat cap
 MIN_LOOP_BUDGET = 300
 
 
@@ -458,7 +459,7 @@ def find_loops(trails: List[dict], net: dict, max_loops: Optional[int] = None, t
     out, per_start = [], defaultdict(int)
     dropped = {"per_start": 0, "budget": 0}
     for _, _, f in ranked:
-        if per_start[f["start_node"]] >= 5:
+        if per_start[f["start_node"]] >= PER_START_CANDIDATES:
             dropped["per_start"] += 1
             for w in watched(f["parts"]):
                 log(f"watch {w}: dropped {f['name']} (start already has 5 loops)")
@@ -526,7 +527,7 @@ def add_summit_spurs(loops: List[dict], trails: List[dict], net: dict, summits: 
         new_steps = steps[:i] + go + back + steps[i:]
         base = f["name"][:-5] if f["name"].endswith(" Loop") else f["name"]
         out.append({**f, "steps": new_steps, "name": f"{base} Loop with {name}", "length": f["length"] + 2 * dist,
-                    "spur": {"name": name, "m": round(dist)}})
+                    "spur": {"name": name, "m": round(dist)}, "_base": f})
     return out
 
 

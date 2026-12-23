@@ -14,6 +14,8 @@ from .geo import Coord
 
 PLACE_KINDS = {"city", "town", "village", "hamlet", "suburb", "locality"}
 TRAIL_HIGHWAYS = {"path", "footway", "track", "bridleway", "steps", "cycleway"}
+ROADS_FOR_SCENERY = {"motorway", "trunk", "primary", "secondary", "tertiary", "unclassified", "residential",
+                     "living_street", "motorway_link", "trunk_link", "primary_link", "secondary_link"}
 STREETS = {"residential", "unclassified", "living_street", "service", "tertiary"}   # walkable links, never listed
 PARK_TAGS = {
     ("boundary", "national_park"),
@@ -40,6 +42,8 @@ class OsmData:
     # every named point, path or area with a nature, tourism or history tag: written to the ci-data branch
     # so landmark gaps can be checked without downloading the extract
     debug_named: List[list] = field(default_factory=list)
+    # every street and road, for the scenic score's "near streets" part (never listed or routed on)
+    streets: List[List[Coord]] = field(default_factory=list)
 
 
 WATER_KINDS = {"pond", "pool", "lake", "reservoir", "basin", "lagoon", "stream_pool", "rock_pool", "tinaja"}
@@ -184,6 +188,8 @@ class _Main(osmium.SimpleHandler):
         if len(coords) < 2:
             return
         routes = self.way_routes.get(w.id, [])
+        if t.get("highway") in ROADS_FOR_SCENERY:
+            self.data.streets.append(coords[::2] + ([coords[-1]] if len(coords) % 2 == 0 else []))
         if t.get("name") and (any(t.get(k) for k in DEBUG_KEYS[:8]) or t.get("highway") in TRAIL_HIGHWAYS):
             xs, ys = zip(*coords)
             self.data.debug_named.append(["w", t.get("name"), round(sum(xs) / len(xs), 6), round(sum(ys) / len(ys), 6),

@@ -76,6 +76,7 @@ def build(trails: List[dict], net: dict, sampler, parks, places, log=print, trai
                                named_trailheads=named_trailheads)
     log(f"loops with a side trip to a summit or viewpoint: {sum(1 for lp in loops if lp.get('spur'))}")
     out = []
+    tid_of = {}
     for lp in loops:
         steps = lp["steps"]
         raw = network.stitched(net, steps)
@@ -123,6 +124,9 @@ def build(trails: List[dict], net: dict, sampler, parks, places, log=print, trai
                       "edges": [[k, 1 if f else 0] for k, f in steps]},
             "_raw": raw, "_steps": steps,
         }
+        tid_of[id(lp)] = tid
+        if lp.get("spur"):
+            rec["combo"]["spur_of"] = tid_of.get(id(lp.get("_base")))
         rec["junctions"] = _cues(trails, net, steps, raw)
         if not lp.get("spur") and lp.get("dupes"):
             # the same loop from other starts: listed on its page, and their ids (either direction) open this one
