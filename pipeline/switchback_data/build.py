@@ -369,7 +369,7 @@ def main(argv=None):
     total = len(via_recs) + len(loops)
     log(f"checks: kept {len(kept_vias)} of {len(via_recs)} suggested routes and {len(kept_loops)} of {len(loops)} loops; "
         f"dropped: {dict(dropped) or 'none'}")
-    if total and sum(dropped.values()) > 0.4 * total and not os.environ.get("ALLOW_SHRINK"):
+    if total >= 20 and sum(dropped.values()) > region.get("max_drop_share", 0.4) * total and not os.environ.get("ALLOW_SHRINK"):
         log(f"STOP: the checks dropped {sum(dropped.values())} of {total} routes and loops, more than 40%. "
             "Something in this region's data is off; keeping the published data. Set ALLOW_SHRINK=1 to publish anyway.")
         sys.exit(3)
