@@ -153,3 +153,58 @@ def add_side_landmarks(trails: List[dict], net: dict, landmarks: Sequence[Tuple[
                     marks.sort(key=lambda m: m[0])
                     added += 1
     return added
+
+
+SURFACE_WORDS = {"ground": "dirt", "dirt": "dirt", "earth": "dirt", "compacted": "packed gravel", "fine_gravel": "fine gravel",
+                 "gravel": "gravel", "rock": "rock", "pebblestone": "gravel", "sand": "sand", "paved": "paved",
+                 "asphalt": "paved", "concrete": "paved", "wood": "boardwalk", "unpaved": "unpaved", "grass": "grass"}
+DOG_WORDS = {"yes": "Allowed", "leashed": "On a leash", "no": "Not allowed", "unleashed": "Allowed off leash"}
+
+
+def add_good_to_know(trails, way_info, facilities, log=print) -> None:
+    """t["info"]: what OpenStreetMap records about a trail, only what is tagged (a missing tag is never read
+    as "no"). From the trail's own ways: surface (when one kind covers 60% of the length), dogs, wheelchair
+    and a fee; from points within 200 m of the start: toilets, drinking water and a fee or pass."""
+    from collections import Counter, defaultdict
+    from .geo import haversine_m
+    counts = Counter()
+    grid = defaultdict(list)
+    for c, k, v in facilities:
+        grid[(int(c[0] * 200), int(c[1] * 200))].append((c, k, v))
+    for t in trails:
+        info = {}
+        if t.get("source") not in ("combo", "via"):
+            ways = way_info.get(t["name"], [])
+            total = sum(L for _, L in ways) or 1.0
+            surf = Counter()
+            for tags, L in ways:
+                if tags.get("surface"):
+                    surf[SURFACE_WORDS.get(tags["surface"], tags["surface"].replace("_", " "))] += L
+            if surf:
+                top, L = surf.most_common(1)[0]
+                if L >= 0.6 * total:
+                    info["surface"] = top
+            for key, out, words in (("dog", "dogs", DOG_WORDS), ("wheelchair", "wheelchair", {"yes": "Yes", "limited": "Limited", "no": "No"})):
+                vals = Counter()
+                for tags, L in ways:
+                    if tags.get(key) in words:
+                        vals[words[tags[key]]] += L
+                if vals:
+                    info[out] = vals.most_common(1)[0][0]
+            if any(tags.get("fee") == "yes" for tags, _ in ways):
+                info["fee"] = "yes"
+        sx, sy = t["start"]
+        for dx in (-1, 0, 1):
+            for dy in (-1, 0, 1):
+                for c, k, v in grid.get((int(sx * 200) + dx, int(sy * 200) + dy), []):
+                    if haversine_m(c, (sx, sy)) <= 200:
+                        if k == "fee" and v in ("yes", "no"):
+                            info.setdefault("fee", v)
+                        elif k in ("toilets", "water") and v in ("yes", "no"):
+                            info.setdefault(k, v)
+        if info:
+            t["info"] = info
+            counts.update(info.keys())
+    plain = [t for t in trails if t.get("source") not in ("combo", "via")]
+    log(f"good to know, of {len(plain)} trails: " + ", ".join(
+        f"{k} {sum(1 for t in plain if k in t.get('info', {}))}" for k in ("surface", "dogs", "wheelchair", "fee", "toilets", "water")))

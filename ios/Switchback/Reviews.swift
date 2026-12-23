@@ -395,6 +395,16 @@ struct ReviewsSection: View {
             guard let secs else { pageRating = nil; return }
             Task {
                 let text = await page.pageText()
+                // a suggested route's page has to be that same hike: both names in its address (checked when
+                // it was picked) and a length within a quarter of ours, or the section stays hidden
+                if trail.isVia, page.notFound == nil, page.shownPage.contains("/trail/") {
+                    let ours = trail.lengthM / 1609.344
+                    guard let mi = AllTrailsMatch.pageMiles(text), abs(mi - ours) <= 0.25 * ours else {
+                        page.notFound = "Not the same hike"
+                        AllTrailsMatch.markMissing(trail)
+                        return
+                    }
+                }
                 pageRating = RatingReader.read(text)
                 timing = String(format: "Page read in %.1f s", secs)
                 if pageRating != nil, summary == nil { onRated() }
@@ -750,7 +760,7 @@ struct SettingsView: View {
                 Picker("Load reviews", selection: $loadingMode) {
                     ForEach(ReviewLoading.allCases) { Text($0.rawValue).tag($0.rawValue) }
                 }
-            } footer: { Text("Automatic reads a trail's AllTrails page when you open the trail, except in Low Data Mode. Loops and routes the app made have no AllTrails page and aren't looked up.") }
+            } footer: { Text("Automatic reads a trail's AllTrails page when you open the trail, except in Low Data Mode. Loops the app made and routes you drew aren't looked up; a suggested route shows reviews only when AllTrails has that same hike. Summaries are written with the model's thinking off, for speed.") }
             Section {
                 Picker("Recap map", selection: $recapSatellite) {
                     Text("Satellite").tag(true)
@@ -815,6 +825,13 @@ enum AllTrailsMatch {
     static func markMissing(_ t: Trail) { UserDefaults.standard.set(Date(), forKey: "alltrailsMissing-\(t.id)") }
     static func knownMissing(_ t: Trail) -> Bool {
         (UserDefaults.standard.object(forKey: "alltrailsMissing-\(t.id)") as? Date).map { Date().timeIntervalSince($0) < 14 * 86_400 } ?? false
+    }
+
+    /// The hike's length on an AllTrails page ("Length 4.0 mi"), in miles.
+    static func pageMiles(_ text: String) -> Double? {
+        guard let r = text.range(of: #"Length\s*([0-9]+(?:\.[0-9]+)?)\s*mi"#, options: .regularExpression) else { return nil }
+        let num = text[r].filter { $0.isNumber || $0 == "." }
+        return Double(num)
     }
 
     static func best(_ hrefs: [String], trail: Trail) -> URL? {

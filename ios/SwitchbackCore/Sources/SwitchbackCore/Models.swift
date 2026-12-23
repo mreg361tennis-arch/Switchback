@@ -216,13 +216,29 @@ public struct Trail: Codable, Identifiable, Hashable, Sendable {
     public var scenic: Scenic? = nil
     /// For a suggested hike to a landmark ("Cathedral Rock via Baldwin"): the landmark's name.
     public var viaTo: String? = nil
+    /// What OpenStreetMap records about the trail: surface, dogs, wheelchair, fee, toilets, water. Only what
+    /// is tagged; a missing key means unknown, never "no".
+    public var info: [String: String]? = nil
 
     enum CodingKeys: String, CodingKey {
         case id, name, subtitle, source, areas, locality, start, coords, display, profile, bbox, difficulty, minutes
         case parkId = "park_id", parkName = "park_name", routeKind = "route_kind"
         case lengthM = "length_m", oneWayM = "one_way_m", gainM = "gain_m", lossM = "loss_m"
         case routeType = "route_type", maxEleM = "max_ele_m", minEleM = "min_ele_m", startEleM = "start_ele_m"
-        case downloadBytes = "download_bytes", junctions, aka, city, state, combo, pieces, landmarks, parking, external, scenic, viaTo = "via_to"
+        case downloadBytes = "download_bytes", junctions, aka, city, state, combo, pieces, landmarks, parking, external, scenic, viaTo = "via_to", info
+    }
+
+    /// "Good to know" rows in reading order: (label, value).
+    public var goodToKnow: [(String, String)] {
+        guard let i = info else { return [] }
+        var out: [(String, String)] = []
+        if let v = i["fee"] { out.append(("Fee or pass", v == "yes" ? "Required" : v == "no" ? "None" : v)) }
+        if let v = i["dogs"] { out.append(("Dogs", v)) }
+        if let v = i["toilets"] { out.append(("Toilets at the start", v == "yes" ? "Yes" : "No")) }
+        if let v = i["water"] { out.append(("Drinking water at the start", v == "yes" ? "Yes" : "No")) }
+        if let v = i["surface"] { out.append(("Surface", v.prefix(1).uppercased() + v.dropFirst())) }
+        if let v = i["wheelchair"] { out.append(("Wheelchair access", v)) }
+        return out
     }
 
     /// "Wide views · Passes Seven Sacred Pools", or "" when there's nothing to say.

@@ -44,6 +44,10 @@ class OsmData:
     debug_named: List[list] = field(default_factory=list)
     # every street and road, for the scenic score's "near streets" part (never listed or routed on)
     streets: List[List[Coord]] = field(default_factory=list)
+    # "good to know" tags of each named trail's ways (surface, dog, wheelchair, fee), with each way's length
+    way_info: Dict[str, List[Tuple[dict, float]]] = field(default_factory=lambda: defaultdict(list))
+    # toilets, drinking water and fee/pass tags at trailheads and car parks: (coord, kind, value)
+    facilities: List[Tuple[Coord, str, str]] = field(default_factory=list)
     # named creeks and rivers, for "Along Oak Creek"
     streams: List[Tuple[str, List[Coord]]] = field(default_factory=list)
 
@@ -165,8 +169,19 @@ class _Main(osmium.SimpleHandler):
         self.data = OsmData()
         self.wkb = osmium.geom.WKBFactory()
 
+    def _facilities(self, c, t):
+        if t.get("amenity") == "toilets":
+            self.data.facilities.append((c, "toilets", "yes"))
+        if t.get("amenity") == "drinking_water" or t.get("drinking_water") == "yes":
+            self.data.facilities.append((c, "water", "yes"))
+        if (t.get("highway") == "trailhead" or t.get("amenity") == "parking") and t.get("fee"):
+            self.data.facilities.append((c, "fee", t.get("fee")))
+        if t.get("highway") == "trailhead" and t.get("toilets") in ("yes", "no"):
+            self.data.facilities.append((c, "toilets", t.get("toilets")))
+
     def node(self, n):
         t = n.tags
+        self._facilities((n.location.lon, n.location.lat), t)
         if t.get("highway") == "trailhead":
             self.data.trailheads.append(((n.location.lon, n.location.lat), t.get("name")))
         elif t.get("amenity") == "parking":
@@ -228,8 +243,13 @@ class _Main(osmium.SimpleHandler):
             name = t.get("name")
             if name and _usable_trail(t):
                 self.data.named_ways[name].append(coords)
+                info = {k: t[k] for k in ("surface", "dog", "wheelchair", "fee") if t.get(k)}
+                self.data.way_info[name].append((info, sum(_seg_m(a, b) for a, b in zip(coords, coords[1:]))))
             for rn in routes:
                 self.data.route_ways[rn].append(coords)
+        if coords[0] == coords[-1] and (t.get("amenity") in ("parking", "toilets", "drinking_water") or t.get("highway") == "trailhead"):
+            xs, ys = zip(*coords)
+            self._facilities((sum(xs) / len(xs), sum(ys) / len(ys)), t)
         if t.get("amenity") == "parking" and coords[0] == coords[-1]:
             xs, ys = zip(*coords)
             self.data.parking.append((sum(xs) / len(xs), sum(ys) / len(ys)))

@@ -46,6 +46,20 @@ struct TrailExtrasCache: Codable {
     var alertsFetched: Date? = nil
     /// true when only the first photo was fetched (preloaded from search); the rest come when the page opens
     var partial: Bool? = nil
+    /// The trailhead forecast (Open-Meteo), kept an hour and shown with its time when offline.
+    var weather: [WeatherDay]? = nil
+    var weatherFetched: Date? = nil
+}
+
+struct WeatherDay: Codable, Hashable {
+    var date: String          // "2026-12-23", the trailhead's own day
+    var high: Double          // °F
+    var low: Double
+    var rainChance: Int?      // %
+    var uv: Double?
+    var sunrise: String?      // "07:31", local to the trailhead
+    var sunset: String?
+    var code: Int?            // WMO weather code
 }
 
 @MainActor
@@ -119,7 +133,14 @@ final class TrailExtras: ObservableObject {
                 }
             }
         }
-        if let r = try? await fetchRain() { rain = r }
+        let fresh = cache?.weatherFetched.map { Date().timeIntervalSince($0) < 3600 } ?? false
+        if !fresh, let w = try? await fetchWeather() {
+            rain = w.1
+            var c = cache ?? TrailExtrasCache(fetched: Date())
+            c.weather = w.0; c.weatherFetched = Date()
+            cache = c
+            save()
+        }
     }
 
     // MARK: photos
@@ -335,21 +356,104 @@ final class TrailExtras: ObservableObject {
         }
     }
 
-    // Open-Meteo hourly rain chance for today, for the busyness estimate (free, no key).
-    private func fetchRain() async throws -> [Int: Double] {
+    // Open-Meteo, free and keyless (non-commercial, under 10,000 calls a day, CC BY 4.0): three days at the
+    // trailhead, and today's hourly rain chance for the busyness estimate. One call, only for the open trail.
+    private func fetchWeather() async throws -> ([WeatherDay], [Int: Double]) {
         var c = URLComponents(string: "https://api.open-meteo.com/v1/forecast")!
         c.queryItems = [.init(name: "latitude", value: String(format: "%.3f", trail.start.lat)),
                         .init(name: "longitude", value: String(format: "%.3f", trail.start.lon)),
-                        .init(name: "hourly", value: "precipitation_probability"), .init(name: "forecast_days", value: "1"),
-                        .init(name: "timezone", value: TimeZone.current.identifier)]
-        let obj = try await Net.json(c.url!)
+                        .init(name: "hourly", value: "precipitation_probability"),
+                        .init(name: "daily", value: "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,uv_index_max,sunrise,sunset"),
+                        .init(name: "temperature_unit", value: "fahrenheit"),
+                        .init(name: "forecast_days", value: "3"), .init(name: "timezone", value: "auto")]
+        let obj = try await Net.json(c.url!, timeout: 10)
         let h = obj["hourly"] as? [String: Any] ?? [:]
         let times = h["time"] as? [String] ?? [], probs = h["precipitation_probability"] as? [Any] ?? []
-        var out: [Int: Double] = [:]
-        for (t, p) in zip(times, probs) {
-            if let hour = Int(t.suffix(5).prefix(2)), let v = (p as? NSNumber)?.doubleValue { out[hour] = v / 100 }
+        var rain: [Int: Double] = [:]
+        for (t, p) in zip(times.prefix(24), probs) {
+            if let hour = Int(t.suffix(5).prefix(2)), let v = (p as? NSNumber)?.doubleValue { rain[hour] = v / 100 }
         }
-        return out
+        let d = obj["daily"] as? [String: Any] ?? [:]
+        func nums(_ k: String) -> [Double?] { (d[k] as? [Any] ?? []).map { ($0 as? NSNumber)?.doubleValue } }
+        func strs(_ k: String) -> [String?] { (d[k] as? [Any] ?? []).map { ($0 as? String).map { String($0.suffix(5)) } } }
+        let dates = d["time"] as? [String] ?? []
+        let hi = nums("temperature_2m_max"), lo = nums("temperature_2m_min"), pr = nums("precipitation_probability_max")
+        let uv = nums("uv_index_max"), code = nums("weather_code"), up = strs("sunrise"), down = strs("sunset")
+        var days: [WeatherDay] = []
+        for (i, date) in dates.enumerated() {
+            guard i < hi.count, i < lo.count, let h = hi[i], let l = lo[i] else { continue }
+            days.append(WeatherDay(date: date, high: h, low: l, rainChance: i < pr.count ? pr[i].map { Int($0) } : nil,
+                                   uv: i < uv.count ? uv[i] : nil, sunrise: i < up.count ? up[i] : nil,
+                                   sunset: i < down.count ? down[i] : nil, code: i < code.count ? code[i].map { Int($0) } : nil))
+        }
+        return (days, rain)
+    }
+}
+
+/// Three days at the trailhead. Hidden until there is a forecast; offline it shows the last one with its time.
+struct WeatherSection: View {
+    @ObservedObject var extras: TrailExtras
+
+    var body: some View {
+        if let days = extras.cache?.weather, !days.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Weather at the trailhead").font(.headline)
+                HStack(spacing: 10) {
+                    ForEach(days.prefix(3), id: \.date) { d in
+                        VStack(spacing: 4) {
+                            Text(dayName(d.date)).font(.caption.weight(.semibold))
+                            Image(systemName: symbol(d.code)).font(.title3).symbolRenderingMode(.multicolor)
+                            Text("\(Int(d.high.rounded()))° / \(Int(d.low.rounded()))°").font(.subheadline.weight(.medium)).monospacedDigit()
+                            if let r = d.rainChance { Text("\(r)% rain").font(.caption2).foregroundStyle(.secondary) }
+                            if let u = d.uv { Text("UV \(Int(u.rounded()))").font(.caption2).foregroundStyle(.secondary) }
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 8)
+                        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
+                    }
+                }
+                if let t = days.first, let up = t.sunrise, let down = t.sunset {
+                    Label("Sunrise \(clock(up)) · Sunset \(clock(down))", systemImage: "sunrise").font(.subheadline)
+                }
+                HStack {
+                    Text("Weather data by Open-Meteo.com")
+                    if let f = extras.cache?.weatherFetched, Date().timeIntervalSince(f) > 3 * 3600 {
+                        Text("· from \(f.formatted(date: .abbreviated, time: .shortened))")
+                    }
+                }
+                .font(.caption2).foregroundStyle(.secondary)
+            }
+            .accessibilityIdentifier("weatherSection")
+        }
+    }
+
+    private func dayName(_ iso: String) -> String {
+        let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"; f.locale = Locale(identifier: "en_US_POSIX")
+        guard let d = f.date(from: iso) else { return iso }
+        if Calendar.current.isDateInToday(d) { return "Today" }
+        let g = DateFormatter(); g.dateFormat = "EEE"
+        return g.string(from: d)
+    }
+
+    /// "07:31" at the trailhead, shown in the phone's 12- or 24-hour style.
+    private func clock(_ hm: String) -> String {
+        let f = DateFormatter(); f.dateFormat = "HH:mm"; f.locale = Locale(identifier: "en_US_POSIX")
+        guard let d = f.date(from: hm) else { return hm }
+        return d.formatted(date: .omitted, time: .shortened)
+    }
+
+    private func symbol(_ code: Int?) -> String {
+        switch code ?? 0 {
+        case 0: return "sun.max.fill"
+        case 1, 2: return "cloud.sun.fill"
+        case 3: return "cloud.fill"
+        case 45, 48: return "cloud.fog.fill"
+        case 51...57: return "cloud.drizzle.fill"
+        case 61...67, 80...82: return "cloud.rain.fill"
+        case 71...77, 85, 86: return "cloud.snow.fill"
+        case 95...99: return "cloud.bolt.rain.fill"
+        default: return "cloud.sun.fill"
+        }
     }
 }
 

@@ -43,14 +43,17 @@ struct TrailDetailView: View {
                             actions(trail)
                         }
                         Group {
+                            WeatherSection(extras: extras)
+                            goodToKnow(trail)
                             LandmarksSection(trail: trail)
                             GettingThereSection(trail: trail)
                             ParkAlertsSection(extras: extras, park: trail.parkId.flatMap { store.park($0) })
                             BusynessSection(trail: trail, extras: extras)
                             AboutSection(extras: extras)
+                            nearby(trail)
                         }
                         Group {
-                            if !trail.isCustom && !trail.isCombo && !trail.isVia {
+                            if !trail.isCustom && !trail.isCombo {   // a suggested route gets reviews only if AllTrails has that same hike
                                 ReviewsSection(trail: trail, onRated: { ratingTick += 1 })
                             } else { loopReviews(trail) }
                             if trail.isCustom {
@@ -253,6 +256,46 @@ struct TrailDetailView: View {
 
     /// A loop we joined together has no review page of its own, so no single rating is shown for it.
     /// Each part trail's rating is listed by name, only where it was read from that trail's own page.
+    @ViewBuilder private func goodToKnow(_ trail: Trail) -> some View {
+        let rows = trail.goodToKnow
+        if !rows.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Good to know").font(.headline)
+                ForEach(rows, id: \.0) { r in
+                    HStack { Text(r.0).foregroundStyle(.secondary); Spacer(); Text(r.1) }.font(.subheadline)
+                }
+                Text("From OpenStreetMap; only what's recorded there.").font(.caption2).foregroundStyle(.secondary)
+            }
+            .accessibilityIdentifier("goodToKnow")
+        }
+    }
+
+    /// Other hikes starting nearby, nearest first, leaving out loops and routes that repeat this trail.
+    @ViewBuilder private func nearby(_ trail: Trail) -> some View {
+        let list = store.trails
+            .filter { $0.id != trail.id && !$0.isCustom && !($0.combo?.parts.contains(trail.name) ?? false) && $0.name != trail.name }
+            .map { ($0, Geo.distance($0.start, trail.start)) }
+            .filter { $0.1 < 8_000 }
+            .sorted { $0.1 < $1.1 }
+            .prefix(5)
+        if !list.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Nearby trails").font(.headline)
+                ForEach(Array(list), id: \.0.id) { t, d in
+                    NavigationLink(value: t.id) {
+                        HStack(alignment: .top) {
+                            TrailRow(trail: t, saved: store.isSaved(t))
+                            Text(Units.miles(d) + " away").font(.caption).foregroundStyle(.secondary)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .accessibilityIdentifier("nearbyTrails")
+        }
+    }
+
     /// Loops, routes she drew and suggested routes have no AllTrails page: only her own reviews.
     @ViewBuilder private func loopReviews(_ trail: Trail) -> some View {
         VStack(alignment: .leading, spacing: 8) {

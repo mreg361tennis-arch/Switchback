@@ -217,6 +217,7 @@ def main(argv=None):
     trails = trails + loops + via_recs
     extras.add_landmarks(trails, od.landmarks)
     extras.add_parking(trails, od.public_parking)
+    extras.add_good_to_know(trails, od.way_info, od.facilities, log=log)
     log(f"landmarks on side trails added to the trails they leave from: {extras.add_side_landmarks(trails, net, od.landmarks)}")
     t0 = time.time()
     grid = scenic.Grid(TerrainSampler, os.path.join(args.cache, "terrain12"), bbox)
