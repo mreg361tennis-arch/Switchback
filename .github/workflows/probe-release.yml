@@ -1,0 +1,31 @@
+name: Probe release hosting for area data (by hand)
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Put two test files in a release
+        run: |
+          mkdir -p /tmp/p && cd /tmp/p
+          head -c 6000000 /dev/urandom > area-test-6mb.bin
+          head -c 200000 /dev/urandom > area-test-200kb.bin
+          gh release view data-test >/dev/null 2>&1 || gh release create data-test --prerelease --title "Area data test" --notes "Test files for loading trail data by area. Safe to delete."
+          gh release upload data-test area-test-6mb.bin area-test-200kb.bin --clobber
+      - name: Fetch them the way the phone would (no sign-in)
+        run: |
+          B="https://github.com/${{ github.repository }}/releases/download/data-test"
+          for f in area-test-200kb.bin area-test-6mb.bin; do
+            for i in 1 2 3; do
+              curl -sL -o /dev/null -A "Switchback-hiking-app/0.7" -w "$f try $i: HTTP %{http_code}, %{size_download} bytes, total %{time_total}s (redirect %{time_redirect}s, first byte %{time_starttransfer}s) via %{url_effective}\n" "$B/$f" | sed 's/?.*//'
+            done
+          done
+          echo "Part of a file (Range):"
+          curl -sL -o /tmp/p/part -r 1000000-1099999 -A "Switchback-hiking-app/0.7" -w "HTTP %{http_code}, %{size_download} bytes, %{time_total}s\n" "$B/area-test-6mb.bin"
+          cmp <(tail -c +1000001 /tmp/p/area-test-6mb.bin | head -c 100000) /tmp/p/part && echo "range bytes match"
+          echo "Headers:"; curl -sIL -A "Switchback-hiking-app/0.7" "$B/area-test-200kb.bin" | grep -iE "^(HTTP|location|access-control|cache-control|etag|content-length)" | sed 's/?.*//'
