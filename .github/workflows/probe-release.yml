@@ -1,5 +1,9 @@
 name: Probe release hosting for area data (by hand)
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+  push:
+    branches: [next]
+    paths: [".github/workflows/probe-release.yml"]
 permissions:
   contents: write
 jobs:
