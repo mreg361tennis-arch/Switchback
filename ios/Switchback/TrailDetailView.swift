@@ -22,6 +22,8 @@ struct TrailDetailView: View {
     }
 
     @State private var showAllText = false
+    @State private var ratingTick = 0
+    @State private var jumpToReviews = 0
 
     var body: some View {
         let trail = flipped ? self.trail.reversed() : self.trail
@@ -48,7 +50,9 @@ struct TrailDetailView: View {
                             AboutSection(extras: extras)
                         }
                         Group {
-                            if !trail.isCustom && !trail.isCombo { ReviewsSection(trail: trail) } else { loopReviews(trail) }
+                            if !trail.isCustom && !trail.isCombo && !trail.isVia {
+                                ReviewsSection(trail: trail, onRated: { ratingTick += 1 })
+                            } else { loopReviews(trail) }
                             if trail.isCustom {
                                 Button(role: .destructive) { confirmDelete = true } label: { Label("Delete this route", systemImage: "trash") }
                             }
@@ -59,6 +63,7 @@ struct TrailDetailView: View {
                     .padding()
                 }
             }
+            .onChange(of: jumpToReviews) { _, _ in withAnimation { reader.scrollTo("reviews", anchor: .top) } }
         }
         .safeAreaInset(edge: .bottom) { bottomBar(trail) }
         .navigationTitle(trail.name)
@@ -91,9 +96,15 @@ struct TrailDetailView: View {
             }
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
+                    let _ = ratingTick
                     if let r = savedRating {
-                        chip { Label(String(format: "%.1f", r.rating), systemImage: "star.fill").labelStyle(.titleAndIcon) }
-                            .accessibilityLabel("Rated \(String(format: "%.1f", r.rating)) on \(r.source)")
+                        // the stars jump to the review summary further down
+                        Button { jumpToReviews += 1 } label: {
+                            chip { Label(String(format: "%.1f", r.rating), systemImage: "star.fill").labelStyle(.titleAndIcon) }
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Rated \(String(format: "%.1f", r.rating)) on \(r.source). Show reviews")
+                        .accessibilityIdentifier("ratingChip")
                     }
                     chip { HStack(spacing: 5) { Circle().fill(trail.difficulty.color).frame(width: 9, height: 9); Text(trail.difficulty.label) } }
                     if let pid = trail.parkId, let park = store.park(pid) {
@@ -120,7 +131,7 @@ struct TrailDetailView: View {
 
     /// The rating only ever comes from a review page read on this phone (never from a model's guess).
     private var savedRating: (rating: Double, source: String)? {
-        for src in [ReviewSource.alltrails, .google, .googleTrailhead] {
+        for src in [ReviewSource.alltrails] {
             if let s = SummaryStore.load(trail, src.rawValue), let r = s.rating { return (r, src.rawValue) }
         }
         return nil
@@ -242,33 +253,10 @@ struct TrailDetailView: View {
 
     /// A loop we joined together has no review page of its own, so no single rating is shown for it.
     /// Each part trail's rating is listed by name, only where it was read from that trail's own page.
+    /// Loops, routes she drew and suggested routes have no AllTrails page: only her own reviews.
     @ViewBuilder private func loopReviews(_ trail: Trail) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Reviews").font(.headline)
-            if let parts = trail.combo?.parts, !parts.isEmpty {
-                Text("Ratings of the trails in this loop").font(.subheadline.weight(.semibold))
-                ForEach(parts, id: \.self) { name in
-                    let part = store.trails.first { $0.name == name && !$0.isCombo && !$0.isCustom }
-                    let r: PartRating? = part.flatMap(partRating)
-                    HStack {
-                        if let part {
-                            NavigationLink(value: part.id) { Text(name) }
-                        } else {
-                            Text(name)
-                        }
-                        Spacer()
-                        if let r {
-                            Text("★ \(String(format: "%.1f", r.rating)) \(r.source), \(r.read.formatted(date: .abbreviated, time: .omitted))")
-                                .font(.caption).foregroundStyle(.secondary)
-                        } else {
-                            Text("Not read yet").font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
-                    .font(.subheadline)
-                }
-                Text("Each rating is that trail's own, read from its review page on this phone. Open a trail and its Reviews to read one.")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
             MyReviewsView(trail: trail)
         }
         .accessibilityIdentifier("loopReviews")
@@ -277,7 +265,7 @@ struct TrailDetailView: View {
     private struct PartRating { var rating: Double; var source: String; var read: Date }
 
     private func partRating(_ p: Trail) -> PartRating? {
-        for src in [ReviewSource.alltrails, .google, .googleTrailhead] {
+        for src in [ReviewSource.alltrails] {
             if let s = SummaryStore.load(p, src.rawValue), let r = s.rating { return PartRating(rating: r, source: src.rawValue, read: s.read) }
         }
         return nil

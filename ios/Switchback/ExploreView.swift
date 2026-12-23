@@ -900,7 +900,7 @@ struct TrailCard: View {
 
     /// Only a rating already read and checked on a trail page; nothing is looked up while scrolling.
     private var rating: Double? {
-        for src in [ReviewSource.alltrails, .google, .googleTrailhead] {
+        for src in [ReviewSource.alltrails] {
             if let s = SummaryStore.load(trail, src.rawValue), let r = s.rating, !s.mismatch { return r }
         }
         return nil

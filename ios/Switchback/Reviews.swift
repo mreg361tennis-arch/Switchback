@@ -1,3 +1,4 @@
+import Network
 import PhotosUI
 import Security
 import SwiftUI
@@ -65,7 +66,9 @@ enum ReviewSource: String, CaseIterable, Identifiable {
             // AllTrails' own search opens its explore map, not the trail (Sharon, Dec 22 2026). So look the
             // trail page up with a web search limited to AllTrails trail pages, and open the matching result.
             var c = URLComponents(string: "https://html.duckduckgo.com/html/")!
-            c.queryItems = [URLQueryItem(name: "q", value: "site:alltrails.com/trail \(t.name) \(t.cityState.isEmpty ? "Arizona" : t.cityState)")]
+            // where it is, from the trail itself (its town and state, else its park), never a fixed state
+            let whereText = [t.cityState, t.parkName ?? ""].first { !$0.isEmpty } ?? ""
+            c.queryItems = [URLQueryItem(name: "q", value: "site:alltrails.com/trail \(t.name) \(whereText)")]
             return c.url!
         }
     }
@@ -102,11 +105,14 @@ final class PageHandle: NSObject, ObservableObject, WKNavigationDelegate {
         web.load(URLRequest(url: url))
     }
 
-    /// Opens a source for a trail; AllTrails goes through the lookup above.
+    /// Opens a source for a trail. AllTrails goes straight to the trail's page when it was found before;
+    /// otherwise through the lookup above, and the page found is remembered for next time.
     func load(_ source: ReviewSource, for trail: Trail) {
+        if source == .alltrails, let saved = AllTrailsMatch.savedURL(trail) { load(saved); return }
         load(source.url(for: trail))
-        if source == .alltrails { lookingFor = trail }
+        if source == .alltrails { lookingFor = trail; foundFor = trail }
     }
+    private var foundFor: Trail?
 
     nonisolated func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         Task { @MainActor in
@@ -122,11 +128,13 @@ final class PageHandle: NSObject, ObservableObject, WKNavigationDelegate {
         let js = "Array.from(document.querySelectorAll('a')).map(a => a.href).join('\\n')"
         let hrefs = ((try? await web.evaluateJavaScript(js) as? String) ?? "").split(separator: "\n").map(String.init)
         if let u = AllTrailsMatch.best(hrefs, trail: t) {
+            AllTrailsMatch.save(u, for: t)
             web.load(URLRequest(url: u))   // didFinish then records the load time
         } else {
             loading = false
             loadSeconds = Date().timeIntervalSince(started)
             notFound = "AllTrails doesn't seem to have a page for \(t.name). The search results are below."
+            AllTrailsMatch.markMissing(t)
         }
     }
 
@@ -196,7 +204,8 @@ enum OpenRouter {
     /// Fastest free model in Sharon's comparison (Dec 22, 2026): 11-17 s with a useful summary.
     static let defaultModel = "nvidia/nemotron-3.5-super-vl:free"
 
-    static func summarize(model: String, key: String, trail: String, page: String, timeout: TimeInterval = 30) async -> ModelResult {
+    static func summarize(model: String, key: String, trail: String, page: String, timeout: TimeInterval = 30,
+                          thinking: Bool = false) async -> ModelResult {
         let started = Date()
         let prompt = """
         Below is the text of a Google Maps or AllTrails page for the hiking trail "\(trail)". \
@@ -215,7 +224,10 @@ enum OpenRouter {
         req.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue("Switchback", forHTTPHeaderField: "X-Title")
-        let body: [String: Any] = ["model": model, "messages": [["role": "user", "content": prompt]], "temperature": 0.2]
+        // reasoning off and a short answer: most of the wait was the model thinking before it wrote
+        var body: [String: Any] = ["model": model, "messages": [["role": "user", "content": prompt]], "temperature": 0.2,
+                                   "max_tokens": 350]
+        if thinking == false { body["reasoning"] = ["enabled": false] }
         req.httpBody = try? JSONSerialization.data(withJSONObject: body)
         do {
             let (data, resp) = try await URLSession.shared.data(for: req)
@@ -224,6 +236,10 @@ enum OpenRouter {
             let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
             if code != 200 {
                 let msg = ((obj?["error"] as? [String: Any])?["message"] as? String) ?? "HTTP \(code)"
+                // a model that has to reason refuses "reasoning off": ask again the default way
+                if code == 400, !thinking, msg.lowercased().contains("reason") {
+                    return await summarize(model: model, key: key, trail: trail, page: page, timeout: timeout, thinking: true)
+                }
                 let plain = code == 429 ? "Busy: rate limited, try again in a minute" : code == 401 ? "Key not accepted" : msg
                 return ModelResult(model: model, seconds: secs, summary: "", error: plain)
             }
@@ -316,162 +332,167 @@ enum SummaryStore {
 
 struct ReviewsSection: View {
     var trail: Trail
+    /// Called when a rating is read, so the star at the top of the page shows it.
+    var onRated: () -> Void = {}
     @AppStorage("reviewLoading") private var loadingMode = ReviewLoading.automatic.rawValue
     @AppStorage("summaryModel") private var summaryModel = ""
     @StateObject private var page = PageHandle()
-    @State private var tab = ReviewSource.google.rawValue
+    @State private var mine = false
     @State private var started = false
     @State private var expanded = false
     @State private var summarizing = false
     @State private var summary: SavedSummary?
     @State private var summaryError: String?
     @State private var pageRating: PageRating?
-
-    private static let mine = "Mine"
-    private var source: ReviewSource? { ReviewSource(rawValue: tab) }
+    @State private var timing: String?
+    /// AllTrails has no page for this trail (looked up within two weeks): only her own reviews show.
+    private var missing: Bool { page.notFound != nil || (summary == nil && AllTrailsMatch.knownMissing(trail)) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Reviews").font(.headline)
-            Picker("Source", selection: $tab) {
-                Text("Google").tag(ReviewSource.google.rawValue)
-                Text("Trailhead").tag(ReviewSource.googleTrailhead.rawValue)
-                Text("AllTrails").tag(ReviewSource.alltrails.rawValue)
-                Text(Self.mine).tag(Self.mine)
+            if !missing {
+                Picker("Source", selection: $mine) {
+                    Text("AllTrails").tag(false)
+                    Text("Mine").tag(true)
+                }
+                .pickerStyle(.segmented)
+                .accessibilityIdentifier("reviewTabs")
             }
-            .pickerStyle(.segmented)
-            .accessibilityIdentifier("reviewTabs")
-            .onChange(of: tab) { _, _ in
-                summary = source.flatMap { SummaryStore.load(trail, $0.rawValue) }
-                summaryError = nil
-                if started, let s = source { page.load(s, for: trail) }
-            }
-            if let source {
-                if let summary { summaryCard(summary) }
+            if mine || missing {
+                MyReviewsView(trail: trail)
+            } else {
+                if let summary {
+                    summaryCard(summary)
+                } else if let pr = pageRating {
+                    // the rating and count as soon as the page is read; the summary follows
+                    ReviewCard(source: "AllTrails", rating: pr.rating, count: pr.count,
+                               summary: summarizing ? "Writing a short summary…" : "")
+                }
                 if started {
-                    if let nf = page.notFound {
-                        Text(nf).font(.subheadline).foregroundStyle(.orange).accessibilityIdentifier("allTrailsNotFound")
+                    if page.loading && summary == nil {
+                        HStack { ProgressView(); Text("Reading AllTrails…").foregroundStyle(.secondary) }.font(.subheadline)
                     }
-                    WebBox(handle: page)
-                        .frame(height: 440)
-                        .clipShape(RoundedRectangle(cornerRadius: 12))
-                        .overlay(alignment: .topTrailing) {
-                            Button { expanded = true } label: {
-                                Image(systemName: "arrow.up.left.and.arrow.down.right").padding(8)
-                                    .background(.regularMaterial, in: Circle())
-                            }
-                            .padding(8)
-                            .accessibilityLabel("Expand reviews page")
-                        }
-                    if let s = page.loadSeconds {
-                        Text(String(format: "Page loaded in %.1f s", s)).font(.caption).foregroundStyle(.secondary)
-                            .accessibilityIdentifier("inlineLoadTime")
-                            .accessibilityValue(page.shownPage)
-                    }
-                    if source != .alltrails, let pr = pageRating {
-                        // Google's score straight from the page: no model, no wait
-                        Text("\(String(format: "%.1f", pr.rating)) ★ · \(pr.count) review\(pr.count == 1 ? "" : "s")\(pr.count < 10 ? " (few)" : ""), read from the page")
-                            .font(.subheadline.weight(.semibold))
-                            .accessibilityIdentifier("pageRating")
-                    }
-                    if source == .alltrails { summarizeButton(source) }
-                } else {
-                    Button { start() } label: { Label("Load \(source.rawValue) reviews", systemImage: "star.bubble") }
+                    summarizeButton()
+                    if let timing { Text(timing).font(.caption2).foregroundStyle(.secondary).accessibilityIdentifier("reviewTiming") }
+                    // the page itself loads out of sight; it opens full screen from here
+                    WebBox(handle: page).frame(width: 1, height: 1).opacity(0.01).allowsHitTesting(false)
+                } else if summary == nil {
+                    Button { start() } label: { Label("Load AllTrails reviews", systemImage: "star.bubble") }
                         .accessibilityIdentifier("loadReviews")
                 }
-            } else {
-                MyReviewsView(trail: trail)
             }
-            NavigationLink { CompareReviewsView(trail: trail) } label: {
-                Label("Compare review options (test)", systemImage: "stopwatch")
-            }
-            .accessibilityIdentifier("compareReviews")
         }
-        .onAppear { summary = source.flatMap { SummaryStore.load(trail, $0.rawValue) } }
+        .id("reviews")
+        .onAppear { summary = SummaryStore.load(trail, ReviewSource.alltrails.rawValue) }
+        .task {
+            // starts with the page, after the photo and map have begun; one page, for this trail only
+            guard loadingMode == ReviewLoading.automatic.rawValue, !started, !AllTrailsMatch.knownMissing(trail) else { return }
+            try? await Task.sleep(nanoseconds: 1_200_000_000)
+            if !Task.isCancelled, !NetState.shared.constrained { start() }
+        }
         .onChange(of: page.loadSeconds) { _, secs in
-            guard secs != nil else { pageRating = nil; return }
+            guard let secs else { pageRating = nil; return }
             Task {
                 let text = await page.pageText()
                 pageRating = RatingReader.read(text)
-                // AllTrails: summarize once per trail in the background; the card is kept on the phone
-                if source == .alltrails, summary == nil, page.notFound == nil, KeyStore.load() != nil, !summarizing {
-                    await summarize(.alltrails)
+                timing = String(format: "Page read in %.1f s", secs)
+                if pageRating != nil, summary == nil { onRated() }
+                if page.notFound == nil, KeyStore.load() != nil, !summarizing,
+                   summary == nil || Date().timeIntervalSince(summary!.read) > 30 * 86_400 {
+                    await summarize(text: text, pageSeconds: secs)
+                } else if let pr = pageRating, var s = summary, s.rating != pr.rating || s.count != pr.count {
+                    s.rating = pr.rating; s.count = pr.count; s.read = Date()   // fresher numbers, same summary
+                    SummaryStore.save(s, trail); summary = s; onRated()
                 }
             }
         }
-        .background(GeometryReader { g in
-            Color.clear.onChange(of: g.frame(in: .global).minY, initial: true) { _, y in
-                if loadingMode == ReviewLoading.automatic.rawValue, !started, source != nil, y < UIScreen.main.bounds.height { start() }
-            }
-        })
         .sheet(isPresented: $expanded) {
             NavigationStack {
                 WebBox(handle: page).ignoresSafeArea(edges: .bottom)
-                    .navigationTitle("\(tab) reviews").navigationBarTitleDisplayMode(.inline)
+                    .navigationTitle("AllTrails").navigationBarTitleDisplayMode(.inline)
                     .toolbar { Button("Done") { expanded = false } }
             }
         }
     }
 
     private func summaryCard(_ s: SavedSummary) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            ReviewCard(source: s.source, rating: s.rating, count: s.count, summary: s.summary,
+        VStack(alignment: .leading, spacing: 6) {
+            ReviewCard(source: "AllTrails", rating: s.rating, count: s.count, summary: s.summary,
                        note: s.mismatch ? "May be another place" : nil)
             if s.basis == "description" {
                 Text("From AllTrails' own description of the trail; the page text held no visitor reviews.").font(.caption).foregroundStyle(.secondary)
             }
             HStack {
-                Text("Summary made \(s.read.formatted(date: .abbreviated, time: .omitted))")
-                if let u = URL(string: s.url) { Link("Open page", destination: u) }
+                Text("Read \(s.read.formatted(date: .abbreviated, time: .omitted))").foregroundStyle(.secondary)
+                Spacer()
+                if let u = URL(string: s.url), u.host?.hasSuffix("alltrails.com") == true {
+                    Link(destination: u) { Label("Open on AllTrails", systemImage: "arrow.up.right.square") }
+                        .accessibilityIdentifier("openAllTrails")
+                }
             }
-            .font(.caption).foregroundStyle(.secondary)
+            .font(.caption)
         }
         .accessibilityIdentifier("summaryCard")
     }
 
-    @ViewBuilder private func summarizeButton(_ source: ReviewSource) -> some View {
-        if KeyStore.load() != nil {
-            Button { Task { await summarize(source) } } label: {
-                if summarizing { HStack { ProgressView(); Text("Summarizing… (up to 30 s)") } }
-                else { Label(summary == nil ? "Summarize reviews" : (summaryError == nil ? "Refresh summary" : "Try again"), systemImage: "text.badge.star") }
+    @ViewBuilder private func summarizeButton() -> some View {
+        if KeyStore.load() == nil {
+            Text("Add your OpenRouter key in Settings to get a short summary of the reviews.").font(.caption).foregroundStyle(.secondary)
+        } else if summarizing {
+            HStack { ProgressView(); Text("Summarizing…") }.font(.subheadline)
+        } else if summary != nil || summaryError != nil {
+            Button { Task { await summarize(text: await page.pageText(), pageSeconds: page.loadSeconds ?? 0) } } label: {
+                Label(summaryError == nil ? "Refresh summary" : "Try again", systemImage: "arrow.clockwise")
             }
-            .disabled(summarizing || page.loading)
+            .font(.subheadline)
+            .disabled(page.loading || page.loadSeconds == nil)
             .accessibilityIdentifier("summarizeReviews")
-        } else {
-            Text("Add your OpenRouter key in Settings to get a short summary of this page.").font(.caption).foregroundStyle(.secondary)
         }
         if let e = summaryError { Text(e).font(.caption).foregroundStyle(.orange) }
+        if page.loadSeconds != nil {
+            Button { expanded = true } label: { Label("See the full AllTrails page", systemImage: "doc.richtext") }
+                .font(.subheadline)
+                .accessibilityIdentifier("expandReviews")
+        }
     }
 
-    /// Reads the open page once, on this tap only. The rating comes from the page text where it can;
-    /// the model writes the summary. Nothing is fetched for other trails and the page text isn't kept.
-    private func summarize(_ source: ReviewSource) async {
-        guard let key = KeyStore.load() else { return }
+    /// Sends this one page's text to the model once; the rating and count shown are only ever the ones
+    /// read from the page itself. Nothing is fetched for other trails and the page text isn't kept.
+    private func summarize(text: String, pageSeconds: Double) async {
+        guard let key = KeyStore.load(), !text.isEmpty else { return }
         summarizing = true; summaryError = nil
         defer { summarizing = false }
-        let text = await page.pageText()
         let model = summaryModel.isEmpty ? OpenRouter.defaultModel : summaryModel
-        var r = await OpenRouter.summarize(model: model, key: key, trail: trail.name, page: text)
-        if let e = r.error, e.lowercased().contains("not a valid model") || e.lowercased().contains("no endpoints"),
-           let other = (try? await OpenRouter.freeModels())?.first?.id {
-            r = await OpenRouter.summarize(model: other, key: key, trail: trail.name, page: text)   // the model was retired
-        }
+        let r = await OpenRouter.summarize(model: model, key: key, trail: trail.name, page: text)
         if let e = r.error { summaryError = e; return }
-        // the rating and count shown are only ever the ones read from the page itself
         let fromPage = RatingReader.read(text)
         let words = NameMatch.words(trail.name)
         let mismatch = !words.isEmpty && words.isDisjoint(with: NameMatch.words(String(text.prefix(4000))))
-        let s = SavedSummary(source: source.rawValue, rating: fromPage?.rating, count: fromPage?.count,
-                             summary: r.summary, url: page.web.url?.absoluteString ?? source.url(for: trail).absoluteString,
+        let s = SavedSummary(source: ReviewSource.alltrails.rawValue, rating: fromPage?.rating, count: fromPage?.count,
+                             summary: r.summary, url: page.web.url?.absoluteString ?? "",
                              read: Date(), mismatch: mismatch, basis: r.basis)
         SummaryStore.save(s, trail)
         summary = s
+        onRated()
+        if let secs = r.seconds { timing = String(format: "Page read in %.1f s, summary in %.1f s", pageSeconds, secs) }
     }
 
     private func start() {
-        guard let source else { return }
+        guard !started else { return }
         started = true
-        page.load(source, for: trail)
+        page.load(.alltrails, for: trail)
+    }
+}
+
+/// Whether the phone is in Low Data Mode (then reviews wait for a tap).
+final class NetState {
+    static let shared = NetState()
+    private let monitor = NWPathMonitor()
+    private(set) var constrained = false
+    private init() {
+        monitor.pathUpdateHandler = { [weak self] p in self?.constrained = p.isConstrained }
+        monitor.start(queue: DispatchQueue(label: "netstate"))
     }
 }
 
@@ -583,7 +604,7 @@ struct WriteReviewView: View {
 struct CompareReviewsView: View {
     var trail: Trail
     @StateObject private var page = PageHandle()
-    @State private var source = ReviewSource.google
+    private let source = ReviewSource.alltrails
     @State private var models: [OpenRouter.ModelInfo] = []
     @State private var chosen: Set<String> = []
     @State private var modelError: String?
@@ -597,11 +618,8 @@ struct CompareReviewsView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                Text("Test only: opens this trail's page, then, when you tap Run, sends the page's text to the free models you pick through OpenRouter. Their providers receive that text. Nothing runs by itself, and full reviews aren't saved.")
+                Text("Times free models on \(trail.name)'s AllTrails page, with thinking off where a model allows it. When you tap Run, the page's text goes to the models you pick through OpenRouter. Nothing runs by itself, and full reviews aren't saved.")
                     .font(.caption).foregroundStyle(.secondary)
-                Picker("Page", selection: $source) { ForEach(ReviewSource.allCases) { Text($0.rawValue).tag($0) } }
-                    .pickerStyle(.segmented)
-                    .onChange(of: source) { _, s in page.load(s, for: trail); results = []; fromPage = nil; ran = false }
 
                 Text("A · The page itself").font(.headline)
                 if let nf = page.notFound { Text(nf).font(.subheadline).foregroundStyle(.orange).accessibilityIdentifier("allTrailsNotFound") }
@@ -714,7 +732,9 @@ struct CompareReviewsView: View {
 // MARK: - settings
 
 struct SettingsView: View {
+    @EnvironmentObject var store: DataStore
     @AppStorage("reviewLoading") private var loadingMode = ReviewLoading.automatic.rawValue
+    @AppStorage("recapSatellite") private var recapSatellite = true
     @AppStorage("downloadExtras") private var downloadExtras = true
     @State private var keyField = ""
     @State private var masked = KeyStore.masked
@@ -730,7 +750,13 @@ struct SettingsView: View {
                 Picker("Load reviews", selection: $loadingMode) {
                     ForEach(ReviewLoading.allCases) { Text($0.rawValue).tag($0.rawValue) }
                 }
-            } footer: { Text("Automatic loads the page when the Reviews section comes into view on a trail page.") }
+            } footer: { Text("Automatic reads a trail's AllTrails page when you open the trail, except in Low Data Mode. Loops and routes the app made have no AllTrails page and aren't looked up.") }
+            Section {
+                Picker("Recap map", selection: $recapSatellite) {
+                    Text("Satellite").tag(true)
+                    Text("Switchback map").tag(false)
+                }
+            } footer: { Text("The map a hike's recap plays on. Satellite needs internet; without it the recap uses the Switchback map.") }
             Section {
                 if let m = masked {
                     HStack {
@@ -747,6 +773,10 @@ struct SettingsView: View {
                         guard !k.isEmpty else { return }
                         KeyStore.save(k); keyField = ""; masked = KeyStore.masked
                     }
+                }
+                if masked != nil, let t = store.recentTrails.first(where: { !$0.isCombo && !$0.isCustom && !$0.isVia }) {
+                    NavigationLink { CompareReviewsView(trail: t) } label: { Label("Time free summary models", systemImage: "stopwatch") }
+                        .accessibilityIdentifier("compareReviews")
                 }
             } header: { Text("OpenRouter") } footer: {
                 Text("Kept only in this phone's Keychain and used only for review summaries you ask for.")
@@ -775,6 +805,18 @@ struct SettingsView: View {
 
 /// Picks an AllTrails trail page from search result links (DuckDuckGo wraps them as /l/?uddg=...).
 enum AllTrailsMatch {
+    private static func key(_ t: Trail) -> String { "alltrailsURL-\(t.id)" }
+    /// The trail's AllTrails page, once found, so later visits skip the web search.
+    static func savedURL(_ t: Trail) -> URL? {
+        UserDefaults.standard.string(forKey: key(t)).flatMap(URL.init(string:)).flatMap { $0.host?.hasSuffix("alltrails.com") == true ? $0 : nil }
+    }
+    static func save(_ u: URL, for t: Trail) { UserDefaults.standard.set(u.absoluteString, forKey: key(t)) }
+    /// No AllTrails page was found: don't search again for two weeks.
+    static func markMissing(_ t: Trail) { UserDefaults.standard.set(Date(), forKey: "alltrailsMissing-\(t.id)") }
+    static func knownMissing(_ t: Trail) -> Bool {
+        (UserDefaults.standard.object(forKey: "alltrailsMissing-\(t.id)") as? Date).map { Date().timeIntervalSince($0) < 14 * 86_400 } ?? false
+    }
+
     static func best(_ hrefs: [String], trail: Trail) -> URL? {
         let want = words(trail.name)
         for h in hrefs {
