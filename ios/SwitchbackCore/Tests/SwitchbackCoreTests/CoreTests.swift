@@ -506,3 +506,26 @@ final class AltitudeSmootherTests: XCTestCase {
         XCTAssertEqual(a.text(now: t0 + 3), "4,523 ft")
     }
 }
+
+final class AllTrailsFiguresTests: XCTestCase {
+    func testImperialPage() throws {
+        let f = try XCTUnwrap(AllTrailsFigures.read("Cathedral Rock Trail Moderate • 4.8(12,345) Length 1.2 mi Elevation gain 741 ft Route type Out & back Est. 1h 4m"))
+        XCTAssertEqual(f.difficulty, "Moderate")
+        XCTAssertEqual(f.miles ?? 0, 1.2, accuracy: 0.001)
+        XCTAssertEqual(f.gainFeet ?? 0, 741, accuracy: 0.1)
+        XCTAssertEqual(f.routeType, "Out & back")
+        XCTAssertEqual(f.time, "1h 4m")
+        XCTAssertEqual(f.line, "Moderate · 1.2 mi · 741 ft gain · 1h 4m · Out & back")
+    }
+    func testMetricPageAndRange() throws {
+        let f = try XCTUnwrap(AllTrailsFigures.read("Difficulty: Hard Length 6.4 km Elevation gain 1,293 m Route type Loop Estimated time 2–2.5 hr"))
+        XCTAssertEqual(f.difficulty, "Hard")
+        XCTAssertEqual(f.miles ?? 0, 3.977, accuracy: 0.01)
+        XCTAssertEqual(f.gainFeet ?? 0, 4242, accuracy: 1)
+        XCTAssertEqual(f.routeType, "Loop")
+        XCTAssertEqual(f.time, "2–2.5 hr")
+    }
+    func testNothingReadableIsNil() {
+        XCTAssertNil(AllTrailsFigures.read("A lovely hike with great views. Moderate effort."))
+    }
+}

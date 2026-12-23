@@ -320,6 +320,17 @@ struct SavedSummary: Codable, Hashable {
     var basis: String? = nil
 }
 
+/// AllTrails' own figures for one trail, kept on the phone (read from the same page as the reviews).
+enum FiguresStore {
+    static func key(_ trail: Trail) -> String { "alltrailsFigures-\(trail.id)" }
+    static func load(_ trail: Trail) -> AllTrailsFigures? {
+        UserDefaults.standard.data(forKey: key(trail)).flatMap { try? JSONDecoder().decode(AllTrailsFigures.self, from: $0) }
+    }
+    static func save(_ f: AllTrailsFigures, _ trail: Trail) {
+        UserDefaults.standard.set(try? JSONEncoder().encode(f), forKey: key(trail))
+    }
+}
+
 enum SummaryStore {
     static func key(_ trail: Trail, _ source: String) -> String { "summary-\(trail.id)-\(source)" }
     static func load(_ trail: Trail, _ source: String) -> SavedSummary? {
@@ -345,6 +356,7 @@ struct ReviewsSection: View {
     @State private var summaryError: String?
     @State private var pageRating: PageRating?
     @State private var timing: String?
+    @State private var figures: AllTrailsFigures?
     /// AllTrails has no page for this trail (looked up within two weeks): only her own reviews show.
     private var missing: Bool { page.notFound != nil || (summary == nil && AllTrailsMatch.knownMissing(trail)) }
 
@@ -369,6 +381,7 @@ struct ReviewsSection: View {
                     ReviewCard(source: "AllTrails", rating: pr.rating, count: pr.count,
                                summary: summarizing ? "Writing a short summary…" : "")
                 }
+                if let f = figures { figuresRow(f) }
                 if started {
                     if page.loading && summary == nil {
                         HStack { ProgressView(); Text("Reading AllTrails…").foregroundStyle(.secondary) }.font(.subheadline)
@@ -384,7 +397,10 @@ struct ReviewsSection: View {
             }
         }
         .id("reviews")
-        .onAppear { summary = SummaryStore.load(trail, ReviewSource.alltrails.rawValue) }
+        .onAppear {
+            summary = SummaryStore.load(trail, ReviewSource.alltrails.rawValue)
+            figures = FiguresStore.load(trail)
+        }
         .task {
             // starts with the page, after the photo and map have begun; one page, for this trail only
             guard loadingMode == ReviewLoading.automatic.rawValue, !started, !AllTrailsMatch.knownMissing(trail) else { return }
@@ -406,6 +422,14 @@ struct ReviewsSection: View {
                     }
                 }
                 pageRating = RatingReader.read(text)
+                // AllTrails' own figures from the same page, by fixed rules; only when its length agrees with ours
+                // (within 40%), so they never come from another trail's page
+                if page.notFound == nil, let f = AllTrailsFigures.read(text) {
+                    let ours = trail.lengthM / 1609.344
+                    if f.miles.map({ abs($0 - ours) <= 0.4 * ours }) ?? true {
+                        FiguresStore.save(f, trail); figures = f
+                    }
+                }
                 timing = String(format: "Page read in %.1f s", secs)
                 if pageRating != nil, summary == nil { onRated() }
                 if page.notFound == nil, KeyStore.load() != nil, !summarizing,
@@ -444,6 +468,19 @@ struct ReviewsSection: View {
             .font(.caption)
         }
         .accessibilityIdentifier("summaryCard")
+    }
+
+    /// One compact row of AllTrails' own figures, labelled as theirs; ours stay the main numbers at the top.
+    private func figuresRow(_ f: AllTrailsFigures) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("AllTrails lists").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            Text(f.line).font(.subheadline).monospacedDigit()
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 10))
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("allTrailsFigures")
     }
 
     @ViewBuilder private func summarizeButton() -> some View {

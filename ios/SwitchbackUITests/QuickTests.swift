@@ -135,3 +135,48 @@ final class ExploreMapSteadyTests: XCTestCase {
         }
     }
 }
+
+/// Trail page: up/down swipes on the map and the elevation chart scroll the page; a sideways drag on the chart
+/// doesn't; a tap on the chart shows a spot in the readout.
+final class TrailPageScrollTests: XCTestCase {
+    func testSwipesScrollAndChartReadout() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-UITest"]
+        app.launch()
+        let search = app.textFields["searchField"]
+        XCTAssertTrue(search.waitForExistence(timeout: 30))
+        search.tap(); search.typeText("Soldier Pass")
+        let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Soldier Pass Trail,'")).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 30)); row.tap()
+        let map = app.otherElements["trailPageMap"]
+        let chart = app.otherElements["elevationChartScrub"]
+        for _ in 0..<6 where !(chart.exists && chart.isHittable) { app.swipeUp(velocity: .slow) }
+        XCTAssertTrue(chart.exists, "no elevation chart")
+        // a swipe up that starts on the chart scrolls the page
+        let y0 = chart.frame.minY
+        chart.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6))
+            .press(forDuration: 0.05, thenDragTo: chart.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: -0.8)), withVelocity: .fast, thenHoldForDuration: 0)
+        sleep(1)
+        XCTAssertLessThan(chart.frame.minY, y0 - 20, "swiping up on the chart didn't scroll the page")
+        app.swipeDown(velocity: .slow); sleep(1)
+        // a sideways drag on the chart doesn't scroll the page
+        let y1 = chart.frame.minY
+        chart.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5))
+            .press(forDuration: 0.05, thenDragTo: chart.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.52)), withVelocity: .slow, thenHoldForDuration: 0)
+        sleep(1)
+        XCTAssertEqual(chart.frame.minY, y1, accuracy: 4, "a sideways drag on the chart scrolled the page")
+        // a tap on the chart shows a spot in the readout
+        chart.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        let readout = app.staticTexts["scrubReadout"]
+        XCTAssertTrue(readout.waitForExistence(timeout: 3))
+        XCTAssertTrue(readout.label.contains("grade"), "tapping the chart didn't show a spot: \(readout.label)")
+        // a swipe up that starts on the map scrolls the page
+        app.swipeDown(velocity: .slow); app.swipeDown(velocity: .slow); sleep(1)
+        XCTAssertTrue(map.exists)
+        let m0 = map.frame.minY
+        map.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8))
+            .press(forDuration: 0.05, thenDragTo: map.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1)), withVelocity: .fast, thenHoldForDuration: 0)
+        sleep(1)
+        XCTAssertLessThan(map.frame.minY, m0 - 20, "swiping up on the map didn't scroll the page")
+    }
+}
