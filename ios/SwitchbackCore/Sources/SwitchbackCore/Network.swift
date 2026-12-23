@@ -760,8 +760,9 @@ public struct Place: Codable, Hashable, Sendable, Identifiable {
     /// mapped under two names ("Sugarloaf", "Sugar Loaf Summit").
     public var coreName: String {
         let skip: Set<String> = ["the", "summit", "mountain", "mount", "mt", "peak", "point", "butte", "hill"]
-        return name.lowercased().map { $0.isLetter || $0.isNumber ? $0 : " " }.split(separator: " ")
-            .map(String.init).filter { !skip.contains($0) }.joined()
+        let cleaned: [Character] = name.lowercased().map { (ch: Character) -> Character in ch.isLetter || ch.isNumber ? ch : " " }
+        let words: [String] = String(cleaned).split(separator: " ").map { String($0) }
+        return words.filter { !skip.contains($0) }.joined()
     }
 }
 
