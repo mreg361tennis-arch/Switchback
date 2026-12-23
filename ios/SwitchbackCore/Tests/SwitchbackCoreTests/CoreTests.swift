@@ -417,7 +417,7 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(line.count, 4)
         XCTAssertEqual(Geo.length(line), Geo.distance(LonLat(0, 0), LonLat(0.004, 0)), accuracy: 1)
         let t = try XCTUnwrap(TrailSplits.trail(hit: hits[0], line: line, ascent: 100))
-        XCTAssertEqual(t.routeType, .outAndBack)
+        XCTAssertEqual(t.routeType, RouteType.outAndBack)
         XCTAssertEqual(t.gainM, 200)
         XCTAssertEqual(t.external, "trailsplits")
     }
@@ -569,16 +569,20 @@ extension CoreTests {
 
     func testGPXOutAndBackImport() {
         let out = (0...200).map { P(Double($0) * 10, 0) }                    // 2 km out
-        let outEle = (0...200).map { 1000 + Double($0) * 1.0 + ($0 % 2 == 0 ? 1.5 : -1.5) }   // 200 m up, with noise
-        let pts = out + out.reversed().dropFirst()
-        let eles = outEle + outEle.reversed().dropFirst()
+        var outEle: [Double] = []
+        for i in 0...200 {   // 200 m up, with ±1.5 m noise
+            let noise: Double = i % 2 == 0 ? 1.5 : -1.5
+            outEle.append(1000.0 + Double(i) + noise)
+        }
+        let pts: [LonLat] = out + Array(out.reversed().dropFirst())
+        let eles: [Double] = outEle + Array(outEle.reversed().dropFirst())
         guard let f = GPXFile.parse(makeGPX(points: pts, eles: eles)) else { return XCTFail("not parsed") }
         XCTAssertEqual(f.name, "Test Peak via Test Trail")
         XCTAssertTrue(f.fromAllTrails)
         XCTAssertFalse(f.isRouteOnly)
         XCTAssertEqual(f.points.count, 401)
         guard let t = GPXImport.makeTrail(f, id: "import-x") else { return XCTFail("no trail") }
-        XCTAssertEqual(t.routeType, .outAndBack)
+        XCTAssertEqual(t.routeType, RouteType.outAndBack)
         XCTAssertEqual(t.oneWayM, 2000, accuracy: 30)
         XCTAssertEqual(t.lengthM, 4000, accuracy: 60)
         // 200 m up and 200 m back down; the ±1.5 m noise mustn't add climb
