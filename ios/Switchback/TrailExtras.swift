@@ -130,7 +130,10 @@ final class TrailExtras: ObservableObject {
             rows.append((CommonsPhoto(title: title, file: "", author: val("Artist").isEmpty ? "Unknown" : val("Artist"),
                                       license: val("LicenseShortName"), page: page, nameMatch: match), thumb))
         }
-        rows.sort { ($0.0.nameMatch ? 0 : 1, $0.0.title) < ($1.0.nameMatch ? 0 : 1, $1.0.title) }
+        rows.sort { a, b in
+            if a.0.nameMatch != b.0.nameMatch { return a.0.nameMatch }
+            return a.0.title < b.0.title
+        }
         var out: [CommonsPhoto] = []
         let dir = Self.folder(trail.id)
         for (i, (p, url)) in rows.prefix(10).enumerated() {

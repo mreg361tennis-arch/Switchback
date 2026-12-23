@@ -184,9 +184,17 @@ final class DataStore: ObservableObject {
         for b in bundles { ts += b.trails; ps += b.parks; tileStats = b.tiles ?? tileStats }
         regionInfos = bundles.map(\.region)
         bundleTrails = ts
-        places = bundles.flatMap { $0.places ?? [] } + bundles.flatMap { b in
-            b.trailheads.compactMap { th in th.name.map { Place(name: $0, kind: "trailhead", coord: th.coord) } }
-        }.filter { th in !(bundles.flatMap { $0.places ?? [] }).contains { $0.name == th.name && $0.kind == "trailhead" } }
+        let named: [Place] = bundles.flatMap { (b: RegionBundle) -> [Place] in b.places ?? [] }
+        var heads: [Place] = []
+        for b in bundles {
+            for th in b.trailheads {
+                guard let n = th.name else { continue }
+                if !named.contains(where: { $0.name == n && $0.kind == "trailhead" }) {
+                    heads.append(Place(name: n, kind: "trailhead", coord: th.coord))
+                }
+            }
+        }
+        places = named + heads
         if let net = bundles.first(where: { $0.network != nil })?.network {
             routeBuilder = RouteBuilder(network: net, trails: ts)
         }

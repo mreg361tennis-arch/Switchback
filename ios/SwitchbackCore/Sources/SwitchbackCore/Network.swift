@@ -159,6 +159,7 @@ public struct NetPoint: Hashable, Sendable {
     public var edge: Int
     public var along: Double     // along the stretch's line
     public var point: LonLat
+    public init(edge: Int, along: Double, point: LonLat) { self.edge = edge; self.along = along; self.point = point }
 }
 
 public struct WayBack: Sendable, Identifiable {
