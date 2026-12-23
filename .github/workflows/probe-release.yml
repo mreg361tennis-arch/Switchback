@@ -19,7 +19,8 @@ jobs:
           mkdir -p /tmp/p && cd /tmp/p
           head -c 6000000 /dev/urandom > area-test-6mb.bin
           head -c 200000 /dev/urandom > area-test-200kb.bin
-          gh release view data-test >/dev/null 2>&1 || gh release create data-test --prerelease --title "Area data test" --notes "Test files for loading trail data by area. Safe to delete."
+          export GH_REPO=${{ github.repository }}
+          gh release view data-test >/dev/null 2>&1 || gh release create data-test --target main --prerelease --title "Area data test" --notes "Test files for loading trail data by area. Safe to delete."
           gh release upload data-test area-test-6mb.bin area-test-200kb.bin --clobber
       - name: Fetch them the way the phone would (no sign-in)
         run: |
