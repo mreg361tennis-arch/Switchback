@@ -41,6 +41,6 @@ jobs:
               --notes "The build that was on app-latest before $(date -u +%Y-%m-%d), kept so it can be reinstalled." || true
           fi
           gh release delete app-latest -y --cleanup-tag 2>/dev/null || true
-          gh release create app-latest $FILES --target "$SHA" --title "Switchback $V (latest build)" \
+          gh release create app-latest $FILES --title "Switchback $V (latest build)" \
             --notes "Unsigned build of ${SHA::7} (version $V), $(date -u +%Y-%m-%d). Sign and install Switchback.ipa with Feather. If the Lock Screen widget stops it installing, use Switchback-no-widget.ipa." --latest
           gh release view app-latest --json name,assets --jq '.name, (.assets[] | .name + " " + (.size|tostring))'
