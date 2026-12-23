@@ -17,7 +17,9 @@ struct RecommendedTown: Codable {
 @MainActor
 final class RecommendStore: ObservableObject {
     static let shared = RecommendStore()
-    @Published private(set) var towns: [String: RecommendedTown] = [:]
+    /// Read while lists are drawn, so not published; `version` tells views a lookup finished.
+    private var towns: [String: RecommendedTown] = [:]
+    @Published private(set) var version = 0
     @Published private(set) var loading: String?
     @Published private(set) var note: String?
 
@@ -69,8 +71,10 @@ final class RecommendStore: ObservableObject {
             let text = page.2
             for t in trails where RecommendStore.named(t, in: text) { hits[t.id, default: []].append(si) }
         }
-        let r = RecommendedTown(town: town, fetched: Date(), sources: pages.map { .init(title: $0.1, url: links[$0.0].1.absoluteString) }, hits: hits)
+        let sources: [RecommendedTown.Source] = pages.map { RecommendedTown.Source(title: $0.1, url: links[$0.0].1.absoluteString) }
+        let r = RecommendedTown(town: town, fetched: Date(), sources: sources, hits: hits)
         towns[town] = r
+        version += 1
         try? JSONEncoder().encode(r).write(to: file(town), options: .atomic)
         note = summary(r) + String(format: " (%.0f s)", Date().timeIntervalSince(started))
     }

@@ -98,6 +98,7 @@ struct ExploreView: View {
         case .mostGain: return inView.sorted { $0.gainM > $1.gainM }
         case .scenic: return inView.sorted { ($0.scenic?.score ?? 0) > ($1.scenic?.score ?? 0) }
         case .recommended:
+            _ = recommend.version
             // lists first (fewer than 3 lists found: by scenery alone), then scenery
             return inView.sorted { a, b in
                 let la = recommend.lists(for: a)?.count ?? 0, lb = recommend.lists(for: b)?.count ?? 0
