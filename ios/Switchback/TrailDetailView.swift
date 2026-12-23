@@ -30,23 +30,31 @@ struct TrailDetailView: View {
                 VStack(alignment: .leading, spacing: 0) {
                     PhotoHero(extras: extras, trail: trail) { withAnimation { reader.scrollTo("trailMap", anchor: .top) } }
                     VStack(alignment: .leading, spacing: 16) {
-                        header(trail)
-                        statRow(trail)
-                        description(trail)
-                        details(trail)
-                        mapSection(trail).id("trailMap")
-                        actions(trail)
-                        LandmarksSection(trail: trail)
-                        GettingThereSection(trail: trail)
-                        ParkAlertsSection(extras: extras, park: trail.parkId.flatMap { store.park($0) })
-                        BusynessSection(trail: trail, extras: extras)
-                        AboutSection(extras: extras)
-                        if !trail.isCustom && !trail.isCombo { ReviewsSection(trail: trail) } else { loopReviews(trail) }
-                        if trail.isCustom {
-                            Button(role: .destructive) { confirmDelete = true } label: { Label("Delete this route", systemImage: "trash") }
+                        Group {
+                            header(trail)
+                            statRow(trail)
+                            description(trail)
+                            details(trail)
                         }
-                        Text("Trail line from \(sourceName). Stats computed from USGS elevation data.")
-                            .font(.caption).foregroundStyle(.secondary)
+                        Group {
+                            mapSection(trail).id("trailMap")
+                            actions(trail)
+                        }
+                        Group {
+                            LandmarksSection(trail: trail)
+                            GettingThereSection(trail: trail)
+                            ParkAlertsSection(extras: extras, park: trail.parkId.flatMap { store.park($0) })
+                            BusynessSection(trail: trail, extras: extras)
+                            AboutSection(extras: extras)
+                        }
+                        Group {
+                            if !trail.isCustom && !trail.isCombo { ReviewsSection(trail: trail) } else { loopReviews(trail) }
+                            if trail.isCustom {
+                                Button(role: .destructive) { confirmDelete = true } label: { Label("Delete this route", systemImage: "trash") }
+                            }
+                            Text("Trail line from \(sourceName). Stats computed from USGS elevation data.")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
                     }
                     .padding()
                 }
