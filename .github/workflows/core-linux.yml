@@ -14,4 +14,9 @@ jobs:
       - uses: actions/checkout@v4
       - name: Core unit tests
         working-directory: ios/SwitchbackCore
-        run: swift test 2>&1 | grep -E "error:|warning: unre|Test Case .*failed|Executed|XCTAssert|SPEED" | head -80; swift test >/dev/null 2>&1
+        run: |
+          set +e
+          swift test > /tmp/out.txt 2>&1
+          code=$?
+          grep -E "error:|Test Case .*failed|Executed|XCTAssert|SPEED" /tmp/out.txt | head -80
+          exit $code
