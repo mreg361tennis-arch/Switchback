@@ -740,6 +740,11 @@ public struct Place: Codable, Hashable, Sendable, Identifiable {
     public var kind: String
     public var coord: LonLat
     public var near: String? = nil
+    /// Where to drive for a trailhead: its car park, or the trailhead itself when it is on a road.
+    public var driveTo: LonLat? = nil
+    /// false: no road or car park near this trailhead (never offered as a place to drive to or start from);
+    /// nil: not known (older data).
+    public var drivable: Bool? = nil
     public var id: String { "\(kind)-\(name)-\(Int(coord.lon * 1e5))-\(Int(coord.lat * 1e5))" }
     public init(name: String, kind: String, coord: LonLat, near: String? = nil) {
         self.name = name; self.kind = kind; self.coord = coord; self.near = near
@@ -750,11 +755,23 @@ public struct Place: Codable, Hashable, Sendable, Identifiable {
         kind = try c.decode(String.self)
         coord = LonLat(try c.decode(Double.self), try c.decode(Double.self))
         if !c.isAtEnd, let n = try? c.decode(String.self), !n.isEmpty { near = n }
+        if !c.isAtEnd, let d = try? c.decode([Double].self) {
+            drivable = d.count == 2
+            if d.count == 2 { driveTo = LonLat(d[0], d[1]) }
+        }
     }
     public func encode(to encoder: Encoder) throws {
         var c = encoder.unkeyedContainer()
         try c.encode(name); try c.encode(kind); try c.encode(coord.lon); try c.encode(coord.lat)
-        if let near { try c.encode(near) }
+        if near != nil || drivable != nil { try c.encode(near ?? "") }
+        if let drivable { try c.encode(drivable ? [driveTo?.lon ?? coord.lon, driveTo?.lat ?? coord.lat] : [Double]()) }
+    }
+
+    /// Swapping From and To. nil stands for My location: it becomes the destination when there is a fix.
+    public static func swapped(from: Place?, to: Place?, here: LonLat?) -> (from: Place?, to: Place?) {
+        let newFrom: Place? = (to?.kind == "me") ? nil : to
+        let newTo: Place? = from ?? here.map { Place(name: "My location", kind: "me", coord: $0) }
+        return (newFrom, newTo)
     }
     public var kindLabel: String { LandmarkKind.label(kind) }
     public var symbol: String { LandmarkKind.symbol(kind) }
@@ -781,6 +798,37 @@ extension Search {
 
 /// One way to walk from one point to another.
 public struct DirectionOption: Sendable, Identifiable {
+    /// For a loop: metres walked twice (the stem from the start and the spur to the destination).
+    public var shared: Double? = nil
+
+    /// A way back makes a real loop when, leaving out the spur it starts on and the stem it ends on (stretches
+    /// the way out also used), what's left is at least 500 m and less than 30% shared. Returns the shared
+    /// length and the loop's total, or nil.
+    public static func loopCheck(out: [RoutePiece], back: [RoutePiece]) -> (shared: Double, total: Double)? {
+        let used = Set(out.map(\.edge))
+        var lo = 0, hi = back.count
+        while lo < hi, used.contains(back[lo].edge) { lo += 1 }          // spur from the destination
+        while hi > lo, used.contains(back[hi - 1].edge) { hi -= 1 }      // stem back to the start
+        let middle = back[lo..<hi]
+        let midLen = middle.reduce(0) { $0 + $1.length }
+        let midShared = middle.filter { used.contains($0.edge) }.reduce(0) { $0 + $1.length }
+        guard midLen >= 500, midShared < 0.3 * midLen else { return nil }
+        let shared = back.filter { used.contains($0.edge) }.reduce(0) { $0 + $1.length }
+        let total = out.reduce(0) { $0 + $1.length } + back.reduce(0) { $0 + $1.length }
+        return (shared, total)
+    }
+
+    /// Two walks that share at least 90% of each one's length (ends of stretches can differ a little).
+    public static func nearlySame(_ a: [RoutePiece], _ b: [RoutePiece]) -> Bool {
+        let la = a.reduce(0) { $0 + $1.length }, lb = b.reduce(0) { $0 + $1.length }
+        guard la > 0, lb > 0 else { return la == lb }
+        var byEdgeA: [Int: Double] = [:], byEdgeB: [Int: Double] = [:]
+        for p in a { byEdgeA[p.edge, default: 0] += p.length }
+        for p in b { byEdgeB[p.edge, default: 0] += p.length }
+        let shared = byEdgeA.reduce(0.0) { acc, kv in acc + min(kv.value, byEdgeB[kv.key] ?? 0) }
+        return shared >= 0.9 * la && shared >= 0.9 * lb
+    }
+
     public var id: String
     public var label: String          // "Most direct", "Easier", "Loop", "More views"
     public var pieces: [RoutePiece]
@@ -812,8 +860,8 @@ extension RouteBuilder {
         var out: [DirectionOption] = []
         func add(_ label: String, _ pieces: [RoutePiece]) {
             guard !pieces.isEmpty else { return }
-            let edges = Set(pieces.map(\.edge))
-            if out.contains(where: { Set($0.pieces.map(\.edge)) == edges }) { return }
+            // an alternative that is nearly the same walk as one already listed isn't an alternative
+            if out.contains(where: { DirectionOption.nearlySame($0.pieces, pieces) }) { return }
             let name = (namesInOrder(pieces).map(TrailDescription.short)).joined(separator: " to ")
             guard let t = makeTrail(pieces, name: name.isEmpty ? "Route" : name, id: "dir-\(label.lowercased().replacingOccurrences(of: " ", with: "-"))-\(out.count)") else { return }
             out.append(DirectionOption(id: "\(label)-\(out.count)", label: label, pieces: pieces, trail: t, names: namesInOrder(pieces)))
@@ -845,12 +893,21 @@ extension RouteBuilder {
                 if len <= directLen * 1.8 { add("More views", scenic) }
             }
         }
-        // Loop: out the direct way, back a different way
+        // Loop: out the direct way, back a different way. Several ways back are tried, from a light to a heavy
+        // penalty on stretches already walked, and the shortest real loop is kept: a shared stem at the start
+        // and a spur to the destination are fine; the rest of the way back has to be mostly new.
         let used = Set(direct.map(\.edge))
-        if let back = path(from: b, to: a, extra: { used.contains($0) ? 6 : 1 }) {
-            let overlap = back.filter { used.contains($0.edge) }.reduce(0) { $0 + $1.length }
-            let len = back.reduce(0) { $0 + $1.length }
-            if overlap < 0.5 * len && len <= directLen * 2.5 { add("Loop", direct + back) }
+        var best: (pieces: [RoutePiece], shared: Double, total: Double)?
+        for w in [1.5, 2.5, 4.0, 6.0, 10.0] {
+            guard let back = path(from: b, to: a, extra: { used.contains($0) ? w : 1 }) else { continue }
+            if let l = DirectionOption.loopCheck(out: direct, back: back), l.total <= 2 * directLen * 2.0,
+               l.total < (best?.total ?? .infinity) {
+                best = (direct + back, l.shared, l.total)
+            }
+        }
+        if let best {
+            add("Loop", best.pieces)
+            if let i = out.indices.last, out[i].label == "Loop" { out[i].shared = best.shared }
         }
         return Array(out.prefix(4))
     }

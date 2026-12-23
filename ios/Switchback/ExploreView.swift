@@ -336,7 +336,7 @@ struct ExploreView: View {
                     app.pendingNavigationTrail = t
                     app.tab = .navigate
                 } label: {
-                    Label("Start", systemImage: "location.north.line.fill").font(.headline).frame(maxWidth: .infinity).frame(height: 44)
+                    Label("Start", systemImage: "figure.hiking").font(.headline).frame(maxWidth: .infinity).frame(height: 44)
                         .background(Color.brand, in: Capsule()).foregroundStyle(.white)
                 }
                 .buttonStyle(.plain)

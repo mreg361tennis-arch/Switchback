@@ -162,7 +162,7 @@ struct DirectionsView: View {
                         app.pendingNavigationTrail = t
                         app.tab = .navigate
                         dismiss()
-                    } label: { Label("Start", systemImage: "location.north.line.fill") }
+                    } label: { Label("Start", systemImage: "figure.hiking") }
                         .buttonStyle(.borderedProminent)
                     Button { openDrive(to: t.start) } label: { Label("Drive there", systemImage: "car.fill") }
                         .buttonStyle(.bordered)
@@ -198,7 +198,7 @@ struct DirectionsView: View {
                         app.pendingNavigationTrail = o.trail
                         app.tab = .navigate
                         dismiss()
-                    } label: { Label("Start", systemImage: "location.north.line.fill") }
+                    } label: { Label("Start", systemImage: "figure.hiking") }
                         .buttonStyle(.borderedProminent)
                         .accessibilityIdentifier("directionsStart")
                     Button {

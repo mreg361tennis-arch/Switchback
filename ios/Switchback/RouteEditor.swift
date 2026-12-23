@@ -254,6 +254,9 @@ struct DrawMap: UIViewRepresentable {
     var route: [LonLat]
     var taps: [LonLat]
     var bounds: [Double]?
+    /// Directions: the destination, drawn as a named pin (the start is the small dot in `taps`).
+    var endPin: LonLat? = nil
+    var endName: String? = nil
     var onTap: (LonLat) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -286,7 +289,8 @@ struct DrawMap: UIViewRepresentable {
         private var loaded = false
         private var fitted = false
         private var shownKey = ""
-        private var shownTaps = -1
+        private var shownTaps = ""
+        private var shownEnd = ""
 
         init(_ p: DrawMap) { parent = p }
 
@@ -327,8 +331,24 @@ struct DrawMap: UIViewRepresentable {
             dots.circleStrokeColor = NSExpression(forConstantValue: MapColors.walked)
             dots.circleStrokeWidth = NSExpression(forConstantValue: 3)
             style.addLayer(dots)
+            let end = MLNShapeSource(identifier: "draw-end", shape: nil, options: nil)
+            style.addSource(end)
+            style.setImage(pinImage(), forName: "draw-pin")
+            let pin = MLNSymbolStyleLayer(identifier: "draw-end-pin", source: end)
+            pin.iconImageName = NSExpression(forConstantValue: "draw-pin")
+            pin.iconAnchor = NSExpression(forConstantValue: "bottom")
+            pin.iconAllowsOverlap = NSExpression(forConstantValue: true)
+            pin.text = NSExpression(forKeyPath: "name")
+            pin.textFontNames = NSExpression(forConstantValue: ["Noto Sans Bold"])
+            pin.textFontSize = NSExpression(forConstantValue: 12)
+            pin.textAnchor = NSExpression(forConstantValue: "top")
+            pin.textOffset = NSExpression(forConstantValue: NSValue(cgVector: CGVector(dx: 0, dy: 0.3)))
+            pin.textHaloColor = NSExpression(forConstantValue: UIColor.white)
+            pin.textHaloWidth = NSExpression(forConstantValue: 1.5)
+            pin.textOptional = NSExpression(forConstantValue: true)
+            style.addLayer(pin)
             loaded = true
-            shownKey = ""; shownTaps = -1
+            shownKey = ""; shownTaps = ""; shownEnd = ""
             refresh()
             fitIfNeeded()
         }
@@ -343,8 +363,20 @@ struct DrawMap: UIViewRepresentable {
                     src.shape = MLNPolylineFeature(coordinates: &c, count: UInt(c.count))
                 } else { src.shape = nil }
             }
-            if parent.taps.count != shownTaps, let src = style.source(withIdentifier: "draw-taps") as? MLNShapeSource {
-                shownTaps = parent.taps.count
+            // keyed on where the dots are, not how many, so a changed start moves its dot
+            let tapsKey = parent.taps.map { "\($0.lon),\($0.lat)" }.joined(separator: ";")
+            let endKey = parent.endPin.map { "\($0.lon),\($0.lat),\(parent.endName ?? "")" } ?? ""
+            if endKey != shownEnd, let src = style.source(withIdentifier: "draw-end") as? MLNShapeSource {
+                shownEnd = endKey
+                src.shape = parent.endPin.map { e -> MLNPointFeature in
+                    let p = MLNPointFeature()
+                    p.coordinate = CLLocationCoordinate2D(latitude: e.lat, longitude: e.lon)
+                    p.attributes = ["name": parent.endName ?? ""]
+                    return p
+                }
+            }
+            if tapsKey != shownTaps, let src = style.source(withIdentifier: "draw-taps") as? MLNShapeSource {
+                shownTaps = tapsKey
                 let feats: [MLNShape & MLNFeature] = parent.taps.map { t in
                     let p = MLNPointFeature()
                     p.coordinate = CLLocationCoordinate2D(latitude: t.lat, longitude: t.lon)
@@ -352,6 +384,12 @@ struct DrawMap: UIViewRepresentable {
                 }
                 src.shape = feats.isEmpty ? nil : MLNShapeCollectionFeature(shapes: feats)
             }
+        }
+
+        private func pinImage() -> UIImage {
+            let cfg = UIImage.SymbolConfiguration(pointSize: 30, weight: .bold)
+            return UIImage(systemName: "mappin.circle.fill", withConfiguration: cfg)?
+                .withTintColor(.systemRed, renderingMode: .alwaysOriginal) ?? UIImage()
         }
 
         private func arrowImage() -> UIImage {

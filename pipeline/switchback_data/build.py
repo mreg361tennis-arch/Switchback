@@ -14,6 +14,8 @@ import os
 import sys
 import time
 
+import shapely
+
 from . import geo as geo
 import re
 from collections import Counter
@@ -272,6 +274,24 @@ def main(argv=None):
                 dup[0] = n
             continue
         places_out.append([n, kind, round(c[0], 6), round(c[1], 6), trails_mod.nearest_city(c, od.places)])
+    # where to drive for each trailhead: its car park (300 m), or the trailhead itself on a road (50 m);
+    # [] when neither, so the app never sends anyone to drive to a trailhead in the middle of the trails
+    park_pts = [c for c in od.parking] + [c for c, _ in od.public_parking]
+    street_tree = shapely.STRtree([shapely.LineString(x) for x in od.streets if len(x) > 1]) if od.streets else None
+    undrivable = []
+    for p in places_out:
+        if p[1] != "trailhead":
+            continue
+        c = (p[2], p[3])
+        near_p = min(park_pts, key=lambda q: haversine_m(q, c), default=None)
+        if near_p is not None and haversine_m(near_p, c) <= 300:
+            p.append([round(near_p[0], 6), round(near_p[1], 6)])
+        elif street_tree is not None and len(street_tree.query(shapely.Point(c), predicate="dwithin", distance=50 / 100_000.0)):
+            p.append([p[2], p[3]])
+        else:
+            p.append([])
+            undrivable.append(p[0])
+    log(f"trailheads with no road or car park near: {len(undrivable)}: {undrivable[:20]}")
     for p in places_out:
         if "sugar" in p[0].lower() or kind_watch(p):
             log("place:", p)
