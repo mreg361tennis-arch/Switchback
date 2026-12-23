@@ -13,7 +13,7 @@ on:
     - cron: "47 9 * * 1"   # Mondays, after the Sedona data run
   push:
     branches: [next]
-    paths: [".github/workflows/areas.yml", "pipeline/areas/**"]
+    paths: [".github/workflows/areas.yml", "pipeline/areas/**", "pipeline/switchback_data/**"]
 
 permissions:
   contents: write
