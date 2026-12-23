@@ -174,13 +174,17 @@ def find(trails: List[dict], net: dict, landmarks: Sequence[Tuple[Coord, str, st
                 continue
             top = max(share, key=share.get)
             # just an existing trail from its own start: that trail already lists it
-            if share[top] >= 0.9 * one_way and any(haversine_m(tuple(s), tuple(nodes[n])) < 100 for s in trail_start.get(top, [])):
+            if share[top] >= 0.75 * one_way and any(haversine_m(tuple(s), tuple(nodes[n])) < 100 for s in trail_start.get(top, [])):
                 continue
             # name it after the approach, not the landmark's own trail, when another carries a real share
             ordered = sorted(share, key=share.get, reverse=True)
             via = ordered[0]
-            if _core(name) and _core(name) in via.lower() and len(ordered) > 1 and share[ordered[1]] >= 0.25 * one_way:
+            own = bool(_core(name)) and _core(name) in via.lower()
+            if own and sname:
+                pass      # mostly the landmark's own trail: named after where it starts
+            elif own and len(ordered) > 1 and share[ordered[1]] >= 0.25 * one_way:
                 via = ordered[1]
+                own = False
             # walking order from the start
             steps, at = [], n
             for k in path:
@@ -192,10 +196,12 @@ def find(trails: List[dict], net: dict, landmarks: Sequence[Tuple[Coord, str, st
                 if names[k] and names[k] not in parts:
                     parts.append(names[k])
             taken.append((score, n, skind, sname, path, one_way, early))
-            if _core(name) and _core(name) in via.lower():
-                title = f"{name} from {sname}" if sname else f"{name} via {_short(via)}"
+            if own and sname:
+                title = f"{name} from {sname}"
             else:
                 title = f"{name} via {_short(via)}"
+            if any(v["name"] == title for v in out if v["to"] == name):
+                title += f" from {sname}" if sname else " (longer)"
             out.append({"to": name, "kind": kind, "to_coord": c, "start_kind": skind, "start_name": sname,
                         "steps": steps, "one_way": one_way, "parts": parts, "name": title})
     log(f"suggested hikes to landmarks: {len(out)} to {len({v['to'] for v in out})} landmarks "
