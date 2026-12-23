@@ -284,7 +284,10 @@ def loop_name(trails: List[dict], net: dict, steps) -> Tuple[str, List[str]]:
     share: Dict[str, float] = defaultdict(float)
     order: List[str] = []
     total = 0.0
-    for k, _ in steps:
+    # name the loop itself, not the stem walked out and back to it ("Parking Access" to Baldwin)
+    once = Counter(k for k, _ in steps)
+    cycle = [st for st in steps if once[st[0]] == 1]
+    for k, _ in (cycle or steps):
         ti, a0, a1, n0, n1, ln = net["edges"][k]
         nm = line_name(trails, net, ti)
         share[nm] += ln; total += ln
