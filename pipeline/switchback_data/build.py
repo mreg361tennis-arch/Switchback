@@ -283,7 +283,7 @@ def main(argv=None):
             dropped["route: doesn't end at the place"] += 1
         elif v.get("_to_kind") in ("peak", "volcano") and v.get("_to_coord") and \
                 haversine_m(tuple(v["coords"][-1]), tuple(v["_to_coord"])) > 200 and \
-                v["profile"][-1][1] < combos._profile(sampler, [tuple(v["_to_coord"])])[0] - 30:
+                v["profile"][-1][1] < float(sampler.profile([tuple(v["_to_coord"])])[0]) - 30:
             # far from the summit point and more than 30 m (100 ft) below it; a flat-topped mesa reached at its rim passes
             dropped["route: ends below the summit"] += 1
         elif " via " in v["name"] and not any(network_short(p) in v["name"] for p in v["combo"]["parts"]):
