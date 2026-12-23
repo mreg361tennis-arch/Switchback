@@ -78,15 +78,17 @@ public struct Junction: Codable, Hashable, Sendable {
     }
 }
 
-/// A landmark along the route: [along_m, kind, name, lon, lat]. Kinds: viewpoint, peak, spring, waterfall, arch.
+/// A landmark along the route: [along_m, kind, name, lon, lat, via]. "via" names the short side trail it is on,
+/// when it isn't on this trail itself ("via Soldier Pass Cave Trail"). Kinds: see LandmarkKind.
 public struct Landmark: Codable, Hashable, Sendable, Identifiable {
     public var along: Double
     public var kind: String
     public var name: String
     public var coord: LonLat
-    public var id: String { "\(kind)-\(Int(along))" }
-    public init(along: Double, kind: String, name: String, coord: LonLat) {
-        self.along = along; self.kind = kind; self.name = name; self.coord = coord
+    public var via: String? = nil
+    public var id: String { "\(kind)-\(Int(along))-\(name)" }
+    public init(along: Double, kind: String, name: String, coord: LonLat, via: String? = nil) {
+        self.along = along; self.kind = kind; self.name = name; self.coord = coord; self.via = via
     }
     public init(from decoder: Decoder) throws {
         var c = try decoder.unkeyedContainer()
@@ -94,10 +96,12 @@ public struct Landmark: Codable, Hashable, Sendable, Identifiable {
         kind = try c.decode(String.self)
         name = try c.decode(String.self)
         coord = LonLat(try c.decode(Double.self), try c.decode(Double.self))
+        if !c.isAtEnd, let v = try? c.decode(String.self), !v.isEmpty { via = v }
     }
     public func encode(to encoder: Encoder) throws {
         var c = encoder.unkeyedContainer()
         try c.encode(along); try c.encode(kind); try c.encode(name); try c.encode(coord.lon); try c.encode(coord.lat)
+        if let via { try c.encode(via) }
     }
     /// "Viewpoint", or the name when it has one.
     public var title: String { name.isEmpty ? kindLabel : name }

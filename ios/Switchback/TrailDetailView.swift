@@ -41,7 +41,7 @@ struct TrailDetailView: View {
                         ParkAlertsSection(extras: extras, park: trail.parkId.flatMap { store.park($0) })
                         BusynessSection(trail: trail, extras: extras)
                         AboutSection(extras: extras)
-                        if !trail.isCustom && !trail.isCombo { ReviewsSection(trail: trail) }
+                        if !trail.isCustom && !trail.isCombo { ReviewsSection(trail: trail) } else { loopReviews(trail) }
                         if trail.isCustom {
                             Button(role: .destructive) { confirmDelete = true } label: { Label("Delete this route", systemImage: "trash") }
                         }
@@ -223,6 +223,49 @@ struct TrailDetailView: View {
         if let link = officialLink {
             Link(destination: link) { Label("Official page", systemImage: "safari") }
         }
+    }
+
+    /// A loop we joined together has no review page of its own, so no single rating is shown for it.
+    /// Each part trail's rating is listed by name, only where it was read from that trail's own page.
+    @ViewBuilder private func loopReviews(_ trail: Trail) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Reviews").font(.headline)
+            if let parts = trail.combo?.parts, !parts.isEmpty {
+                Text("Ratings of the trails in this loop").font(.subheadline.weight(.semibold))
+                ForEach(parts, id: \.self) { name in
+                    let part = store.trails.first { $0.name == name && !$0.isCombo && !$0.isCustom }
+                    let r: PartRating? = part.flatMap(partRating)
+                    HStack {
+                        if let part {
+                            NavigationLink(value: part.id) { Text(name) }
+                        } else {
+                            Text(name)
+                        }
+                        Spacer()
+                        if let r {
+                            Text("★ \(String(format: "%.1f", r.rating)) \(r.source), \(r.read.formatted(date: .abbreviated, time: .omitted))")
+                                .font(.caption).foregroundStyle(.secondary)
+                        } else {
+                            Text("Not read yet").font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    .font(.subheadline)
+                }
+                Text("Each rating is that trail's own, read from its review page on this phone. Open a trail and its Reviews to read one.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            MyReviewsView(trail: trail)
+        }
+        .accessibilityIdentifier("loopReviews")
+    }
+
+    private struct PartRating { var rating: Double; var source: String; var read: Date }
+
+    private func partRating(_ p: Trail) -> PartRating? {
+        for src in [ReviewSource.alltrails, .google, .googleTrailhead] {
+            if let s = SummaryStore.load(p, src.rawValue), let r = s.rating { return PartRating(rating: r, source: src.rawValue, read: s.read) }
+        }
+        return nil
     }
 
     /// Start, download and Save stay at the bottom of the screen while the page scrolls.

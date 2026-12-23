@@ -379,6 +379,14 @@ struct GettingThereSection: View {
 
 struct LandmarksSection: View {
     var trail: Trail
+
+    private func line(_ m: Landmark) -> String {
+        let at = Units.miles(m.along) + " in"
+        if m.name.isEmpty { return at }
+        var s = m.kindLabel + " · " + at
+        if let v = m.via { s += ", " + v }
+        return s
+    }
     var body: some View {
         if let marks = trail.landmarks, !marks.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
@@ -388,7 +396,7 @@ struct LandmarksSection: View {
                         Image(systemName: m.symbol).foregroundStyle(.blue).frame(width: 24)
                         VStack(alignment: .leading) {
                             Text(m.title)
-                            Text(m.name.isEmpty ? Units.miles(m.along) + " in" : "\(m.kindLabel) · \(Units.miles(m.along)) in")
+                            Text(line(m))
                                 .font(.caption).foregroundStyle(.secondary)
                         }
                     }
