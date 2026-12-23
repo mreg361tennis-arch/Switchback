@@ -37,8 +37,8 @@ struct DirectionsView: View {
         NavigationStack {
             VStack(spacing: 0) {
                 DrawMap(route: pickedSuggestion?.coords ?? (options.indices.contains(selected) ? options[selected].trail.coords : []),
-                        taps: [walkStart?.coord ?? from?.coord, to?.coord].compactMap { $0 },
-                        bounds: mapBounds, onTap: { p in
+                        taps: [pickedSuggestion?.start ?? walkStart?.coord ?? from?.coord].compactMap { $0 },
+                        bounds: mapBounds, endPin: to?.coord, endName: to?.name, onTap: { p in
                             guard let end = pickOnMap else { return }
                             let place = Place(name: "Dropped pin", kind: "pin", coord: p)
                             if end == .from { from = place } else { to = place }
@@ -54,8 +54,32 @@ struct DirectionsView: View {
                     }
                 List {
                     Section {
-                        endRow("From", from?.name ?? (loc.location != nil ? "My location" : "Choose a start"), .from)
-                        endRow("To", to?.name ?? "Choose a destination", .to)
+                        HStack(spacing: 8) {
+                            VStack(spacing: 0) {
+                                endRow("From", from?.name ?? (loc.location != nil ? "My location" : "Choose a start"), .from)
+                                Divider().padding(.vertical, 8)
+                                endRow("To", to?.name ?? "Choose a destination", .to)
+                            }
+                            // swap the two ends, like Apple Maps
+                            Button { swapEnds() } label: {
+                                Image(systemName: "arrow.up.arrow.down").font(.headline).frame(width: 36, height: 36)
+                                    .background(Color(.tertiarySystemFill), in: Circle())
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(to == nil || (from == nil && loc.location == nil))
+                            .accessibilityLabel("Swap start and destination")
+                            .accessibilityIdentifier("swapEnds")
+                        }
+                        if let f = from, f.kind != "me" {
+                            if f.drivable == false {
+                                Text("No road or car park is mapped near \(f.name).").font(.caption).foregroundStyle(.secondary)
+                            } else {
+                                Button { openDrive(to: f.driveTo ?? f.coord) } label: {
+                                    Label("Drive to \(f.name)", systemImage: "car.fill").font(.headline)
+                                }
+                                .accessibilityIdentifier("driveToFrom")
+                            }
+                        }
                     }
                     if let p = problem {
                         Section {
@@ -68,9 +92,9 @@ struct DirectionsView: View {
                             }
                         }
                     }
-                    if let w = walkStart, w.id != from?.id, !options.isEmpty {
+                    if let w = walkStart, w.id != from?.id, w.kind != "me", !options.isEmpty {
                         Section {
-                            Button { openDrive(to: w.coord) } label: {
+                            Button { openDrive(to: w.driveTo ?? w.coord) } label: {
                                 Label("Drive to \(w.name) in Apple Maps", systemImage: "car.fill")
                             }
                             .accessibilityIdentifier("driveLeg")
@@ -184,9 +208,18 @@ struct DirectionsView: View {
                     Text(o.title).font(.headline).foregroundStyle(.primary)
                     HStack(spacing: 8) {
                         DifficultyBadge(difficulty: o.trail.difficulty)
-                        Text(Units.miles(o.trail.lengthM)); Text("·")
                         Text(Units.feet(o.trail.gainM) + " climb"); Text("·")
                         Text(Units.duration(minutes: o.trail.minutes))
+                    }
+                    .font(.caption).foregroundStyle(.secondary)
+                    // a loop is its whole length; any other way is one way, with the round trip beside it
+                    Group {
+                        if o.label == "Loop" {
+                            Text("\(Units.miles(o.trail.lengthM)) loop" + (o.shared.map { $0 > 50 ? ", \(Units.miles($0)) of it walked both ways" : "" } ?? "")
+                                 + (options.first.map { " · \(Units.miles($0.trail.lengthM * 2)) there and back the direct way" } ?? ""))
+                        } else {
+                            Text("\(Units.miles(o.trail.lengthM)) one way · \(Units.miles(o.trail.lengthM * 2)) round trip")
+                        }
                     }
                     .font(.caption).foregroundStyle(.secondary)
                 }
@@ -223,9 +256,15 @@ struct DirectionsView: View {
         return [lons.min()! - pad, lats.min()! - pad, lons.max()! + pad, lats.max()! + pad]
     }
 
-    /// Trailheads and car parks named in the data, as possible walk starts.
+    /// Trailheads named in the data that a car can reach, as possible walk starts.
     private var trailheadPlaces: [Place] {
-        store.places.filter { $0.kind == "trailhead" }
+        store.places.filter { $0.kind == "trailhead" && $0.drivable != false }
+    }
+
+    private func swapEnds() {
+        let r = Place.swapped(from: from, to: to, here: loc.location)
+        from = r.from; to = r.to
+        compute()
     }
 
     private func compute() {
