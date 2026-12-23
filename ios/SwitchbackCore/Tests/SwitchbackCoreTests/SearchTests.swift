@@ -1,0 +1,24 @@
+import XCTest
+@testable import SwitchbackCore
+
+final class SearchTests: XCTestCase {
+    func trail(_ name: String, at p: LonLat, combo: [String]? = nil) -> Trail {
+        let pts = [p, Geo.offset(p, east: 500, north: 0)]
+        return Trail(id: name, name: name, subtitle: nil, source: combo == nil ? "osm" : "combo", parkId: nil, parkName: nil,
+                     areas: [], locality: nil, start: p, routeKind: combo == nil ? "osm" : "combo", lengthM: 500, oneWayM: 500,
+                     gainM: 0, lossM: 0, difficulty: .easy, minutes: 10, routeType: .outAndBack, maxEleM: 0, minEleM: 0,
+                     startEleM: 0, coords: pts, display: [pts], profile: [], bbox: [0, 0, 0, 0], downloadBytes: nil,
+                     city: "Sedona", state: "AZ", combo: combo.map { Combo(parts: $0, stemM: 0, reverseJunctions: nil) })
+    }
+
+    func testOwnNameNearbyBeatsExactNameFarAwayAndLoopsStayApart() {
+        let sedona = LonLat(-111.78, 34.88), flagstaff = LonLat(-111.69, 35.14)
+        let all = [trail("Soldier", at: flagstaff),
+                   trail("Soldier to Bridge Loop", at: flagstaff, combo: ["Soldier", "Bridge"]),
+                   trail("Soldier Pass Trail", at: sedona),
+                   trail("Cibola Pass Trail", at: sedona)]
+        let r = Search.results("soldier", in: all, near: sedona)
+        XCTAssertEqual(r.trails.map(\.name), ["Soldier Pass Trail", "Soldier"])
+        XCTAssertEqual(r.loops.map(\.name), ["Soldier to Bridge Loop"])
+    }
+}

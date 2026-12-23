@@ -55,6 +55,11 @@ def _cues(trails, net, steps, coords) -> List[list]:
     return out
 
 
+def loop_id(steps) -> str:
+    key = "|".join(f"{k}{'+' if f else '-'}" for k, f in steps)
+    return "loop-" + hashlib.sha1(key.encode()).hexdigest()[:10]
+
+
 def _start_name(pt, named_starts) -> str:
     """'From Soldier Pass Trailhead' when the loop starts at a named trailhead or car park."""
     from .geo import haversine_m
@@ -66,8 +71,9 @@ def _start_name(pt, named_starts) -> str:
 
 
 def build(trails: List[dict], net: dict, sampler, parks, places, log=print, trailheads=(), summits=(),
-          named_starts=(), watch=()) -> List[dict]:
-    loops = network.find_loops(trails, net, trailheads=trailheads, summits=summits, watch=watch, log=log)
+          named_starts=(), watch=(), named_trailheads=()) -> List[dict]:
+    loops = network.find_loops(trails, net, trailheads=trailheads, summits=summits, watch=watch, log=log,
+                               named_trailheads=named_trailheads)
     log(f"loops with a side trip to a summit or viewpoint: {sum(1 for lp in loops if lp.get('spur'))}")
     out = []
     for lp in loops:
@@ -98,8 +104,7 @@ def build(trails: List[dict], net: dict, sampler, parks, places, log=print, trai
             profile.append([round(dists[-1], 1), round(ele[-1], 1)])
         coords = simplify_m(raw, 1.5)
         park, all_parks = assign_park_by_route(parks, pts)
-        key = "|".join(f"{k}{'+' if f else '-'}" for k, f in steps)
-        tid = "loop-" + hashlib.sha1(key.encode()).hexdigest()[:10]
+        tid = loop_id(steps)
         lons, lats = [c[0] for c in raw], [c[1] for c in raw]
         rec = {
             "id": tid, "name": lp["name"], "key": lp["name"].lower(), "source": "combo",
@@ -119,6 +124,10 @@ def build(trails: List[dict], net: dict, sampler, parks, places, log=print, trai
             "_raw": raw, "_steps": steps,
         }
         rec["junctions"] = _cues(trails, net, steps, raw)
+        if not lp.get("spur") and lp.get("dupes"):
+            # the same loop from other starts: listed on its page, and their ids (either direction) open this one
+            rec["combo"]["other_starts"] = [f"{d['name']}, {d['length'] / 1609.344:.1f} mi" for d in lp["dupes"][:4]]
+            rec["_aliases"] = [x for d in lp["dupes"] for x in (loop_id(d["steps"]), loop_id([(k, not f) for k, f in reversed(d["steps"])]))]
         back = [(k, not f) for k, f in reversed(steps)]
         rec["combo"]["reverse_junctions"] = _cues(trails, net, back, network.stitched(net, back))
         out.append(rec)

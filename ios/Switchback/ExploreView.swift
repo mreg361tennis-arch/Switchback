@@ -54,6 +54,7 @@ struct ExploreView: View {
     @State private var path = NavigationPath()
     @State private var drawing = false
     @State private var directionsTo: Place?
+    @State private var showAllLoops = false
     @State private var handle = MapHandle()
     // area downloads
     @State private var selecting = false
@@ -332,6 +333,7 @@ struct ExploreView: View {
         .padding(11)
         .background(Color(.tertiarySystemFill), in: Capsule())
         .onChange(of: searchFocused) { _, f in if f { withAnimation(.snappy) { detent = .full } } }
+        .onChange(of: query) { _, _ in showAllLoops = false }
     }
 
     private var countRow: some View {
@@ -428,15 +430,37 @@ struct ExploreView: View {
                 .accessibilityIdentifier("placeRow-\(p.name)")
             }
         }
-        Text("Trails").font(.headline)
-        ForEach(Search.trails(query, in: filtered).prefix(60)) { t in
+        let found = Search.results(query, in: filtered, near: center)
+        if !found.trails.isEmpty {
+            Text("Trails").font(.headline)
+            ForEach(found.trails.prefix(60)) { t in resultRow(t) }
+        }
+        if !found.loops.isEmpty {
+            HStack {
+                Text("Loops").font(.headline)
+                Spacer()
+                if found.loops.count > 3 {
+                    Button(showAllLoops ? "Show fewer" : "Show all \(found.loops.count)") { showAllLoops.toggle() }
+                        .font(.subheadline)
+                        .accessibilityIdentifier("showAllLoops")
+                }
+            }
+            ForEach(found.loops.prefix(showAllLoops ? 60 : 3)) { t in resultRow(t) }
+        }
+        if found.trails.isEmpty && found.loops.isEmpty {
+            Text("No trails match \u{201C}\(query)\u{201D}.").foregroundStyle(.secondary)
+        }
+        TrailSplitsSearch(query: query)
+    }
+
+    private func resultRow(_ t: Trail) -> some View {
+        VStack(spacing: 0) {
             NavigationLink(value: t.id) {
                 TrailRow(trail: t, saved: store.isSaved(t)).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            Divider()
+            Divider().padding(.top, 10)
         }
-        TrailSplitsSearch(query: query)
     }
 
     // MARK: downloads

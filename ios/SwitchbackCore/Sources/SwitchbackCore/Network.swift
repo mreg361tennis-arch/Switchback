@@ -46,7 +46,9 @@ public struct Combo: Codable, Hashable, Sendable {
     public var reverseJunctions: [Junction]?
     /// The network stretches walked, in order: [edge index, 1 forward / 0 backward].
     public var edges: [[Int]]?
-    enum CodingKeys: String, CodingKey { case parts, edges, stemM = "stem_m", reverseJunctions = "reverse_junctions" }
+    /// The same loop as found from other starts, folded into this one: "Cibola Pass to Soldier Pass to Brins Mesa Loop, 4.7 mi".
+    public var otherStarts: [String]? = nil
+    enum CodingKeys: String, CodingKey { case parts, edges, stemM = "stem_m", reverseJunctions = "reverse_junctions", otherStarts = "other_starts" }
     public init(parts: [String], stemM: Double, reverseJunctions: [Junction]?, edges: [[Int]]? = nil) {
         self.parts = parts; self.stemM = stemM; self.reverseJunctions = reverseJunctions; self.edges = edges
     }

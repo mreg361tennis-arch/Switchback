@@ -79,6 +79,42 @@ public enum Search {
         return a.0.name < b.0.name
     }
 
+    /// Search results in two lists. Trails come first and in tiers: the trail's own name matches, then another
+    /// name it is listed under, then a landmark on it or only its place. A loop is never ranked among them, so
+    /// a loop that merely contains a matching trail can't push the trail down. Within a tier, trails within
+    /// 30 km of `near` (the map's centre) come first, so "soldier" on the Sedona map finds Soldier Pass Trail
+    /// before Flagstaff's trail called just "Soldier".
+    public static func results(_ query: String, in all: [Trail], near: LonLat? = nil) -> (trails: [Trail], loops: [Trail]) {
+        struct Hit { var t: Trail; var tier: Int; var score: Int; var dist: Double }
+        var hits: [Hit] = []
+        for t in all {
+            let own = score(query, name: t.name, place: "")
+            var tier = 0, best = own
+            if own <= 0 {
+                let alt = ((t.aka ?? []) + (t.combo?.parts ?? [])).map { score(query, name: $0, place: "") }.max() ?? 0
+                if alt > 0 { tier = 1; best = alt } else {
+                    let marks = (t.landmarks ?? []).map(\.name).filter { !$0.isEmpty }
+                    let byMark = marks.map { score(query, name: $0, place: "") }.max() ?? 0
+                    let byPlace = score(query, name: "", place: t.place + " " + (t.city ?? ""))
+                    best = max(byMark, byPlace); tier = 2
+                }
+            }
+            guard best > 0 else { continue }
+            hits.append(Hit(t: t, tier: tier, score: best, dist: near.map { Geo.distance($0, t.start) } ?? 0))
+        }
+        hits.sort { a, b in
+            if a.tier != b.tier { return a.tier < b.tier }
+            let na = a.dist < 30_000, nb = b.dist < 30_000
+            if na != nb { return na }
+            if a.score != b.score { return a.score > b.score }
+            if a.dist != b.dist { return a.dist < b.dist }
+            return a.t.name.count < b.t.name.count
+        }
+        let ts = hits.filter { !$0.t.isCombo }.map(\.t)
+        let ls = hits.filter { $0.t.isCombo }.map(\.t)
+        return (ts, ls)
+    }
+
     public static func trails(_ query: String, in all: [Trail]) -> [Trail] {
         let scored: [(Trail, Int)] = all.map { t in
             // other spellings it was listed under still find it, ranked a little lower

@@ -163,7 +163,8 @@ def main(argv=None):
                          trailheads=[c for c, _ in od.trailheads] + list(od.parking),
                          summits=[(c, n) for c, n, k in od.landmarks if n and k in ("peak", "viewpoint")],
                          named_starts=[(c, n) for c, n in od.trailheads if n] + [(c, n) for c, n in od.public_parking if n],
-                         watch=region.get("watch_loops", []))
+                         watch=region.get("watch_loops", []),
+                         named_trailheads=[c for c, n in od.trailheads if n])
     junctions.add_junctions(trails)
     log("junctions:", sum(len(t["junctions"]) for t in trails), "on", sum(1 for t in trails if t["junctions"]), "trails")
     nt = len(trails)
@@ -176,6 +177,8 @@ def main(argv=None):
             log(f"loop: {lp['name']}: {lp['length_m'] / 1609.344:.2f} mi, gain {lp['gain_m'] * 3.28084:.0f} ft, "
                 f"{lp['difficulty']}, stem {lp['combo']['stem_m']} m, cues {lp['junctions']}")
     for lp in loops:
+        for a in lp.pop("_aliases", []):
+            aliases.setdefault(a, lp["id"])   # a saved loop that was folded into this one still opens
         lp.pop("_steps", None)   # combo["edges"] stays: the app rebuilds the loop on the network from it
     trails = trails + loops
     extras.add_landmarks(trails, od.landmarks)

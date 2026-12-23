@@ -331,7 +331,8 @@ MIN_LOOP_BUDGET = 300
 
 
 def find_loops(trails: List[dict], net: dict, max_loops: Optional[int] = None, trailheads: Sequence[Coord] = (),
-               summits: Sequence[Tuple[Coord, str]] = (), watch: Sequence[Sequence[str]] = (), log=print) -> List[dict]:
+               summits: Sequence[Tuple[Coord, str]] = (), watch: Sequence[Sequence[str]] = (), log=print,
+               named_trailheads: Sequence[Coord] = ()) -> List[dict]:
     """Loops from each trailhead: for every stretch of trail that isn't on the shortest-path tree from
     the trailhead, go out the shortest way to one end of it, along it, and back the shortest way from the
     other end. The part both ways share is the stem, walked out and back. Best first."""
@@ -356,6 +357,13 @@ def find_loops(trails: List[dict], net: dict, max_loops: Optional[int] = None, t
         def at_th(n):
             p = Point(proj.fwd([tuple(net["nodes"][n])])[0])
             return len(th.query(p, predicate="dwithin", distance=200.0)) > 0
+    at_named = lambda n: False
+    if named_trailheads:
+        proj2 = _Proj(float(np.mean([t["start"][1] for t in trails])))
+        nth = STRtree([Point(proj2.fwd([c])[0]) for c in named_trailheads])
+        def at_named(n):
+            p = Point(proj2.fwd([tuple(net["nodes"][n])])[0])
+            return len(nth.query(p, predicate="dwithin", distance=100.0)) > 0
     road_cost = [2.0 if is_road(tname(k)) else 1.0 for k in range(len(E))]
     best: Dict[frozenset, tuple] = {}
     for s in start_nodes:
@@ -404,7 +412,8 @@ def find_loops(trails: List[dict], net: dict, max_loops: Optional[int] = None, t
             score = (abs(len(parts) - 2.5) * 1.5 + (0 if 2.5 <= mi <= 10 else 2 if mi < 2.5 else 1)
                      + stem_m / 800 + (1 - trail_share / cyc_len) * 3 + max(0, distinct - 3) * 0.7)
             best[key] = (pref, score, {"steps": fwd, "start_node": s, "name": name, "parts": parts,
-                                       "length": length, "stem": stem_m})
+                                       "length": length, "stem": stem_m, "start_share": start_share,
+                                       "start_rank": 0 if at_named(s) else (1 if s_th else 2)})
     # one loop per name: the one from a trailhead, then the best-scored
     by_name: Dict[str, tuple] = {}
     for pref, score, f in best.values():
@@ -417,6 +426,35 @@ def find_loops(trails: List[dict], net: dict, max_loops: Optional[int] = None, t
         cands = [f for _, _, f in best.values() if watched(f["parts"]) and w in watched(f["parts"])]
         log(f"watch {w}: {len(cands)} candidate loops; "
             + "; ".join(f"{f['name']} {f['length'] / 1609.344:.2f} mi stem {f['stem']:.0f} m" for f in sorted(cands, key=lambda f: f['length'])[:6]))
+    # near-duplicates: two loops sharing 70% or more of their length (Dice on the stretches walked) are one
+    # loop seen from two starts ("Soldier to Bridge" and "Bridge to Soldier"). Keep the one that starts at a
+    # named trailhead, then at a car park, then the one whose first trail carries most of it.
+    def edge_set(f):
+        return {k for k, _ in f["steps"]}
+    order = sorted(ranked, key=lambda x: (x[2]["start_rank"], -x[2]["start_share"], x[1]))
+    keep_ids, by_edge, kept_len = set(), defaultdict(list), {}
+    n_dupes = 0
+    for _, _, f in order:
+        es = edge_set(f)
+        tot = sum(E[k][5] for k in es)
+        shared = defaultdict(float)
+        for k in es:
+            for j in by_edge[k]:
+                shared[j] += E[k][5]
+        twin = next((j for j, sh in shared.items() if 2 * sh / (tot + kept_len[j][0]) >= DUPLICATE_SHARE), None)
+        if twin is not None:
+            kept_len[twin][1].setdefault("dupes", []).append(f)
+            n_dupes += 1
+            for w in watched(f["parts"]):
+                log(f"watch {w}: {f['name']} ({f['length'] / 1609.344:.2f} mi) is the same loop as "
+                    f"{kept_len[twin][1]['name']} ({kept_len[twin][1]['length'] / 1609.344:.2f} mi)")
+            continue
+        keep_ids.add(id(f))
+        kept_len[id(f)] = (tot, f)
+        for k in es:
+            by_edge[k].append(id(f))
+    log(f"near-duplicate loops folded into another: {n_dupes} of {len(ranked)}")
+    ranked = [x for x in ranked if id(x[2]) in keep_ids]
     out, per_start = [], defaultdict(int)
     dropped = {"per_start": 0, "budget": 0}
     for _, _, f in ranked:
@@ -437,6 +475,7 @@ def find_loops(trails: List[dict], net: dict, max_loops: Optional[int] = None, t
     return out + add_summit_spurs(out, trails, net, summits)
 
 
+DUPLICATE_SHARE = 0.70   # loops sharing this much of their combined length are the same loop
 SPUR_MAX_M = 1300.0   # a side path up to a summit or viewpoint, walked out and back
 SPUR_MIN_M = 150.0    # shorter is a step off the trail, not a side trip
 SUMMIT_NEAR_M = 150.0

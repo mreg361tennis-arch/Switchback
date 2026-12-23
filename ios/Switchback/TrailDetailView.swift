@@ -174,6 +174,9 @@ struct TrailDetailView: View {
                 if c.stemM > 30 {
                     Text("Includes \(Units.miles(c.stemM)) each way between the start and the loop.").font(.caption).foregroundStyle(.secondary)
                 }
+                if let o = c.otherStarts, !o.isEmpty {
+                    Text("The same loop from other starts: " + o.joined(separator: "; ") + ".").font(.caption).foregroundStyle(.secondary)
+                }
             }
             .accessibilityIdentifier("comboParts")
         }
