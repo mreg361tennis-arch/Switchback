@@ -372,7 +372,7 @@ struct DrawMap: UIViewRepresentable {
             let linesKey = "\(parent.trailLines.count)-\(parent.trailLines.first?.first?.lon ?? 0)-\(parent.trailLines.last?.last?.lat ?? 0)"
             if linesKey != shownLines, let src = style.source(withIdentifier: "draw-trails") as? MLNShapeSource {
                 shownLines = linesKey
-                let feats: [MLNPolylineFeature] = parent.trailLines.filter { $0.count > 1 }.map { l in
+                let feats: [MLNShape & MLNFeature] = parent.trailLines.filter { $0.count > 1 }.map { (l: [LonLat]) -> MLNShape & MLNFeature in
                     var c = l.map { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon) }
                     return MLNPolylineFeature(coordinates: &c, count: UInt(c.count))
                 }
