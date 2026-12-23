@@ -131,6 +131,14 @@ struct ExploreView: View {
             .navigationDestination(for: String.self) { id in
                 if let t = store.trail(id) { TrailDetailView(trail: t) }
                 else if let p = store.park(id) { ParkView(park: p) }
+                else if let n = store.areaNames.first(where: { $0.trailId == id }) {
+                    // a search result in a square not loaded yet: load it, then the trail page shows
+                    VStack(spacing: 12) {
+                        ProgressView()
+                        Text("Loading trails around \(n.name)…").foregroundStyle(.secondary)
+                    }
+                    .task { await store.openArea(n.areaId) }
+                }
             }
             .toolbar(.hidden, for: .navigationBar)
             .fullScreenCover(isPresented: $drawing) { RouteEditorView(mode: .draw).environmentObject(store) }
@@ -202,7 +210,7 @@ struct ExploreView: View {
                      onSelectPlace: { name, kind, p in
                          directionsTo = store.places.first { $0.name == name && $0.kind == kind } ?? Place(name: name, kind: kind, coord: p)
                      },
-                     onRegionChange: { b, z in visible = b; zoom = z },
+                     onRegionChange: { b, z in visible = b; zoom = z; store.showArea(b, zoom: z) },
                      onMapReady: { handle.map = $0 }, pins: store.pins, landmarks: mapPlaces,
                      buildings3D: buildings3D, satellite: satellite)
                 // the map's size is the screen's, whatever the panel and controls do, so it never shifts
@@ -215,7 +223,8 @@ struct ExploreView: View {
                     openedNearMe = true
                     if let here = CLLocationManager().location?.coordinate,
                        store.regionInfos.contains(where: { b in b.bbox.count == 4 && here.longitude >= b.bbox[0] && here.longitude <= b.bbox[2]
-                                                         && here.latitude >= b.bbox[1] && here.latitude <= b.bbox[3] }) {
+                                                         && here.latitude >= b.bbox[1] && here.latitude <= b.bbox[3] })
+                        || store.area(at: LonLat(here.longitude, here.latitude)) != nil {
                         locateToken += 1
                     }
                 }
@@ -620,10 +629,44 @@ struct ExploreView: View {
             }
             ForEach(Array(found.loops.prefix(showAllLoops ? 60 : 3).enumerated()), id: \.element.id) { i, t in resultRow(t, rank: 100 + i) }
         }
-        if found.trails.isEmpty && found.loops.isEmpty {
+        let elsewhere = store.searchAreaNames(query, near: center)
+        if found.trails.isEmpty && found.loops.isEmpty && elsewhere.isEmpty {
             Text("No trails match \u{201C}\(query)\u{201D}.").foregroundStyle(.secondary)
         }
+        if !elsewhere.isEmpty {
+            Text("In other areas").font(.headline)
+            ForEach(elsewhere.prefix(15)) { n in areaNameRow(n) }
+        }
         TrailSplitsSearch(query: query)
+    }
+
+    /// A trail or place in a square not loaded yet: shows where it is; tapping loads the square and opens it.
+    @ViewBuilder private func areaNameRow(_ n: AreaName) -> some View {
+        let isTrail = !n.trailId.isEmpty
+        let label = HStack(spacing: 10) {
+            Image(systemName: isTrail ? (n.kind == "loop" ? "arrow.triangle.capsulepath" : "figure.hiking") : "mappin.circle.fill")
+                .font(.title3).frame(width: 24).foregroundStyle(Color.brand)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(n.name).font(.headline)
+                Text([n.subtitle, store.areas.first { $0.id == n.areaId }?.name.components(separatedBy: " ").first ?? "",
+                      Units.miles(Geo.distance(center, n.coord)) + " away"].filter { !$0.isEmpty }.joined(separator: " · "))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer()
+            if store.loadingAreas.contains(n.areaId) { ProgressView() }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+        if isTrail {
+            NavigationLink(value: n.trailId) { label }.buttonStyle(.plain).accessibilityIdentifier("areaResult-\(n.name)")
+        } else {
+            Button {
+                Task {
+                    await store.openArea(n.areaId)
+                    directionsTo = Place(name: n.name, kind: n.kind, coord: n.coord)
+                }
+            } label: { label }.buttonStyle(.plain)
+        }
     }
 
     private func resultRow(_ t: Trail, rank: Int) -> some View {

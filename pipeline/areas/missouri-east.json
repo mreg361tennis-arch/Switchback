@@ -1,0 +1,14 @@
+{
+ "id": "mo",
+ "name": "Eastern Missouri",
+ "state": "MO",
+ "bbox": [
+  -91.8,
+  36.49,
+  -89.1,
+  39.2
+ ],
+ "osm_extract": "https://download.geofabrik.de/north-america/us/missouri-latest.osm.pbf",
+ "exclude_bboxes": [],
+ "cell_deg": 1.0
+}

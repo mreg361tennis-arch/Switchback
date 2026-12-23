@@ -294,7 +294,7 @@ struct DirectionsView: View {
         pickedSuggestion = nil
         // until a start is chosen, a landmark lists its suggested hikes instead of guessing a trailhead
         suggested = from == nil ? Array(store.vias(to: to?.name ?? "").prefix(3)) : []
-        guard let b = store.routeBuilder else { problem = "Directions need the latest trail data. Connect to the internet once and open the app again."; return }
+        guard let b = store.routeBuilder(at: to?.coord ?? from?.coord) else { problem = "Directions need the latest trail data. Connect to the internet once and open the app again."; return }
         guard let to else { return }
         guard let toPt = b.snap(to.coord, within: 400) else {
             // a hill of the same name that a trail does reach, nearest first

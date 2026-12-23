@@ -1,0 +1,21 @@
+{
+ "id": "az",
+ "name": "Arizona",
+ "state": "AZ",
+ "bbox": [
+  -114.82,
+  31.33,
+  -109.04,
+  37.01
+ ],
+ "osm_extract": "https://download.geofabrik.de/north-america/us/arizona-latest.osm.pbf",
+ "exclude_bboxes": [
+  [
+   -112.1,
+   34.6,
+   -111.35,
+   35.45
+  ]
+ ],
+ "cell_deg": 1.0
+}

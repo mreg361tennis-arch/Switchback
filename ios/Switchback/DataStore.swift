@@ -10,11 +10,33 @@ struct RegionIndexEntry: Codable, Hashable {
     var bundleSha1: String
     var trailCount: Int
     var builtAt: String
+    /// An area square, kept in a GitHub release and loaded only when she looks at it or searches for it.
+    var onDemand: Bool? = nil
+    var bundleBytes: Int? = nil
 
     enum CodingKeys: String, CodingKey {
         case id, name, bbox, bundle
         case bundleSha1 = "bundle_sha1", trailCount = "trail_count", builtAt = "built_at"
+        case onDemand = "on_demand", bundleBytes = "bundle_bytes"
     }
+    var bundleURL: URL { bundle.hasPrefix("https://") ? URL(string: bundle)! : Config.siteURL.appendingPathComponent(bundle) }
+    func overlaps(_ b: [Double]) -> Bool {
+        bbox.count == 4 && b.count == 4 && bbox[0] <= b[2] && b[0] <= bbox[2] && bbox[1] <= b[3] && b[1] <= bbox[3]
+    }
+    func contains(_ p: LonLat) -> Bool {
+        bbox.count == 4 && p.lon >= bbox[0] && p.lon <= bbox[2] && p.lat >= bbox[1] && p.lat <= bbox[3]
+    }
+}
+
+/// A trail or place name in an area square, for search before the square is loaded.
+struct AreaName: Identifiable, Hashable {
+    var name: String
+    var kind: String          // trail, loop, via, or a place kind (peak, viewpoint, trailhead…)
+    var coord: LonLat
+    var areaId: String
+    var trailId: String       // "" for a place
+    var subtitle: String
+    var id: String { trailId.isEmpty ? "\(areaId)|\(name)|\(coord.lon)" : trailId }
 }
 
 struct RegionIndex: Codable { var schema: Int; var regions: [RegionIndexEntry] }
@@ -101,8 +123,20 @@ final class DataStore: ObservableObject {
     @Published private(set) var recentIds: [String] = []
     /// Routes drawn or extended on the phone. Kept on the phone, work offline.
     @Published private(set) var myRoutes: [Trail] = []
-    /// Builds routes on the trail network shipped with the data (nil until the data has a network).
+    /// Builds routes on the trail network shipped with the data (nil until the data has a network): the
+    /// first region's. Use routeBuilder(at:) for the region or square a route is in.
     private(set) var routeBuilder: RouteBuilder?
+    private var builders: [(RegionInfo, RouteBuilder)] = []
+    private var builderCache: [String: RouteBuilder] = [:]
+    /// The route builder for the region or square holding this point (the first region's when none does).
+    func routeBuilder(at p: LonLat?) -> RouteBuilder? {
+        guard let p else { return routeBuilder }
+        return builders.first { r, _ in r.bbox.count == 4 && p.lon >= r.bbox[0] && p.lon <= r.bbox[2] && p.lat >= r.bbox[1] && p.lat <= r.bbox[3] }?.1
+            ?? builders.min { a, b in
+                Geo.distance(p, LonLat((a.0.bbox[0] + a.0.bbox[2]) / 2, (a.0.bbox[1] + a.0.bbox[3]) / 2))
+                    < Geo.distance(p, LonLat((b.0.bbox[0] + b.0.bbox[2]) / 2, (b.0.bbox[1] + b.0.bbox[3]) / 2)) }?.1
+            ?? routeBuilder
+    }
     /// Named peaks, viewpoints, springs, waterfalls, arches and trailheads from the trail data.
     @Published private(set) var places: [Place] = []
     /// The user's pins, as places to get directions to or from.
@@ -152,7 +186,7 @@ final class DataStore: ObservableObject {
     private(set) var aliases: [String: String] = [:]
     func trail(_ id: String) -> Trail? {
         if id.hasSuffix(Trail.reverseSuffix) { return trail(String(id.dropLast(Trail.reverseSuffix.count)))?.reversed() }
-        return trailById[id] ?? aliases[id].flatMap { trailById[$0] } ?? external[id]?.trail
+        return trailById[id] ?? aliases[id].flatMap { trailById[$0] } ?? external[id]?.trail ?? savedCopies[id]
     }
     var loops: [Trail] { bundleTrails.filter(\.isCombo) }
     /// The suggested hikes to a landmark, best first as the data lists them.
@@ -171,32 +205,252 @@ final class DataStore: ObservableObject {
         UserDefaults.standard.set(recentIds, forKey: "recentTrailIds")
     }
     var recentTrails: [Trail] { recentIds.compactMap { trail($0) } }
-    var savedTrails: [Trail] { trails.filter { savedIds.contains($0.id) } + external.values.map(\.trail).filter { savedIds.contains($0.id) } }
+    var savedTrails: [Trail] {
+        let loaded = trails.filter { savedIds.contains($0.id) }
+        let ids = Set(loaded.map(\.id))
+        return loaded + external.values.map(\.trail).filter { savedIds.contains($0.id) }
+            + savedCopies.values.filter { savedIds.contains($0.id) && !ids.contains($0.id) && external[$0.id] == nil }.sorted { $0.name < $1.name }
+    }
 
     func isSaved(_ t: Trail) -> Bool { savedIds.contains(t.id) }
-    func toggleSaved(_ t: Trail) { if savedIds.contains(t.id) { savedIds.remove(t.id) } else { savedIds.insert(t.id) } }
+    func toggleSaved(_ t: Trail) {
+        if savedIds.contains(t.id) { savedIds.remove(t.id); savedCopies[t.id] = nil }
+        else { savedIds.insert(t.id); if !t.isCustom { savedCopies[t.id] = t } }
+        saveCopies()
+    }
 
     // MARK: loading
 
     func load() async {
+        if let d = try? Data(contentsOf: savedCopiesURL), let c = try? JSONDecoder().decode([String: Trail].self, from: d) { savedCopies = c }
+        loadAreaLists()
         loadLocal()
         await refresh()
+        await refreshAreas()
     }
 
-    /// Cached copies first (works offline), then the copies shipped inside the app.
-    private func loadLocal() {
-        var bundles: [RegionBundle] = []
-        let cached = (try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
-        for url in cached where url.lastPathComponent.hasPrefix("region-") && url.pathExtension == "json" {
-            if let d = try? Data(contentsOf: url), let b = try? RegionBundle.decode(d) { bundles.append(b) }
+    /// Cached copies first (works offline), then the copies shipped inside the app. Area squares are read
+    /// only for the part of the map she's looking at, off the main thread.
+    private func loadLocal() { Task { @MainActor in await reloadBundles() } }
+
+    private var decoded: [String: RegionBundle] = [:]     // by file path and date, so a new download is read again
+    private var reloading = false, reloadAgain = false
+
+    /// The region and area files to hold in memory now, in order.
+    private func wantedFiles() -> [(url: URL, deflated: Bool, key: String)] {
+        let files = ((try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey])) ?? [])
+            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+        func key(_ u: URL) -> String {
+            let d = (try? u.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+            return u.path + "|\(d.timeIntervalSince1970)"
         }
-        if bundles.isEmpty, let shipped = Bundle.main.urls(forResourcesWithExtension: "json", subdirectory: nil) {
-            for url in shipped where url.lastPathComponent.hasPrefix("region-") {
-                if let d = try? Data(contentsOf: url), let b = try? RegionBundle.decode(d) { bundles.append(b) }
+        var out: [(URL, Bool, String)] = []
+        for u in files where u.lastPathComponent.hasPrefix("region-") && u.pathExtension == "json" { out.append((u, false, key(u))) }
+        if out.isEmpty, let shipped = Bundle.main.urls(forResourcesWithExtension: "json", subdirectory: nil) {
+            for u in shipped where u.lastPathComponent.hasPrefix("region-") { out.append((u, false, key(u))) }
+        }
+        let active = activeAreaIds()
+        for id in active {
+            let u = areaFile(id)
+            if fm.fileExists(atPath: u.path) { out.append((u, true, key(u))) }
+        }
+        return out
+    }
+
+    private func reloadBundles() async {
+        if reloading { reloadAgain = true; return }
+        reloading = true
+        defer { reloading = false }
+        repeat {
+            reloadAgain = false
+            let want = wantedFiles()
+            let missing = want.filter { decoded[$0.key] == nil }
+            if !missing.isEmpty {
+                let got: [(String, RegionBundle)] = await Task.detached(priority: .userInitiated) {
+                    missing.compactMap { w -> (String, RegionBundle)? in
+                        guard var d = try? Data(contentsOf: w.url) else { return nil }
+                        if w.deflated {
+                            guard let i = try? (d as NSData).decompressed(using: .zlib) as Data else { return nil }
+                            d = i
+                        }
+                        return (try? RegionBundle.decode(d)).map { (w.key, $0) }
+                    }
+                }.value
+                for (k, b) in got { decoded[k] = b }
+            }
+            let keys = Set(want.map(\.key))
+            decoded = decoded.filter { keys.contains($0.key) }
+            apply(want.compactMap { decoded[$0.key] })
+        } while reloadAgain
+    }
+
+    // MARK: area squares (loaded by what's on screen)
+
+    /// Every area square that can be loaded, from the release's list (kept on the phone for offline use).
+    @Published private(set) var areas: [RegionIndexEntry] = []
+    /// Trail and place names in all squares, for search.
+    @Published private(set) var areaNames: [AreaName] = []
+    @Published private(set) var loadingAreas: Set<String> = []
+    /// The map she's looking at, widened: the squares there stay loaded.
+    private var activeBox: [Double]? = UserDefaults.standard.array(forKey: "lastVisibleBox") as? [Double]
+    /// Squares opened from search or a saved trail, kept loaded too (newest first).
+    private var openedAreaIds: [String] = []
+
+    /// The middle of the map she last looked at.
+    var lastCenter: LonLat? { activeBox.flatMap { $0.count == 4 ? LonLat(($0[0] + $0[2]) / 2, ($0[1] + $0[3]) / 2) : nil } }
+
+    func areaFile(_ id: String) -> URL { dir.appendingPathComponent("area-\(id).deflate") }
+    private var areasIndexFile: URL { dir.appendingPathComponent("areas.json") }
+    private var namesFile: URL { dir.appendingPathComponent("area-names.deflate") }
+
+    /// The squares to hold in memory: those on screen (at most 9, nearest the middle first) and those opened.
+    private func activeAreaIds() -> [String] {
+        var ids: [String] = []
+        if let b = activeBox, b.count == 4 {
+            let c = LonLat((b[0] + b[2]) / 2, (b[1] + b[3]) / 2)
+            let wide = [b[0] - 0.25, b[1] - 0.25, b[2] + 0.25, b[3] + 0.25]
+            ids = areas.filter { $0.overlaps(wide) }
+                .sorted { Geo.distance(c, center($0)) < Geo.distance(c, center($1)) }
+                .prefix(9).map(\.id)
+        }
+        for id in openedAreaIds where !ids.contains(id) { ids.append(id) }
+        return ids
+    }
+    private func center(_ e: RegionIndexEntry) -> LonLat { LonLat((e.bbox[0] + e.bbox[2]) / 2, (e.bbox[1] + e.bbox[3]) / 2) }
+
+    private func loadAreaLists() {
+        if areas.isEmpty, let d = try? Data(contentsOf: areasIndexFile), let i = try? JSONDecoder().decode(RegionIndex.self, from: d) {
+            areas = i.regions
+        }
+        if areaNames.isEmpty, let d = try? Data(contentsOf: namesFile) {
+            Task { @MainActor in
+                let names = await Task.detached(priority: .utility) { () -> [AreaName] in
+                    guard let raw = try? (d as NSData).decompressed(using: .zlib) as Data,
+                          let rows = try? JSONSerialization.jsonObject(with: raw) as? [[Any]] else { return [] }
+                    return rows.compactMap { r -> AreaName? in
+                        guard r.count >= 7, let n = r[0] as? String, let k = r[1] as? String,
+                              let lon = (r[2] as? NSNumber)?.doubleValue, let lat = (r[3] as? NSNumber)?.doubleValue,
+                              let a = r[4] as? String else { return nil }
+                        return AreaName(name: n, kind: k, coord: LonLat(lon, lat), areaId: a, trailId: r[5] as? String ?? "",
+                                        subtitle: r[6] as? String ?? "")
+                    }
+                }.value
+                self.areaNames = names
             }
         }
-        apply(bundles)
     }
+
+    /// Fetch the list of squares and the names in them; update squares already on the phone that changed.
+    private func refreshAreas() async {
+        if Config.isOfflineTest { return }
+        var req = URLRequest(url: Config.areasIndexURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
+        req.setValue(Config.userAgent, forHTTPHeaderField: "User-Agent")
+        guard let (data, resp) = try? await URLSession.shared.data(for: req), (resp as? HTTPURLResponse)?.statusCode == 200,
+              let index = try? JSONDecoder().decode(RegionIndex.self, from: data) else { return }
+        let changedNames = UserDefaults.standard.string(forKey: "areasIndexSha") != Self.sha(data)
+        try? data.write(to: areasIndexFile, options: .atomic)
+        UserDefaults.standard.set(Self.sha(data), forKey: "areasIndexSha")
+        areas = index.regions
+        if changedNames || !fm.fileExists(atPath: namesFile.path) {
+            var nreq = URLRequest(url: Config.areaNamesURL, timeoutInterval: 60)
+            nreq.setValue(Config.userAgent, forHTTPHeaderField: "User-Agent")
+            if let (nd, nr) = try? await URLSession.shared.data(for: nreq), (nr as? HTTPURLResponse)?.statusCode == 200 {
+                try? nd.write(to: namesFile, options: .atomic)
+                areaNames = []
+            }
+        }
+        loadAreaLists()
+        // squares on the phone that were rebuilt: fetch the new copy
+        let stale = areas.filter { fm.fileExists(atPath: areaFile($0.id).path)
+            && UserDefaults.standard.string(forKey: "bundleSha1-\($0.id)") != $0.bundleSha1 }
+        for e in stale { _ = await fetchArea(e) }
+        cleanOldAreas()
+        loadLocal()
+    }
+
+    private static func sha(_ d: Data) -> String { String(d.count) + "-" + String(d.prefix(64).hashValue) + String(d.suffix(64).hashValue) }
+
+    /// Downloads one square. Returns whether it's on the phone now.
+    @discardableResult
+    private func fetchArea(_ e: RegionIndexEntry) async -> Bool {
+        if loadingAreas.contains(e.id) { return false }
+        loadingAreas.insert(e.id)
+        defer { loadingAreas.remove(e.id) }
+        var req = URLRequest(url: e.bundleURL, timeoutInterval: 120)
+        req.setValue(Config.userAgent, forHTTPHeaderField: "User-Agent")
+        guard let (d, r) = try? await URLSession.shared.data(for: req), (r as? HTTPURLResponse)?.statusCode == 200,
+              (try? (d as NSData).decompressed(using: .zlib)) != nil else { return false }
+        try? d.write(to: areaFile(e.id), options: .atomic)
+        UserDefaults.standard.set(e.bundleSha1, forKey: "bundleSha1-\(e.id)")
+        return true
+    }
+
+    /// The map moved: keep the squares on screen loaded, and download the ones she hasn't got.
+    /// Nothing is downloaded when zoomed far out (a whole state at once), only what's already on the phone shown.
+    func showArea(_ box: [Double], zoom: Double) {
+        guard box.count == 4, !areas.isEmpty else { return }
+        let before = activeAreaIds()
+        activeBox = box
+        UserDefaults.standard.set(box, forKey: "lastVisibleBox")
+        let hits = areas.filter { $0.overlaps(box) }
+        let now = Date()
+        for e in hits { UserDefaults.standard.set(now, forKey: "areaOpened-\(e.id)") }
+        let need = zoom >= 8.5 ? hits.filter { !fm.fileExists(atPath: areaFile($0.id).path) } : []
+        if !need.isEmpty {
+            Task { @MainActor in
+                // nearest first, each shown as soon as it arrives
+                let c = LonLat((box[0] + box[2]) / 2, (box[1] + box[3]) / 2)
+                for e in need.sorted(by: { Geo.distance(c, center($0)) < Geo.distance(c, center($1)) }).prefix(4) {
+                    if await fetchArea(e) { await reloadBundles() }
+                }
+            }
+        } else if activeAreaIds() != before {
+            loadLocal()
+        }
+    }
+
+    /// Opens one square (a search result or saved trail there) and keeps it loaded.
+    func openArea(_ id: String) async {
+        guard let e = areas.first(where: { $0.id == id }) else { return }
+        UserDefaults.standard.set(Date(), forKey: "areaOpened-\(id)")
+        openedAreaIds.removeAll { $0 == id }
+        openedAreaIds.insert(id, at: 0)
+        if openedAreaIds.count > 3 { openedAreaIds.removeLast() }
+        if !fm.fileExists(atPath: areaFile(id).path) { await fetchArea(e) }
+        await reloadBundles()
+    }
+
+    /// The square a point is in, if any.
+    func area(at p: LonLat) -> RegionIndexEntry? { areas.first { $0.contains(p) } }
+
+    /// Squares not opened in 60 days are removed from the phone; ones holding a saved trail stay.
+    private func cleanOldAreas() {
+        let cutoff = Date().addingTimeInterval(-60 * 86_400)
+        let keep = Set(savedCopies.values.compactMap { area(at: $0.start)?.id })
+        for e in areas where fm.fileExists(atPath: areaFile(e.id).path) && !keep.contains(e.id) {
+            let opened = UserDefaults.standard.object(forKey: "areaOpened-\(e.id)") as? Date ?? .distantPast
+            if opened < cutoff { try? fm.removeItem(at: areaFile(e.id)) }
+        }
+    }
+
+    /// Names in squares not loaded now, best first: exact start, then nearest.
+    func searchAreaNames(_ q: String, near: LonLat) -> [AreaName] {
+        let k = q.lowercased().trimmingCharacters(in: .whitespaces)
+        guard k.count >= 3 else { return [] }
+        let loaded = Set(activeAreaIds().filter { fm.fileExists(atPath: areaFile($0).path) })
+        let hits = areaNames.filter { !loaded.contains($0.areaId) && $0.name.lowercased().contains(k) }
+        return hits.sorted { a, b in
+            let pa = a.name.lowercased().hasPrefix(k), pb = b.name.lowercased().hasPrefix(k)
+            if pa != pb { return pa }
+            return Geo.distance(near, a.coord) < Geo.distance(near, b.coord)
+        }
+    }
+
+    // MARK: saved trails kept whole, so they open even when their square isn't loaded
+
+    private var savedCopiesURL: URL { dir.appendingPathComponent("saved-trails.json") }
+    private(set) var savedCopies: [String: Trail] = [:]
+    private func saveCopies() { try? JSONEncoder().encode(savedCopies).write(to: savedCopiesURL, options: .atomic) }
 
     private func apply(_ bundles: [RegionBundle]) {
         var ts: [Trail] = [], ps: [Park] = []
@@ -216,15 +470,29 @@ final class DataStore: ObservableObject {
             }
         }
         places = named + heads
-        if let net = bundles.first(where: { $0.network != nil })?.network {
-            routeBuilder = RouteBuilder(network: net, trails: ts)
+        // one route builder for each region or square, made once per copy of its data
+        var made: [(RegionInfo, RouteBuilder)] = []
+        for bd in bundles {
+            guard let net = bd.network else { continue }
+            let k = bd.region.id + "|" + bd.builtAt
+            let rb = builderCache[k] ?? RouteBuilder(network: net, trails: bd.trails.filter { !$0.isVia })
+            builderCache[k] = rb
+            made.append((bd.region, rb))
         }
+        let live = Set(bundles.map { $0.region.id + "|" + $0.builtAt })
+        builderCache = builderCache.filter { live.contains($0.key) }
+        builders = made
+        routeBuilder = made.first?.1
         ts += myRoutes
         trails = ts.sorted { $0.name < $1.name }
         parks = ps.sorted { $0.trailIds.count > $1.trailIds.count }
         trailById = Dictionary((ts + vias).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         parkById = Dictionary(ps.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         aliases = bundles.reduce(into: [:]) { m, b in for (k, v) in b.aliases ?? [:] { m[k] = v } }
+        // a whole copy of each saved trail, so it opens when its square isn't loaded
+        var added = false
+        for id in savedIds where savedCopies[id] == nil { if let t = trailById[id], !t.isCustom { savedCopies[id] = t; added = true } }
+        if added { saveCopies() }
         // anything saved or viewed under a merged listing moves to the trail kept
         if savedIds.contains(where: { aliases[$0] != nil }) { savedIds = Set(savedIds.map { aliases[$0] ?? $0 }) }
         if recentIds.contains(where: { aliases[$0] != nil }) {
@@ -262,11 +530,11 @@ final class DataStore: ObservableObject {
               let index = try? JSONDecoder().decode(RegionIndex.self, from: data) else { return }
         regions = index.regions
         var changed = false
-        for r in index.regions {
+        for r in index.regions where r.onDemand != true {
             let local = dir.appendingPathComponent("region-\(r.id).json")
             let shaKey = "bundleSha1-\(r.id)"
             if fm.fileExists(atPath: local.path), UserDefaults.standard.string(forKey: shaKey) == r.bundleSha1 { continue }
-            var breq = URLRequest(url: Config.siteURL.appendingPathComponent(r.bundle), timeoutInterval: 120)
+            var breq = URLRequest(url: r.bundleURL, timeoutInterval: 120)
             breq.setValue(Config.userAgent, forHTTPHeaderField: "User-Agent")
             guard let (bd, br) = try? await URLSession.shared.data(for: breq),
                   (br as? HTTPURLResponse)?.statusCode == 200,

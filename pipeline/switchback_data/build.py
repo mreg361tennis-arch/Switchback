@@ -148,13 +148,20 @@ def main(argv=None):
 
     region = json.load(open(args.region))
     bbox = region["bbox"]
+    # an area square reads a little beyond its edges, so trails that start inside keep their far ends
+    grab = region.get("extract_bbox", bbox)
+    excluded = region.get("exclude_bboxes", [])   # covered by another region (Sedona and Flagstaff)
+
+    def owned(c):
+        return (bbox[0] <= c[0] <= bbox[2] and bbox[1] <= c[1] <= bbox[3]
+                and not any(e[0] <= c[0] <= e[2] and e[1] <= c[1] <= e[3] for e in excluded))
     os.makedirs(args.out, exist_ok=True)
     data_dir = os.path.join(args.out, "data")
     os.makedirs(data_dir, exist_ok=True)
     sampler = TerrainSampler(os.path.join(args.cache, "terrain"), zoom=14)
 
     log("OSM extract")
-    pbf = sources.osm_extract(args.cache, bbox, region.get("osm_extract", sources.GEOFABRIK_AZ), region["id"])
+    pbf = sources.osm_extract(args.cache, grab, region.get("osm_extract", sources.GEOFABRIK_AZ), region["id"])
     od = osm_mod.read_osm(pbf)
     log(f"OSM: {len(od.named_ways)} named trail names, {len(od.route_ways)} routes, "
         f"{len(od.trailheads)} trailheads, {len(od.parking)} parking, {len(od.parks)} park areas, "
@@ -163,14 +170,14 @@ def main(argv=None):
 
     log("NPS trails")
     try:
-        nps = sources.nps_trails(bbox)
+        nps = sources.nps_trails(grab)
     except Exception as e:
         log("NPS failed:", e)
         nps = []
     log(f"NPS: {len(nps)} features; units: {Counter(f['properties'].get('UNITCODE') for f in nps).most_common(8)}")
     log("USFS trails")
     try:
-        usfs = sources.usfs_trails(bbox)
+        usfs = sources.usfs_trails(grab)
     except Exception as e:
         log("USFS failed:", e)
         usfs = []
@@ -185,7 +192,7 @@ def main(argv=None):
     hints = [t[0] for t in od.trailheads] + od.parking
     trails = trails_mod.build_trails(chosen, sampler, hints, parks, places=od.places)
     # keep only trails that start inside the region
-    trails = [t for t in trails if bbox[0] <= t["start"][0] <= bbox[2] and bbox[1] <= t["start"][1] <= bbox[3]]
+    trails = [t for t in trails if owned(t["start"])]
     trails.sort(key=lambda t: t["name"])
     trails, aliases, merged = dedupe.dedupe(trails)
     log(f"merged {len(merged)} duplicate listings: {merged}")
@@ -377,10 +384,23 @@ def main(argv=None):
         if any(f in v["name"].lower() for f in famous):
             log(f"via: {v['name']}: {v['length_m'] / 1609.344:.2f} mi, gain {v['gain_m'] * 3.28084:.0f} ft, from {v['start']} "
                 f"({v['subtitle']}), parts {v['combo']['parts']}, ends {v['coords'][-1]}{', ' + v['wet_crossing'] if v.get('wet_crossing') else ''}")
+    loops = [t for t in loops if owned(t["start"])]
+    via_recs = [t for t in via_recs if owned(t["start"])]
     trails = trails + loops + via_recs
+    # loop and route ids are made from network positions, which repeat from one area square to the next
+    pre = region.get("id_prefix")
+    if pre:
+        made = {t["id"]: pre + t["id"] for t in trails if t["source"] in ("combo", "via")}
+        for t in trails:
+            t["id"] = made.get(t["id"], t["id"])
+            if t.get("combo", {}).get("spur_of"):
+                t["combo"]["spur_of"] = made.get(t["combo"]["spur_of"], t["combo"]["spur_of"])
+        renamed = {made.get(k, k): made.get(v, v) for k, v in aliases.items()}
+        aliases.clear()
+        aliases.update(renamed)
     # the same hike keeps its published id, so saved loops, reviews and hikes on the phone still find it
     try:
-        prev_pub = keep_ids.published_bundle(region["id"])
+        prev_pub = keep_ids.published_bundle(region["id"], base=region.get("published_base"))
     except Exception as e:
         if not os.environ.get("ALLOW_ID_CHANGE"):
             log(f"STOP: the published data couldn't be read to keep ids the same ({e}); saved loops on the phone "

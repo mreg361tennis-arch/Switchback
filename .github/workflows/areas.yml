@@ -1,0 +1,121 @@
+name: Trail data by area (squares in a release)
+
+on:
+  workflow_dispatch:
+    inputs:
+      areas:
+        description: "Area files under pipeline/areas, space separated"
+        default: "arizona missouri-east"
+      only:
+        description: "Build only squares whose id contains this (blank: all)"
+        default: ""
+  schedule:
+    - cron: "47 9 * * 1"   # Mondays, after the Sedona data run
+
+permissions:
+  contents: write
+
+concurrency:
+  group: areas
+  cancel-in-progress: false
+
+env:
+  RELEASE: data-areas
+  BASE: https://github.com/${{ github.repository }}/releases/download/data-areas
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      cells: ${{ steps.c.outputs.cells }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: c
+        working-directory: pipeline
+        run: |
+          A="${{ github.event.inputs.areas || 'arizona missouri-east' }}"
+          F=$(for a in $A; do printf 'areas/%s.json ' "$a"; done)
+          python -m switchback_data.cells $F cells "$BASE" > /tmp/all.json
+          python -c "import json,sys;p=json.load(open('/tmp/all.json'));o='${{ github.event.inputs.only }}';p=[x for x in p if o in x];print('cells='+json.dumps(p))" >> "$GITHUB_OUTPUT"
+          cat /tmp/all.json
+      - uses: actions/upload-artifact@v4
+        with: {name: cells, path: pipeline/cells}
+      - name: Week
+        id: week
+        run: echo "w=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
+      - name: State extracts, downloaded once for every square
+        uses: actions/cache@v4
+        with:
+          path: pipeline/.cache/osm
+          key: osm-areas-${{ steps.week.outputs.w }}
+          restore-keys: osm-areas-
+      - name: Download the state extracts (keeps last week's copy if Geofabrik is unreachable)
+        run: |
+          mkdir -p pipeline/.cache/osm
+          for u in $(python -c "import json,glob;print(' '.join(sorted({json.load(open(p))['osm_extract'] for p in glob.glob('pipeline/cells/*.json')})))"); do
+            f="pipeline/.cache/osm/$(basename "$u")"
+            if curl -4 -fL --retry 6 --retry-all-errors --retry-delay 20 -o "$f.new" "$u"; then mv "$f.new" "$f";
+            elif [ -s "$f" ]; then echo "::warning::Geofabrik unreachable; using the cached extract"; rm -f "$f.new";
+            else echo "::error::could not download $u"; exit 1; fi
+            ls -la "$f"
+          done
+
+  build:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      max-parallel: 12
+      matrix:
+        cell: ${{ fromJson(needs.plan.outputs.cells) }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12", cache: pip, cache-dependency-path: pipeline/requirements.txt}
+      - uses: actions/download-artifact@v4
+        with: {name: cells, path: pipeline/cells}
+      - name: Tools
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq osmium-tool
+          pip install -q -r pipeline/requirements.txt
+      - name: Week
+        id: week
+        run: echo "w=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
+      - name: State extracts (from the plan step)
+        uses: actions/cache/restore@v4
+        with:
+          path: pipeline/.cache/osm
+          key: osm-areas-${{ steps.week.outputs.w }}
+          restore-keys: osm-areas-
+      - name: Build the square
+        working-directory: pipeline
+        run: |
+          R="${{ matrix.cell }}"; ID=$(basename "$R" .json)
+          python -m switchback_data.build --region "$R" --out ../site --cache .cache --skip-tiles
+          python -m switchback_data.area_publish pack ../site "$ID" "$BASE" ../out
+      - name: Put it in the release
+        run: |
+          gh release view "$RELEASE" >/dev/null 2>&1 || gh release create "$RELEASE" --target main --title "Trail data by area" \
+            --notes "Trail data for Switchback, one file per square, built from OpenStreetMap (ODbL), NPS and USDA Forest Service data. The app loads the squares it needs." || true
+          for i in 1 2 3; do gh release upload "$RELEASE" out/* --clobber && break; sleep $((i * 15)); done
+
+  index:
+    needs: build
+    if: always()
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Merge the squares' lists
+        run: |
+          mkdir -p /tmp/m && cd /tmp/m
+          gh release download "$RELEASE" --pattern "*.meta.json" --clobber
+          cd "$GITHUB_WORKSPACE/pipeline"
+          python -m switchback_data.area_publish index /tmp/m /tmp/out
+          gh release upload "$RELEASE" /tmp/out/areas.json /tmp/out/names.json.deflate --clobber

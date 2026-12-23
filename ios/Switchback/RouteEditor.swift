@@ -1,3 +1,4 @@
+import CoreLocation
 import MapLibre
 import SwiftUI
 import SwitchbackCore
@@ -23,11 +24,18 @@ struct RouteEditorView: View {
     @State private var started = false
 
     private var isDraw: Bool { if case .draw = mode { return true } else { return false } }
+    /// Where the route is: the hike being extended, else where she is, else the map she last looked at.
+    private var anchor: LonLat? {
+        if case .extend(let t) = mode { return t.start }
+        if let c = CLLocationManager().location?.coordinate { return LonLat(c.longitude, c.latitude) }
+        return store.lastCenter
+    }
+    private var builder: RouteBuilder? { store.routeBuilder(at: anchor) }
 
     var body: some View {
         NavigationStack {
             Group {
-                if let b = store.routeBuilder { editor(b) } else {
+                if let b = builder { editor(b) } else {
                     Text("Drawing routes needs the latest trail data. Connect to the internet once and open the app again.")
                         .multilineTextAlignment(.center).padding(30)
                 }
@@ -38,7 +46,7 @@ struct RouteEditorView: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") {
-                        if let b = store.routeBuilder { name = b.suggestedName(draft.pieces) }
+                        if let b = builder { name = b.suggestedName(draft.pieces) }
                         naming = true
                     }
                     .disabled(draft.length < 50)
@@ -173,6 +181,7 @@ struct RouteEditorView: View {
 
     private func startBounds(_ b: RouteBuilder) -> [Double]? {
         if case .extend(let t) = mode { return t.bbox }
+        if let a = anchor, let e = store.area(at: a) { return e.bbox }
         return store.regionInfos.first?.bbox
     }
 
@@ -238,7 +247,7 @@ struct RouteEditorView: View {
     }
 
     private func save() {
-        guard let b = store.routeBuilder else { return }
+        guard let b = builder else { return }
         let suggested = b.suggestedName(draft.pieces)
         let final = name.trimmingCharacters(in: .whitespaces).isEmpty ? suggested : name.trimmingCharacters(in: .whitespaces)
         let id = "custom-" + UUID().uuidString.prefix(8).lowercased()

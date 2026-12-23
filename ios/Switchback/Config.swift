@@ -5,6 +5,10 @@ enum Config {
     static let siteURL = URL(string: "https://mreg361tennis-arch.github.io/Switchback")!
     static var styleURL: URL { siteURL.appendingPathComponent("style.json") }
     static var regionsIndexURL: URL { siteURL.appendingPathComponent("data/regions.json") }
+    /// Area squares (Arizona, eastern Missouri, more to come) live in a GitHub release: no size or download limit.
+    static let areasBase = URL(string: "https://github.com/mreg361tennis-arch/Switchback/releases/download/data-areas")!
+    static var areasIndexURL: URL { areasBase.appendingPathComponent("areas.json") }
+    static var areaNamesURL: URL { areasBase.appendingPathComponent("names.json.deflate") }
     static let userAgent = "SwitchbackHikingApp/0.4 (personal hiking app; https://github.com/mreg361tennis-arch/Switchback)"
 
     /// OpenFreeMap allows offline downloads of at most 3,000 tiles and 50 MB each (terms, Dec 19, 2026).

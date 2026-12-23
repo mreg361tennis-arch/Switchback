@@ -9,6 +9,7 @@ used by a different listing before, so an old saved id never opens the wrong hik
 import json
 import math
 import os
+import urllib.error
 import urllib.request
 from typing import Dict, List, Optional
 
@@ -175,16 +176,21 @@ def apply(trails: List[dict], old: Optional[List[dict]], aliases: Dict[str, str]
     return rename
 
 
-def published_bundle(region_id: str, site: Optional[str] = None):
-    """(listings, aliases) of the data now live on the site; None when there is none; raises when it can't be read."""
+def published_bundle(region_id: str, site: Optional[str] = None, base: Optional[str] = None):
+    """(listings, aliases) of the data now live; None when there is none; raises when it can't be read.
+    `base` is a release download address for area squares (files <id>.meta.json and <id>.json.deflate)."""
+    import zlib
     site = site or os.environ.get("SITE_URL", "https://mreg361tennis-arch.github.io/Switchback")
+    meta_url = f"{base}/{region_id}.meta.json" if base else f"{site}/data/regions/{region_id}.meta.json"
     try:
-        with urllib.request.urlopen(f"{site}/data/regions/{region_id}.meta.json", timeout=30) as r:
+        with urllib.request.urlopen(urllib.request.Request(meta_url, headers={"User-Agent": "Switchback-data"}), timeout=30) as r:
             json.load(r)
     except urllib.error.HTTPError as e:
         if e.code == 404:
-            return None   # a region not published yet
+            return None   # not published yet
         raise
-    with urllib.request.urlopen(f"{site}/data/regions/{region_id}.json", timeout=120) as r:
-        b = json.load(r)
+    url = f"{base}/{region_id}.json.deflate" if base else f"{site}/data/regions/{region_id}.json"
+    with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "Switchback-data"}), timeout=120) as r:
+        raw = r.read()
+    b = json.loads(zlib.decompress(raw, -15) if base else raw)
     return b.get("trails", []), b.get("aliases") or {}

@@ -266,7 +266,7 @@ struct TrailDetailView: View {
         }
         .buttonStyle(.bordered)
         .accessibilityIdentifier("trailDirectionsButton")
-        if let b = store.routeBuilder, !b.pieces(for: trail).isEmpty {
+        if let b = store.routeBuilder(at: trail.start), !b.pieces(for: trail).isEmpty {
             Button { extending = true } label: {
                 Label("Extend this hike", systemImage: "point.topleft.down.to.point.bottomright.curvepath").frame(maxWidth: .infinity)
             }
