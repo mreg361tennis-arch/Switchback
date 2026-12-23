@@ -433,7 +433,7 @@ struct RecapView: View {
     private func replay() { shown = 0; playing = true; Task { await play() } }
 
     /// About 30 steps a second for 12 seconds; the camera follows the head of the line, tilted.
-    private func play() async {
+    @MainActor private func play() async {
         let n = hike.path.count
         guard n > 1 else { shown = n; playing = false; return }
         try? await Task.sleep(nanoseconds: 900_000_000)   // let the map load first
