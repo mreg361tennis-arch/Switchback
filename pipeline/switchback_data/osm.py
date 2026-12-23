@@ -255,9 +255,13 @@ class _Main(osmium.SimpleHandler):
         if _usable_trail(t) or (routes and t.get("highway")):
             name = t.get("name")
             if name and _usable_trail(t):
-                self.data.named_ways[name].append(coords)
-                info = {k: t[k] for k in ("surface", "dog", "wheelchair", "fee") if t.get(k)}
-                self.data.way_info[name].append((info, sum(_seg_m(a, b) for a, b in zip(coords, coords[1:]))))
+                # a stretch two trails share is often named for both ("Dogwood Trail / White Connector 1"):
+                # it belongs to each, so neither trail comes out in pieces
+                parts = [p for p in re.split(r"\s*(?:\s/\s|;)\s*", name) if len(p) >= 3]
+                for n in (parts if len(parts) > 1 else [name]):
+                    self.data.named_ways[n].append(coords)
+                    info = {k: t[k] for k in ("surface", "dog", "wheelchair", "fee") if t.get(k)}
+                    self.data.way_info[n].append((info, sum(_seg_m(a, b) for a, b in zip(coords, coords[1:]))))
             for rn in routes:
                 self.data.route_ways[rn].append(coords)
         if coords[0] == coords[-1] and (t.get("amenity") in ("parking", "toilets", "drinking_water") or t.get("highway") == "trailhead"):
