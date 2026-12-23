@@ -22,7 +22,7 @@ enum SheetDetent { case peek, half, full }
 
 enum TrailSort: String, CaseIterable, Identifiable {
     case closest = "Closest to map center", shortest = "Shortest", longest = "Longest",
-         leastGain = "Least climbing", mostGain = "Most climbing", scenic = "Most scenic", name = "A to Z"
+         leastGain = "Least climbing", mostGain = "Most climbing", scenic = "Most scenic", recommended = "Top recommended", name = "A to Z"
     var id: String { rawValue }
 }
 
@@ -64,6 +64,7 @@ struct ExploreView: View {
     @State private var directionsTo: Place?
     @State private var showAllLoops = false
     @StateObject private var preloader = PhotoPreloader.shared
+    @StateObject private var recommend = RecommendStore.shared
     @Environment(\.scenePhase) private var scenePhase
     @State private var handle = MapHandle()
     // area downloads
@@ -80,6 +81,12 @@ struct ExploreView: View {
             t.start.lon >= visible[0] && t.start.lon <= visible[2] && t.start.lat >= visible[1] && t.start.lat <= visible[3]
         }
     }
+    /// The town most trails in view belong to, with its state.
+    private var mainTown: (String, String)? {
+        let c = Dictionary(grouping: inView.compactMap { t in t.city.map { ($0, t.state ?? "") } }, by: { $0.0 })
+        guard let best = c.max(by: { $0.value.count < $1.value.count }) else { return nil }
+        return (best.key, best.value.first?.1 ?? "")
+    }
     private var center: LonLat { LonLat((visible[0] + visible[2]) / 2, (visible[1] + visible[3]) / 2) }
     private var sorted: [Trail] {
         let c = center
@@ -90,6 +97,13 @@ struct ExploreView: View {
         case .leastGain: return inView.sorted { $0.gainM < $1.gainM }
         case .mostGain: return inView.sorted { $0.gainM > $1.gainM }
         case .scenic: return inView.sorted { ($0.scenic?.score ?? 0) > ($1.scenic?.score ?? 0) }
+        case .recommended:
+            // lists first (fewer than 3 lists found: by scenery alone), then scenery
+            return inView.sorted { a, b in
+                let la = recommend.lists(for: a)?.count ?? 0, lb = recommend.lists(for: b)?.count ?? 0
+                if la != lb { return la > lb }
+                return (a.scenic?.score ?? 0) > (b.scenic?.score ?? 0)
+            }
         case .name: return inView.sorted { $0.name < $1.name }
         }
     }
@@ -464,6 +478,12 @@ struct ExploreView: View {
         }
         .scrollDismissesKeyboard(.immediately)
         .accessibilityIdentifier("trailList")
+        .task(id: sort == .recommended ? (mainTown?.0 ?? "") : "") {
+            // only when she sorts by it: the town most of the trails in view belong to
+            guard sort == .recommended, let mt = mainTown else { return }
+            let area = store.trails.filter { ($0.city ?? "") == mt.0 && !$0.isCustom }
+            await recommend.ensure(town: mt.0, state: mt.1, trails: area)
+        }
         // browsing: photos start half a second after the list settles, stop when it changes or Explore closes
         .task(id: "\(sort.rawValue)|\(String(describing: filter))|\(visible.map { Int($0 * 100) })|\(query.isEmpty)") {
             guard query.isEmpty, detent != .peek else { return }
@@ -503,6 +523,13 @@ struct ExploreView: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("lastViewed")
+            }
+        }
+        if sort == .recommended {
+            if let town = recommend.loading {
+                HStack { ProgressView(); Text("Reading best-hikes lists for \(town)…") }.font(.subheadline).foregroundStyle(.secondary)
+            } else if let n = recommend.note {
+                Text(n).font(.subheadline).foregroundStyle(.secondary).accessibilityIdentifier("recommendNote")
             }
         }
         let list = sorted
@@ -868,6 +895,9 @@ struct TrailCard: View {
                 Text("\(Units.feet(trail.gainM)) gain · \(trail.routeLabel)").font(.subheadline).foregroundStyle(.secondary)
                 if !trail.scenicLine.isEmpty {
                     Text(trail.scenicLine).font(.subheadline).foregroundStyle(Color.brand).lineLimit(2)
+                }
+                if let r = RecommendStore.shared.lists(for: trail) {
+                    Label("On \(r.count) of \(r.of) best-hikes lists", systemImage: "hand.thumbsup.fill").font(.subheadline)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)

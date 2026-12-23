@@ -43,6 +43,7 @@ struct TrailDetailView: View {
                             actions(trail)
                         }
                         Group {
+                            RecommendedRow(trail: trail)
                             WeatherSection(extras: extras)
                             goodToKnow(trail)
                             LandmarksSection(trail: trail)
