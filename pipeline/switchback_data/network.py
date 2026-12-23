@@ -193,7 +193,6 @@ def build(trails: List[dict], connectors: Optional[List[List[Coord]]] = None) ->
 # MARK: loops
 
 MIN_LOOP_M = 1609.0        # 1 mile
-MIN_LOOP_NAMED_M = 1200.0  # 0.75 mi, for a loop that starts at a named trailhead (short walks people do take)
 MAX_LOOP_M = 15 * 1609.344
 MAX_GAIN_M = 3500 / 3.28084
 MAX_STEM_M = 1500.0
@@ -393,7 +392,7 @@ def find_loops(trails: List[dict], net: dict, max_loops: Optional[int] = None, t
             if fwd is None:
                 continue
             length = sum(E[x][5] for x, _ in fwd)
-            if not ((MIN_LOOP_NAMED_M if at_named(s) else MIN_LOOP_M) <= length <= MAX_LOOP_M):
+            if not (MIN_LOOP_M <= length <= MAX_LOOP_M):
                 continue
             share = defaultdict(float)
             for x in cyc:
