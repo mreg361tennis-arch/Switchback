@@ -1,0 +1,59 @@
+name: Screen pictures on an iPhone 16 simulator (by hand)
+
+on:
+  workflow_dispatch:
+    inputs:
+      tests:
+        description: "UI test classes, space separated"
+        default: "AllTrailsBarShots"
+  push:
+    branches: [next]
+    paths: [".github/workflows/shots.yml", "ios/Switchback/AllTrailsView.swift"]
+
+permissions:
+  contents: write
+
+jobs:
+  shots:
+    runs-on: macos-26
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pick Xcode
+        run: |
+          X=$(ls -d /Applications/Xcode_*.app | grep -v -i beta | sort -V | tail -1)
+          sudo xcode-select -s "$X"; xcodebuild -version
+      - name: Generate Xcode project
+        working-directory: ios
+        run: brew install xcodegen >/dev/null && xcodegen generate
+      - name: Run the picture tests
+        working-directory: ios
+        run: |
+          RT=$(xcrun simctl list runtimes -j | python3 -c "import json,sys;r=[x for x in json.load(sys.stdin)['runtimes'] if x['platform']=='iOS' and x['isAvailable']];print(r[-1]['identifier'])")
+          T=$(xcrun simctl list devicetypes -j | python3 -c "import json,sys;print(next(d['identifier'] for d in json.load(sys.stdin)['devicetypes'] if d['name']=='iPhone 16'))")
+          DEV=$(xcrun simctl create "CI iPhone 16" "$T" "$RT")
+          xcrun simctl boot "$DEV"; xcrun simctl bootstatus "$DEV" -b
+          ONLY=""; for t in ${{ github.event.inputs.tests || 'AllTrailsBarShots' }}; do ONLY="$ONLY -only-testing:SwitchbackUITests/$t"; done
+          set -o pipefail
+          xcodebuild test -project Switchback.xcodeproj -scheme Switchback -derivedDataPath build-sim \
+            -destination "id=$DEV" -resultBundlePath "$RUNNER_TEMP/shots.xcresult" CODE_SIGNING_ALLOWED=NO $ONLY 2>&1 \
+            | grep -E "Test Case|error:|SHOT|BUILD" | tail -40
+      - name: Publish the pictures to the ci-shots branch
+        if: always()
+        run: |
+          mkdir -p shots && cd shots
+          xcrun xcresulttool export attachments --path "$RUNNER_TEMP/shots.xcresult" --output-path . 2>&1 | tail -2 || true
+          python3 - <<'PY' || true
+          import json, os
+          for m in json.load(open("manifest.json")):
+              for a in m.get("attachments", []):
+                  src, name = a.get("exportedFileName"), a.get("suggestedHumanReadableName", "")
+                  if src and os.path.exists(src):
+                      os.rename(src, (name.split("_")[0] + ".png") if name else src)
+          PY
+          find . -type f ! -name '*.png' -delete || true
+          ls -la
+          git init -q -b ci-shots
+          git -c user.name=ci -c user.email=ci@users.noreply.github.com add -A
+          git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm "Pictures for ${GITHUB_SHA}" || exit 0
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" ci-shots

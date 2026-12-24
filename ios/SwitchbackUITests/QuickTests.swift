@@ -180,3 +180,27 @@ final class TrailPageScrollTests: XCTestCase {
         XCTAssertLessThan(map.frame.minY, m0 - 20, "swiping up on the map didn't scroll the page")
     }
 }
+
+/// A picture of the AllTrails tab's bottom bar at iPhone 16 width, with and without the notice, at normal
+/// and at the largest standard text size (no AllTrails page is loaded in tests).
+final class AllTrailsBarShots: XCTestCase {
+    func testBarPictures() throws {
+        for (name, args) in [("alltrails-bar", ["-AllTrailsBarDemo"]),
+                             ("alltrails-notice", ["-AllTrailsBarDemo", "-AllTrailsNoticeDemo"]),
+                             ("alltrails-bar-large-text", ["-AllTrailsBarDemo", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"])] {
+            let app = XCUIApplication()
+            app.launchArguments = ["-UITest"] + args
+            app.launch()
+            let tab = app.tabBars.buttons["AllTrails"]
+            XCTAssertTrue(tab.waitForExistence(timeout: 30), "no AllTrails tab")
+            tab.tap()
+            let export = app.buttons["exportToSwitchback"]
+            XCTAssertTrue(export.waitForExistence(timeout: 10), "no export button")
+            XCTAssertLessThan(export.frame.height, 50, "export button is \(export.frame.height) pt tall: it wraps")
+            print("SHOT \(name): export button \(export.frame)")
+            sleep(1)
+            let a = XCTAttachment(screenshot: app.screenshot()); a.name = name; a.lifetime = .keepAlways; add(a)
+            app.terminate()
+        }
+    }
+}

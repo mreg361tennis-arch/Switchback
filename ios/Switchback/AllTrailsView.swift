@@ -14,12 +14,11 @@ struct AllTrailsView: View {
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 0) {
-                AllTrailsWebView(browser: web).ignoresSafeArea(edges: .bottom)
-                if let m = web.message { messageBar(m) }
-                toolbar
-            }
-            .navigationBarHidden(true)
+            AllTrailsWebView(browser: web)
+                .overlay(alignment: .bottom) { if let m = web.message { notice(m).padding(10).transition(.move(edge: .bottom).combined(with: .opacity)) } }
+                .safeAreaInset(edge: .bottom, spacing: 0) { bar }
+                .navigationBarHidden(true)
+                .animation(.snappy, value: web.message)
         }
         .onAppear {
             web.onFile = { data in Task { @MainActor in await GPXOpener.open(data, store: store, app: app) } }
@@ -28,44 +27,99 @@ struct AllTrailsView: View {
         .onChange(of: app.allTrailsURL) { _, u in if let u { web.load(u); app.allTrailsURL = nil } }
     }
 
-    private var toolbar: some View {
-        HStack(spacing: 18) {
-            Button { web.view.goBack() } label: { Image(systemName: "chevron.backward") }.disabled(!web.canGoBack)
-            Button { web.view.goForward() } label: { Image(systemName: "chevron.forward") }.disabled(!web.canGoForward)
-            Button { web.view.reload() } label: { Image(systemName: "arrow.clockwise") }
+    /// One slim row: back and forward, the export on a trail page, and everything else in one menu.
+    private var bar: some View {
+        HStack(spacing: 4) {
+            iconButton("chevron.backward", "Back", enabled: web.canGoBack) { web.view.goBack() }
+            iconButton("chevron.forward", "Forward", enabled: web.canGoForward) { web.view.goForward() }
+            Spacer(minLength: 8)
+            if web.trailURL != nil { exportButton }
             Menu {
-                Toggle("Desktop site", isOn: Binding(get: { web.desktop }, set: { web.setDesktop($0) }))
-                if let u = web.trailURL { Button("Open in AllTrails app") { AllTrailsBrowser.openInApp(u) } }
-            } label: { Image(systemName: "ellipsis.circle") }
-            Spacer()
-            if web.trailURL != nil {
-                Button { web.export() } label: {
-                    if web.exporting { ProgressView().tint(.white) } else { Label("Export to Switchback", systemImage: "square.and.arrow.down") }
+                Button { web.view.reload() } label: { Label("Reload", systemImage: "arrow.clockwise") }
+                Toggle(isOn: Binding(get: { web.desktop }, set: { web.setDesktop($0) })) { Label("Desktop site", systemImage: "desktopcomputer") }
+                if let u = web.trailURL {
+                    Button { AllTrailsBrowser.openInApp(u) } label: { Label("Open in AllTrails app", systemImage: "arrow.up.forward.app") }
                 }
-                .buttonStyle(.borderedProminent).tint(Color.brand).foregroundStyle(.white)
-                .disabled(web.exporting)
-                .accessibilityIdentifier("exportToSwitchback")
+            } label: {
+                Image(systemName: "ellipsis").font(.body.weight(.semibold)).frame(width: 40, height: 40).contentShape(Rectangle())
             }
+            .accessibilityLabel("More")
         }
-        .font(.title3)
-        .padding(.horizontal, 16).padding(.vertical, 8)
+        .padding(.horizontal, 8)
+        .frame(height: 48)
         .background(.bar)
+        .overlay(alignment: .top) { Divider() }
     }
 
-    private func messageBar(_ m: String) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(m).font(.subheadline)
-            HStack {
-                if web.offerApp, let u = web.trailURL {
-                    Button("Open in AllTrails app") { AllTrailsBrowser.openInApp(u) }.buttonStyle(.bordered)
+    private func iconButton(_ name: String, _ label: String, enabled: Bool, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: name).font(.body.weight(.semibold)).frame(width: 40, height: 40).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(enabled ? Color.primary : Color.secondary.opacity(0.4))
+        .disabled(!enabled)
+        .accessibilityLabel(label)
+    }
+
+    /// Always one line: the full label when it fits, "Export" at large text sizes, else just the icon.
+    private var exportButton: some View {
+        Button { web.export() } label: {
+            Group {
+                if web.exporting {
+                    ProgressView().tint(.white).frame(width: 36)
+                } else {
+                    ViewThatFits(in: .horizontal) {
+                        Label("Export to Switchback", systemImage: "square.and.arrow.down")
+                        Label("Export", systemImage: "square.and.arrow.down")
+                        Image(systemName: "square.and.arrow.down")
+                    }
                 }
-                Spacer()
-                Button("OK") { web.message = nil; web.offerApp = false }
+            }
+            .font(.subheadline.weight(.semibold))
+            .lineLimit(1)
+            .padding(.horizontal, 14)
+            .frame(height: 34)
+            .foregroundStyle(.white)
+            .background(Color.brand, in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .disabled(web.exporting)
+        .accessibilityLabel("Export to Switchback")
+        .accessibilityIdentifier("exportToSwitchback")
+    }
+
+    /// A small card over the bottom of the page: what happened, and the one thing to tap next.
+    private func notice(_ m: String) -> some View {
+        HStack(alignment: .center, spacing: 10) {
+            Text(m).font(.footnote).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            VStack(spacing: 6) {
+                if web.offerApp, let u = web.trailURL {
+                    Button { AllTrailsBrowser.openInApp(u); web.message = nil } label: {
+                        Text("Open app").font(.footnote.weight(.semibold)).lineLimit(1)
+                            .padding(.horizontal, 12).frame(height: 30).foregroundStyle(.white).background(Color.brand, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("openAllTrailsApp")
+                }
+                if let d = web.details {
+                    Button { UIPasteboard.general.string = d } label: {
+                        Text("Copy details").font(.caption2).lineLimit(1).foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("copyExportDetails")
+                }
+                Button { web.message = nil; web.offerApp = false } label: {
+                    Image(systemName: "xmark").font(.caption.weight(.bold)).foregroundStyle(.secondary).frame(width: 30, height: 26)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Close")
             }
         }
         .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(.secondarySystemBackground))
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+        .shadow(color: .black.opacity(0.15), radius: 8, y: 2)
+        .accessibilityIdentifier("allTrailsNotice")
     }
 }
 
@@ -109,7 +163,21 @@ final class AllTrailsBrowser: NSObject, ObservableObject, WKNavigationDelegate, 
         view.allowsBackForwardNavigationGestures = true
     }
 
-    func loadHomeIfEmpty() { if view.url == nil { load(URL(string: "https://www.alltrails.com/")!) } }
+    func loadHomeIfEmpty() {
+        // UI tests: no AllTrails page at all; -AllTrailsBarDemo shows the bar as on a trail page, with a notice
+        if Config.isUITest {
+            if ProcessInfo.processInfo.arguments.contains("-AllTrailsBarDemo"), trailURL == nil {
+                trailURL = URL(string: "https://www.alltrails.com/trail/us/arizona/demo")
+                if ProcessInfo.processInfo.arguments.contains("-AllTrailsNoticeDemo") {
+                    message = "Switchback couldn't find AllTrails' export on this page. " + Self.appSteps
+                    offerApp = true
+                    details = "phone page, noexport: Open in app | Map"
+                }
+            }
+            return
+        }
+        if view.url == nil { load(URL(string: "https://www.alltrails.com/")!) }
+    }
     func load(_ u: URL) {
         guard let h = u.host, h == "alltrails.com" || h.hasSuffix(".alltrails.com") else { return }
         view.load(URLRequest(url: u))
@@ -127,36 +195,77 @@ final class AllTrailsBrowser: NSObject, ObservableObject, WKNavigationDelegate, 
         }
     }
 
-    // MARK: export: press AllTrails' own controls, once
+    // MARK: export: press AllTrails' own route export, once
+
+    /// The steps to get the file from the AllTrails app, which is known to work.
+    static let appSteps = "In the AllTrails app: ⋯ › Export route file › GPX Track, then share it to Switchback."
 
     func export() {
         guard !exporting else { return }
-        exporting = true; fileArrived = false; message = nil; offerApp = false
+        exporting = true; fileArrived = false; message = nil; offerApp = false; details = nil
         Task { @MainActor in
-            let step: String = await withCheckedContinuation { c in
-                view.callAsyncJavaScript(Self.exportScript, arguments: [:], in: nil, in: .page) { r in
-                    switch r {
-                    case .success(let v): c.resume(returning: (v as? String) ?? "done")
-                    case .failure: c.resume(returning: "error")
-                    }
-                }
+            var step = await runExport()
+            // AllTrails' phone page has no export: try their desktop page once, in this same view
+            if step != "done" && step != "signin" && !desktop {
+                oneOffDesktop = true
+                await reloadAndWait()
+                step = await runExport()
             }
-            if step != "done" {
-                exporting = false
-                message = step == "signin"
-                    ? "AllTrails is asking you to sign in. Sign in on the page, then tap Export to Switchback again."
-                    : "Switchback couldn't find AllTrails' export on this page (\(step)). You can export it from the AllTrails app and share it to Switchback."
-                offerApp = step != "signin"
-                return
+            if step == "done" {
+                for _ in 0..<30 where !fileArrived { try? await Task.sleep(nanoseconds: 500_000_000) }
             }
-            // wait up to 15 s for the file the export makes
-            for _ in 0..<30 where !fileArrived { try? await Task.sleep(nanoseconds: 500_000_000) }
+            if oneOffDesktop {   // back to the phone page
+                oneOffDesktop = false
+                if !fileArrived { await reloadAndWait() }
+            }
             exporting = false
-            if !fileArrived {
-                message = "AllTrails' site sent no file. In the AllTrails app: the trail's ⋯ menu, Export route file, GPX Track, then share it to Switchback."
+            guard !fileArrived else { return }
+            if step == "signin" {
+                message = "Sign in to AllTrails on this page first, then tap Export again."
+                offerApp = false
+            } else {
+                message = (step == "done" ? "AllTrails' site sent no file. " : "Switchback couldn't find AllTrails' export on this page. ") + Self.appSteps
                 offerApp = true
             }
         }
+    }
+
+    private var oneOffDesktop = false
+    private var loadWaiter: CheckedContinuation<Void, Never>?
+
+    private func reloadAndWait() async {
+        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+            loadWaiter = c
+            view.reload()
+            Task { @MainActor in   // never wait more than 12 s
+                try? await Task.sleep(nanoseconds: 12_000_000_000)
+                if let w = self.loadWaiter { self.loadWaiter = nil; w.resume() }
+            }
+        }
+        try? await Task.sleep(nanoseconds: 1_000_000_000)   // the page draws its menus after loading
+    }
+
+    /// Labels of the buttons and links the export looked at (no route, nothing from her account), for
+    /// working out AllTrails' real wording when the export can't find its way.
+    @Published var details: String?
+
+    private func runExport() async -> String {
+        let raw: String = await withCheckedContinuation { c in
+            view.callAsyncJavaScript(Self.exportScript, arguments: [:], in: nil, in: .page) { r in
+                switch r {
+                case .success(let v): c.resume(returning: (v as? String) ?? "")
+                case .failure: c.resume(returning: "")
+                }
+            }
+        }
+        struct R: Decodable { var step: String; var labels: [String] }
+        guard let r = try? JSONDecoder().decode(R.self, from: Data(raw.utf8)) else { return "noexport" }
+        if r.step != "done" {
+            let layout = (desktop || oneOffDesktop) ? "desktop" : "phone"
+            let line = "\(layout) page, \(r.step): " + r.labels.joined(separator: " | ")
+            details = details.map { $0 + "\n" + line } ?? line
+        }
+        return r.step
     }
 
     private func received(_ data: Data) {
@@ -177,7 +286,7 @@ final class AllTrailsBrowser: NSObject, ObservableObject, WKNavigationDelegate, 
 
     func webView(_ w: WKWebView, decidePolicyFor a: WKNavigationAction, preferences: WKWebpagePreferences,
                  decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy, WKWebpagePreferences) -> Void) {
-        preferences.preferredContentMode = desktop ? .desktop : .mobile
+        preferences.preferredContentMode = desktop || oneOffDesktop ? .desktop : .mobile
         if a.shouldPerformDownload { decisionHandler(.download, preferences); return }
         decisionHandler(.allow, preferences)
     }
@@ -198,7 +307,10 @@ final class AllTrailsBrowser: NSObject, ObservableObject, WKNavigationDelegate, 
     func webView(_ w: WKWebView, navigationAction: WKNavigationAction, didBecome d: WKDownload) { d.delegate = self }
     func webView(_ w: WKWebView, navigationResponse: WKNavigationResponse, didBecome d: WKDownload) { d.delegate = self }
 
-    func webView(_ w: WKWebView, didFinish n: WKNavigation!) { refresh() }
+    func webView(_ w: WKWebView, didFinish n: WKNavigation!) {
+        refresh()
+        if let c = loadWaiter { loadWaiter = nil; c.resume() }
+    }
     func webView(_ w: WKWebView, didCommit n: WKNavigation!) { refresh() }
 
     private func refresh() {
@@ -260,16 +372,19 @@ final class AllTrailsBrowser: NSObject, ObservableObject, WKNavigationDelegate, 
     })();
     """
 
-    /// Presses AllTrails' own controls in order: the export entry, GPX Track, then the export button.
-    /// Returns "done", "signin", or which control it couldn't find. Labels come from AllTrails' help page
-    /// and are matched loosely, so a small wording change still works.
-    static let exportScript = """
+    /// Presses AllTrails' own route export and nothing else: a control whose words say export, then GPX Track,
+    /// then the export button. Never a share, more or navigate button (a share button opens the phone's
+    /// share sheet for the page link, which is what happened in 0.7.0). Returns "done", "signin" or
+    /// "noexport". Labels come from AllTrails' help page (Hit the trail > Export map file) and are matched
+    /// loosely.
+    static let exportScript = #"""
     function visible(el) { var r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; }
+    function label(el) { return (el.innerText || el.getAttribute('aria-label') || el.getAttribute('title') || '').trim(); }
     function find(re) {
-      var els = document.querySelectorAll('button, a, [role=button], [role=menuitem], [role=option], [role=radio], label, li');
+      var els = document.querySelectorAll('button, a, [role=button], [role=menuitem], [role=option], [role=radio], label');
       for (var i = 0; i < els.length; i++) {
-        var t = (els[i].innerText || els[i].getAttribute('aria-label') || '').trim();
-        if (t && t.length < 60 && re.test(t) && visible(els[i])) return els[i];
+        var t = label(els[i]);
+        if (t && t.length < 40 && re.test(t) && !/share|send|copy link/i.test(t) && visible(els[i])) return els[i];
       }
       return null;
     }
@@ -277,23 +392,43 @@ final class AllTrailsBrowser: NSObject, ObservableObject, WKNavigationDelegate, 
       for (var t = 0; t < ms; t += 250) { var e = find(re); if (e) return e; await new Promise(r => setTimeout(r, 250)); }
       return null;
     }
-    if (find(/^(log in|sign in|sign up)/i) && !find(/export/i)) return 'signin';
-    var entry = find(/export (map|route) file|^export$/i);
-    if (!entry) {
-      var hit = await waitFor(/^(hit the trail|navigate|more|share)$/i, 3000);
-      if (hit) hit.click();
-      entry = await waitFor(/export (map|route) file|^export/i, 4000);
+    var exportRe = /^export( (map|route|gpx))?( file)?$/i;
+    var seen = [];
+    function note() {
+      var els = document.querySelectorAll('button, a, [role=button], [role=menuitem]');
+      for (var i = 0; i < els.length && seen.length < 60; i++) {
+        var t = label(els[i]).replace(/\s+/g, ' ');
+        if (t && t.length < 40 && visible(els[i]) && seen.indexOf(t) < 0) seen.push(t);
+      }
     }
-    if (!entry) return 'no export menu';
+    function result(step) { note(); return JSON.stringify({ step: step, labels: seen }); }
+    var entry = find(exportRe);
+    if (!entry) {
+      // menus that may hold the export, tried one at a time; each one without it is closed again
+      var menus = [/^hit the trail$/i, /^(more|more options|options|actions)$/i, /^(…|⋯|\.\.\.)$/];
+      for (var m = 0; m < menus.length && !entry; m++) {
+        var btn = find(menus[m]);
+        if (!btn) continue;
+        btn.click();
+        entry = await waitFor(exportRe, 2500);
+        if (!entry) {
+          note();
+          document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+          if (visible(btn)) btn.click();
+          await new Promise(r => setTimeout(r, 400));
+        }
+      }
+    }
+    if (!entry) return result(find(/^(log in|sign in)$/i) ? 'signin' : 'noexport');
     entry.click();
-    var gpx = await waitFor(/gpx track/i, 4000);
-    if (!gpx) { if (find(/upgrade|peak|plus/i) && !find(/gpx/i)) return 'no export option on this account'; return 'no GPX Track option'; }
+    var gpx = await waitFor(/^gpx( track)?$/i, 4000);
+    if (!gpx) return result('nogpx');
     gpx.click();
     var go = await waitFor(/^(export|download)$/i, 4000);
-    if (!go) return 'no Export button';
+    if (!go || go === entry) return result('nobutton');
     go.click();
-    return 'done';
-    """
+    return JSON.stringify({ step: 'done', labels: [] });
+    """#
 }
 
 /// Keeps the page's message handler from holding the browser.
