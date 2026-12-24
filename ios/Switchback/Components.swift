@@ -1,4 +1,5 @@
 import Charts
+import MapLibre
 import SwiftUI
 import UIKit
 import SwitchbackCore
@@ -128,6 +129,8 @@ struct DownloadButton: View {
     var compact = false
     var start: (Set<DownloadInfo.Layer>) -> Void
     @State private var asking = false
+    /// a finished or running download was tapped: keep, remove or cancel it here
+    @State private var managing = false
 
     private var split: (base: Int, extras: Int)? {
         guard let total = estimate else { return nil }
@@ -144,12 +147,17 @@ struct DownloadButton: View {
         if compact {
             compactBody
         } else if let g = offline.group(kind: kind, id: id) {
-            if g.isComplete {
-                Label("Downloaded · \(Units.bytes(Int(g.bytes)))", systemImage: "checkmark.circle.fill")
-                    .foregroundStyle(.green)
-            } else {
-                ProgressView(value: g.fraction) { Text("Downloading… \(Units.bytes(Int(g.bytes)))").font(.caption) }
+            Button { managing = true } label: {
+                if g.isComplete {
+                    Label("Downloaded · \(Units.bytes(Int(g.bytes)))", systemImage: "checkmark.circle.fill")
+                        .foregroundStyle(.green)
+                } else {
+                    ProgressView(value: g.fraction) { Text("Downloading… \(Units.bytes(Int(g.bytes)))").font(.caption) }
+                }
             }
+            .buttonStyle(.plain)
+            .accessibilityHint("Keep or remove this download")
+            .modifier(ManageDownload(managing: $managing, group: g))
         } else {
             Button { asking = true } label: {
                 Label(estimate.map { "Download (about \(Units.bytes($0 + (includeShared ? OfflineManager.sharedResourceBytes : 0))))" } ?? "Download",
@@ -160,7 +168,7 @@ struct DownloadButton: View {
     }
 
     private var compactBody: some View {
-        Button { if offline.group(kind: kind, id: id) == nil { asking = true } } label: {
+        Button { if offline.group(kind: kind, id: id) == nil { asking = true } else { managing = true } } label: {
             ZStack {
                 Circle().fill(Color(.secondarySystemBackground))
                 if let g = offline.group(kind: kind, id: id) {
@@ -177,12 +185,64 @@ struct DownloadButton: View {
             .frame(width: 50, height: 50)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(offline.group(kind: kind, id: id)?.isComplete == true ? "Downloaded" : "Download for offline use")
+        .accessibilityLabel(offline.group(kind: kind, id: id).map { $0.isComplete ? "Downloaded, keep or remove" : "Downloading, cancel" }
+                            ?? "Download for offline use")
         .modifier(downloadChoice)
+        .modifier(ManageDownload(managing: $managing, group: offline.group(kind: kind, id: id)))
     }
 
     private var downloadChoice: DownloadChoice {
         DownloadChoice(asking: $asking, split: split, start: start)
+    }
+}
+
+/// A tap on a finished download: what it holds and the space it uses, with Keep (the default) and Remove. On one
+/// still running: Cancel. Tiles another download also covers stay on the phone (the map's offline storage keeps
+/// what any download still needs), so the space freed can be less than the size shown, and that's said.
+private struct ManageDownload: ViewModifier {
+    @EnvironmentObject var offline: OfflineManager
+    @Binding var managing: Bool
+    var group: DownloadGroup?
+
+    private var extras: [DownloadItem] { group?.parts.filter { $0.info.layer == .terrain || $0.info.layer == .contours } ?? [] }
+    private var sharesTiles: Bool {
+        guard let g = group else { return false }
+        let mine = g.parts.compactMap { ($0.pack.region as? MLNTilePyramidOfflineRegion)?.bounds }
+        return offline.groups.contains { o in
+            !(o.kind == g.kind && o.id == g.id) && o.parts.contains { p in
+                guard let b = (p.pack.region as? MLNTilePyramidOfflineRegion)?.bounds else { return false }
+                return mine.contains { m in m.sw.longitude < b.ne.longitude && b.sw.longitude < m.ne.longitude
+                    && m.sw.latitude < b.ne.latitude && b.sw.latitude < m.ne.latitude }
+            }
+        }
+    }
+
+    func body(content: Content) -> some View {
+        content.confirmationDialog(title, isPresented: $managing, titleVisibility: .visible) {
+            if let g = group {
+                if g.isComplete {
+                    if !extras.isEmpty && extras.count < g.parts.count {
+                        let eb = extras.reduce(UInt64(0)) { $0 + $1.bytes }
+                        Button("Remove terrain and contours (\(Units.bytes(Int(eb))))", role: .destructive) { for e in extras { offline.delete(e) } }
+                    }
+                    Button("Remove download (\(Units.bytes(Int(g.bytes))))", role: .destructive) { offline.delete(g) }
+                    Button("Keep", role: .cancel) {}
+                } else {
+                    Button("Cancel download", role: .destructive) { offline.delete(g) }
+                    Button("Keep downloading", role: .cancel) {}
+                }
+            }
+        } message: {
+            if let g = group, g.isComplete {
+                Text(g.parts.map { $0.info.layer?.label ?? "Map, terrain and contours" }.joined(separator: ", ")
+                     + (sharesTiles ? ". Tiles another download also uses stay on your phone, so less space may be freed." : "."))
+            }
+        }
+    }
+
+    private var title: String {
+        guard let g = group else { return "" }
+        return g.isComplete ? "Downloaded · \(Units.bytes(Int(g.bytes)))" : "Downloading · \(Int(g.fraction * 100))%"
     }
 }
 
