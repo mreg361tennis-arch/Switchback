@@ -118,6 +118,15 @@ public struct NavigationEngine: Sendable {
     private var peak: Double = 0
     private var againstCount = 0
     public private(set) var walkingAgainst = false
+    /// The nearest mapped trail to a point (name, nearest point, distance), set by the app from its trail
+    /// network. With it a wrong turn onto another trail is noticed after about 25 m instead of 50 m.
+    public var nearbyTrail: (@Sendable (LonLat) -> (name: String, point: LonLat, distance: Double)?)? = nil
+    /// The other trail she's on after a wrong turn, while off route.
+    public private(set) var wrongTrail: String?
+    private var wrongCount = 0
+    /// Away from the route by at least this much, on another mapped trail that itself is at least this far
+    /// from the route: a wrong turn, not GPS drift at a junction.
+    public var wrongTurnMeters: Double = 25
 
     public init(trail: Trail) {
         self.trail = trail
@@ -213,8 +222,22 @@ public struct NavigationEngine: Sendable {
             if !wrapsBack, proj.distanceFromLine < offRouteMeters * 2 { along = max(along - 50, proj.along) }
             peak = max(peak, along)
         }
+        // on another mapped trail that has left the route: a wrong turn. Three good fixes in a row, the trail
+        // within 12 m, and that trail's own nearest point well away from the route, so standing at a fork
+        // with GPS wandering doesn't count.
+        var onOther: String?
+        if started, status != .offRoute, fix.horizontalAccuracy <= 20, d >= wrongTurnMeters,
+           let near = nearbyTrail?(fix.coord), near.distance <= 12, !near.name.isEmpty {
+            let theirs = anyTrailLine.map { $0.project(near.point).distanceFromLine }.min() ?? .infinity
+            if theirs >= wrongTurnMeters { onOther = near.name }
+        }
+        wrongCount = onOther == nil ? 0 : wrongCount + 1
         switch status {
         case .notStarted, .onRoute:
+            if wrongCount >= 3, let name = onOther {
+                status = .offRoute; wrongTrail = name; offCount = 0; wrongCount = 0
+                return true
+            }
             if d > offRouteMeters {
                 offCount += 1
                 if offCount >= 2 { status = .offRoute; return true }
@@ -223,7 +246,7 @@ public struct NavigationEngine: Sendable {
                 status = .onRoute
             }
         case .offRoute:
-            if d < backOnRouteMeters { status = .onRoute; offCount = 0 }
+            if d < (wrongTrail == nil ? backOnRouteMeters : 18) { status = .onRoute; offCount = 0; wrongTrail = nil }
         }
         return false
     }

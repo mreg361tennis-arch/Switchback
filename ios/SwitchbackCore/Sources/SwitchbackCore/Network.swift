@@ -282,18 +282,18 @@ public final class RouteBuilder: @unchecked Sendable {
 
     // MARK: shortest paths
 
-    private func fromNode(_ p: RoutePiece) -> Int {
+    func fromNode(_ p: RoutePiece) -> Int {
         let e = network.edges[p.edge]
         return abs(p.from - e.a0) <= abs(p.from - e.a1) ? e.n0 : e.n1
     }
 
-    private func piece(_ k: Int, from n: Int) -> RoutePiece {
+    func piece(_ k: Int, from n: Int) -> RoutePiece {
         let e = network.edges[k]
         return e.n0 == n ? RoutePiece(line: e.line, from: e.a0, to: e.a1, edge: k) : RoutePiece(line: e.line, from: e.a1, to: e.a0, edge: k)
     }
 
     /// Dijkstra from several start nodes (each with a cost already spent). `extra` scales an edge's cost.
-    private func dijkstra(_ starts: [(node: Int, cost: Double)], maxM: Double = 40_000,
+    func dijkstra(_ starts: [(node: Int, cost: Double)], maxM: Double = 40_000,
                           extra: ((Int) -> Double)? = nil) -> (dist: [Int: Double], prev: [Int: (node: Int, edge: Int)]) {
         var dist: [Int: Double] = [:], prev: [Int: (node: Int, edge: Int)] = [:]
         var heap = MinHeap()
@@ -308,7 +308,7 @@ public final class RouteBuilder: @unchecked Sendable {
         return (dist, prev)
     }
 
-    private func chain(to n: Int, prev: [Int: (node: Int, edge: Int)]) -> [RoutePiece] {
+    func chain(to n: Int, prev: [Int: (node: Int, edge: Int)]) -> [RoutePiece] {
         var out: [RoutePiece] = [], cur = n, guardCount = 0
         while let p = prev[cur], guardCount < 100_000 {
             out.append(piece(p.edge, from: p.node)); cur = p.node; guardCount += 1
