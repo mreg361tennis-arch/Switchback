@@ -46,7 +46,9 @@ struct AllTrailsView: View {
             .accessibilityLabel("More")
         }
         .padding(.horizontal, 8)
-        .frame(height: 48)
+        .frame(minHeight: 48)
+        // a toolbar keeps to one slim row: its text grows with the phone's text size only up to a point
+        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
         .background(.bar)
         .overlay(alignment: .top) { Divider() }
     }
@@ -78,7 +80,7 @@ struct AllTrailsView: View {
             .font(.subheadline.weight(.semibold))
             .lineLimit(1)
             .padding(.horizontal, 14)
-            .frame(height: 34)
+            .frame(minHeight: 34)
             .foregroundStyle(.white)
             .background(Color.brand, in: Capsule())
         }
