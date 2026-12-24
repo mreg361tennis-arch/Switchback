@@ -638,7 +638,7 @@ public extension ProbableRoute {
         t.source = "alltrails"
         t.subtitle = "Probable route"
         let how = src.map { "built from our \($0.name) at AllTrails' distance" } ?? (live ? "built from OpenStreetMap trails with this name" : "")
-        t.matchNote = "Probable route, \(how). Not AllTrails' own line. " + compare(page, t)
+        t.matchNote = "Probable route, not verified: \(how). Not AllTrails' own line. " + compare(page, t)
     }
 
     /// A card with AllTrails' figures and no route yet, at the town the page names. Add route fills it.
@@ -746,7 +746,7 @@ public extension ProbableRoute {
                        var r = b.makeTrail(path, name: page.name, id: id, outAndBack: true) {
                         r.source = "alltrails"
                         r.subtitle = "Our route to \(pl.name)"
-                        r.matchNote = "Our route to \(pl.name) on \(b.namesInOrder(path).joined(separator: " and ")), turned around there "
+                        r.matchNote = "Not verified: our route to \(pl.name) on \(b.namesInOrder(path).joined(separator: " and ")), turned around there "
                             + "as the page's name says. Not AllTrails' own line. " + compare(page, r)
                             + (err > 0.1 ? " The difference may be where the hike starts." : "")
                         best = (r, pl.name, err)

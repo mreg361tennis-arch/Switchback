@@ -285,7 +285,8 @@ struct AllTrailsCardNote: View {
     }
     /// "Our route · AllTrails says 2.3 mi, 314 ft"
     private func shortLine(_ note: String) -> String {
-        let kind = trail.noRoute == true ? "No route yet" : trail.subtitle == "Probable route" ? "Probable route"
+        let kind = trail.noRoute == true ? "No route yet" : trail.subtitle == "Probable route" ? "Probable route, not verified"
+            : trail.subtitle?.hasPrefix("Our route to") == true ? "Route to a named place, not verified"
             : note.hasPrefix("Matched") ? "Matched" : note.hasPrefix("Your route") ? "Your GPX route"
             : note.hasPrefix("You picked") ? "Your pick, not verified" : "Our route, not verified"
         guard let p = store.matchPage(trail), !p.figuresLine.isEmpty else { return kind }

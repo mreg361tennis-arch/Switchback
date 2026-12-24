@@ -194,6 +194,7 @@ struct NavigateView: View {
             VStack(spacing: 8) {
                 if let cue = hike.nextCue, let d = hike.distanceToCue { turnPanel(cue, distance: d) }
                 if hike.offRouteBannerVisible { offTrailBanner }
+                if let why = unverifiedRoute { unverifiedBadge(why) }
                 if hike.engine?.walkingAgainst == true, hike.canFlip { againstBanner }
                 if let warn = hike.sunsetWarning { sunsetBanner(warn) }
                 HStack(alignment: .top) {
@@ -316,6 +317,22 @@ struct NavigateView: View {
         .buttonStyle(.plain)
         .accessibilityIdentifier("compassLock")
         .accessibilityLabel(northLock ? "North up, locked. Tap to turn with the phone" : "Map turns with the phone. Tap to lock north up")
+    }
+
+    /// A route made from an AllTrails page that isn't a strict match: she may be walking our guess, so it says so.
+    private var unverifiedRoute: String? {
+        guard let t = hike.trail, t.source == "alltrails" || store.matchNote(t) != nil else { return nil }
+        let note = store.matchNote(t) ?? ""
+        if note.hasPrefix("Matched") || note.hasPrefix("Your route") || t.subtitle == "Route from a GPX file" { return nil }
+        return t.subtitle == "Probable route" ? "Probable route, not verified: check signs and the ground"
+            : "Route not verified against AllTrails: check signs and the ground"
+    }
+    private func unverifiedBadge(_ text: String) -> some View {
+        Label(text, systemImage: "questionmark.circle")
+            .font(.caption.weight(.semibold)).foregroundStyle(.white)
+            .padding(.horizontal, 10).padding(.vertical, 6)
+            .background(Color.orange, in: Capsule())
+            .accessibilityIdentifier("unverifiedRoute")
     }
 
     @State private var showOffMenu = false
