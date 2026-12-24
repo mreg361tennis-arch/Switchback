@@ -53,6 +53,34 @@ public enum Reroute {
     static let snapM = 60.0
 
     /// "southeast" from a compass bearing.
+    /// Trail names along a path, leaving out slivers under 30 m (a few metres onto the trail you rejoin).
+    static func names(_ p: [RoutePiece], _ b: RouteBuilder) -> [String] {
+        var out: [String] = []
+        for x in p where x.length >= 30 {
+            let n = b.name(of: x.line)
+            if !n.isEmpty && out.last != n { out.append(n) }
+        }
+        return out
+    }
+
+    /// Cuts the path where it first meets the planned route near `s`, and gives that place on the route.
+    static func joinPoint(_ head: [LonLat], route: Polyline, near s: Double) -> (head: [LonLat], s: Double) {
+        let hl = Polyline(head)
+        var d = 0.0
+        while d <= hl.length {
+            let p = hl.point(at: d)
+            let pr = route.project(p, near: s, window: 120)
+            if pr.distanceFromLine < 8 && abs(pr.along - s) <= 120 {
+                var cut: [LonLat] = []
+                for i in 0..<head.count where hl.cumulative[i] < d { cut.append(head[i]) }
+                cut.append(pr.point)
+                return (cut, pr.along)
+            }
+            d += 5
+        }
+        return (head + [route.point(at: s)], s)
+    }
+
     public static func compass(_ b: Double) -> String {
         let names = ["north", "northeast", "east", "southeast", "south", "southwest", "west", "northwest"]
         return names[Int(((b + 22.5).truncatingRemainder(dividingBy: 360) + 360).truncatingRemainder(dividingBy: 360) / 45) % 8]
@@ -116,7 +144,7 @@ public enum Reroute {
         guard let backPieces = b.path(from: a, to: backC.np) else { return straight }
         let backLine = [here] + b.coords(backPieces)
         let backGain = TrailStats.gainLoss(b.profile(backPieces).e).gain + gainLeft(e, from: backC.s)
-        var advice = RerouteAdvice(back: .trails(line: backLine, meters: backC.m, names: b.namesInOrder(backPieces)),
+        var advice = RerouteAdvice(back: .trails(line: backLine, meters: backC.m, names: names(backPieces, b)),
                                    from: here, rejoinAlong: backC.s, straightM: nearest.d,
                                    backTotalM: backC.m + route.length - backC.s, backGainM: backGain, newWay: nil)
 
@@ -144,63 +172,56 @@ public enum Reroute {
         if let n = best {
             let shorter = advice.backTotalM - n.total >= max(150, 0.1 * advice.backTotalM) && n.gain <= advice.backGainM + 15
             let easier = advice.backGainM - n.gain >= 30 && n.total <= 1.1 * advice.backTotalM
-            if shorter || easier, let t = newTrail(e, from: here, pieces: n.pieces, joinAt: n.c.s, builder: b) {
+            if shorter || easier {
+                let (head, js) = joinPoint([here] + b.coords(n.pieces), route: route, near: n.c.s)
+                let pathLen = Geo.length(head)
                 let offset = Geo.distance(here, b.coords(n.pieces).first ?? here)
-                var cues = b.junctions(n.pieces).map { j in
+                let pr = b.profile(n.pieces)
+                let headProf = zip(pr.d, pr.e).map { ProfilePoint(distance: offset + $0, elevation: $1) }.filter { $0.distance < pathLen }
+                let t = newTrail(e, head: head, headProfile: headProf, joinAt: js)
+                var cues = b.junctions(n.pieces).filter { $0.along + offset < pathLen - 15 }.map { j in
                     TurnCue(along: j.along + offset, kind: j.uTurn ? .turnAround : TurnCue.kind(forTurn: j.turn),
                             others: j.onto != nil && j.names == j.onto ? "" : j.names, trailName: j.onto ?? e.trail.name)
                 }
-                let pathLen = n.c.m
                 // where it joins the planned route: the turn read from the walked line
-                let headPts = [here] + b.coords(n.pieces)
-                let p1 = route.point(at: n.c.s), p2 = route.point(at: n.c.s + 20)
-                let p0 = headPts.count > 1 ? headPts[max(0, headPts.count - 2)] : here
+                let hl = Polyline(head)
+                let p0 = hl.point(at: max(0, pathLen - 25)), p1 = route.point(at: js), p2 = route.point(at: js + 25)
                 var turn = Geo.bearing(p1, p2) - Geo.bearing(p0, p1)
                 while turn > 180 { turn -= 360 }
                 while turn <= -180 { turn += 360 }
                 cues.append(TurnCue(along: pathLen, kind: TurnCue.kind(forTurn: turn), others: "", trailName: e.trail.name))
-                for c in TurnCues.build(for: e.trail) where c.along > n.c.s + 10 {
-                    var c = c; c.along = pathLen + (c.along - n.c.s); cues.append(c)
+                for c in TurnCues.build(for: e.trail) where c.along > js + 10 {
+                    var c = c; c.along = pathLen + (c.along - js); cues.append(c)
                 }
-                advice.newWay = .init(trail: t, cues: cues.sorted { $0.along < $1.along }, meters: n.total, gainM: n.gain,
-                                      savesM: max(0, advice.backTotalM - n.total), savesClimbM: max(0, advice.backGainM - n.gain),
-                                      skipsM: max(0, n.c.s - max(e.along, backC.s)), names: b.namesInOrder(n.pieces),
-                                      line: [here] + b.coords(n.pieces))
+                let total = pathLen + route.length - js
+                advice.newWay = .init(trail: t, cues: cues.sorted { $0.along < $1.along }, meters: total, gainM: n.gain,
+                                      savesM: max(0, advice.backTotalM - total), savesClimbM: max(0, advice.backGainM - n.gain),
+                                      skipsM: max(0, js - max(e.along, backC.s)), names: names(n.pieces, b), line: head)
             }
         }
         return advice
     }
 
     /// The new way as a hike to navigate: the trails from here, then the planned route from where it joins.
-    static func newTrail(_ e: NavigationEngine, from here: LonLat, pieces: [RoutePiece], joinAt s: Double, builder b: RouteBuilder) -> Trail? {
-        let head = [here] + b.coords(pieces)
+    static func newTrail(_ e: NavigationEngine, head: [LonLat], headProfile: [ProfilePoint], joinAt s: Double) -> Trail {
         let route = e.route
         var tail: [LonLat] = []
-        // the planned route from s on, at its own points
-        var acc = 0.0
-        for i in 0..<route.points.count {
-            if i > 0 { acc += Geo.distance(route.points[i - 1], route.points[i]) }
-            if acc > s + 1 { tail.append(route.points[i]) }
-        }
-        let coords = head + [route.point(at: s)] + tail
-        guard coords.count > 1 else { return nil }
-        let headLen = Geo.length(head) + Geo.distance(head.last ?? here, route.point(at: s))
-        let pr = b.profile(pieces)
-        var prof: [ProfilePoint] = []
-        let leadM = Geo.distance(here, head.count > 1 ? head[1] : here)
-        for (d, z) in zip(pr.d, pr.e) { prof.append(ProfilePoint(distance: leadM + d, elevation: z)) }
+        for i in 0..<route.points.count where route.cumulative[i] > s + 1 { tail.append(route.points[i]) }
+        let coords = head + tail
+        let headLen = Geo.length(head)
+        // heights: the new trails' own, then the planned hike's from where it joins
+        var prof = headProfile
+        if prof.isEmpty, let z = ProfileMath.elevation(e.fullProfile, at: s) { prof.append(ProfilePoint(distance: 0, elevation: z)) }
         for p in e.fullProfile where p.distance >= s { prof.append(ProfilePoint(distance: headLen + p.distance - s, elevation: p.elevation)) }
         let len = Geo.length(coords)
-        let eles = prof.map(\.elevation)
-        let (up, down) = TrailStats.gainLoss(eles)
+        let (up, down) = TrailStats.gainLoss(prof.map(\.elevation))
         let lons = coords.map(\.lon), lats = coords.map(\.lat)
         var t = e.trail
         t.id = "reroute-" + e.trail.id
-        t.name = e.trail.name
         t.subtitle = "New way to the finish"
         t.routeKind = "custom"
         t.routeType = .loop
-        t.start = here
+        t.start = head.first ?? t.start
         t.coords = coords
         t.display = [coords]
         t.lengthM = len; t.oneWayM = len
