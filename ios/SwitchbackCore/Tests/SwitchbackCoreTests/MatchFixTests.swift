@@ -98,4 +98,25 @@ final class MatchFixTests: XCTestCase {
         // and nothing named: nothing made here (the length cut, labeled as such, comes after)
         XCTAssertNil(ProbableRoute.toNamedPlace(page("Peralta Trail", 2.5, "Out & back"), places: places, trails: [long, other], builder: b, id: "at-3"))
     }
+
+    func testLooseNamesNeedTheSameKindOfRouteAndNotAnotherTrail() {
+        // a point-to-point page joining two of our trails isn't one of them
+        let finger = trail("Finger Rock Trail #42", oneWayM: 3000)
+        let pima = trail("Pima Canyon Trail #62", oneWayM: 5000, north: 2000)
+        if case .sure = TrailMatcher.decide(page("Finger Rock Trail #42 to Pima Canyon Trail #62", 3.7, "Point to point"), among: [finger, pima]) {
+            XCTFail("the page joins two trails")
+        }
+        if case .sure = TrailMatcher.decide(page("Finger Rock Trail to Pima Canyon", 3.7, "Out & back"), among: [finger, pima]) {
+            XCTFail("the rest of the name is another of our trails")
+        }
+    }
+
+    func testALooseNameDoesntCrowdOutTheTrailItself() {
+        let summit = trail("Lookout Mountain Summit Trail #308", oneWayM: 1000)
+        let lookout = trail("Lookout Trail", oneWayM: 1020, north: 1500)
+        isSure(TrailMatcher.decide(page("Lookout Mountain Summit Trail", 1.25, "Out & back"), among: [summit, lookout]), summit.id)
+        let dog = trail("Dogwood Trail", oneWayM: 1800, type: .loop)
+        let ridge = trail("Dogwood Ridge Trail", oneWayM: 1800, type: .loop, north: 900)
+        isSure(TrailMatcher.decide(page("Dogwood Trail", Geo.length(dog.coords) / 1609.344, "Loop"), among: [dog, ridge]), dog.id)
+    }
 }
