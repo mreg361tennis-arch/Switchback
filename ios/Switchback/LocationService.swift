@@ -401,8 +401,20 @@ final class HikeSession: NSObject, ObservableObject, CLLocationManagerDelegate {
             var join = min(300, (engine?.route.length ?? 1500) / 3)
             var walk = route
             // -SimWrongTurn: the walk takes the first trail that leaves the route, four readings a second
-            if simWrongTurn, let e = engine, let b = builder, let w = Reroute.wrongTurnWalk(route: e.route, builder: b) {
-                walk = w.line; join = max(0, w.turnAt - 100)
+            if simWrongTurn, let e = engine {
+                if let b = builder, let w = Reroute.wrongTurnWalk(route: e.route, builder: b) {
+                    walk = w.line; join = max(0, w.turnAt - 100)
+                } else {
+                    // no trail leaves the route here: wander 250 m off it instead
+                    let s = min(300, e.route.length / 2)
+                    var head: [LonLat] = []
+                    for i in 0..<e.route.points.count where e.route.cumulative[i] < s { head.append(e.route.points[i]) }
+                    let p = e.route.point(at: s), q = e.route.point(at: s + 20)
+                    let k = cos(p.lat * .pi / 180)
+                    let dx = (q.lon - p.lon) * k, dy = q.lat - p.lat, n = max(1e-12, (dx * dx + dy * dy).squareRoot())
+                    let off = stride(from: 10.0, through: 250, by: 10).map { Geo.offset(p, east: -dy / n * $0, north: dx / n * $0) }
+                    walk = head + [p] + off; join = max(0, s - 100)
+                }
             }
             simReadings = SimWalk.readings(route: walk, joinAlong: join, start: Date())
             simIndex = 0
