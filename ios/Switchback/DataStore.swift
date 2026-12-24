@@ -845,11 +845,12 @@ extension DataStore {
 
     /// The note shown on one of our trails opened from an AllTrails page ("Matched to AllTrails' ...").
     func matchNote(_ t: Trail) -> String? {
-        t.matchNote ?? (UserDefaults.standard.dictionary(forKey: "allTrailsMatchNotes") as? [String: String])?[t.id]
+        t.matchNote ?? (UserDefaults.standard.dictionary(forKey: "allTrailsMatchNotes") as? [String: String])?[baseId(t)]
     }
     /// The AllTrails page one of our trails was opened from, when its distance differs (for "Make a 5.0 mi version").
+    private func baseId(_ t: Trail) -> String { t.isReversed ? String(t.id.dropLast(Trail.reverseSuffix.count)) : t.id }
     func matchPage(_ t: Trail) -> AllTrailsPage? {
-        (UserDefaults.standard.dictionary(forKey: "allTrailsMatchPages") as? [String: Data])?[t.id]
+        (UserDefaults.standard.dictionary(forKey: "allTrailsMatchPages") as? [String: Data])?[baseId(t)]
             .flatMap { try? JSONDecoder().decode(AllTrailsPage.self, from: $0) }
     }
     func setMatchPage(_ page: AllTrailsPage, for id: String) {

@@ -68,6 +68,12 @@ struct NavigateView: View {
                     }
                     Spacer()
                     VStack(spacing: 0) {
+                        if hike.canFlip {
+                            Button { hike.flipDirection() } label: { roundIcon("arrow.triangle.2.circlepath") }
+                                .buttonStyle(.plain)
+                                .accessibilityIdentifier("flipNavButton")
+                                .accessibilityLabel("Walk this loop the other way")
+                        }
                         Menu {
                             Toggle("Terrain shading", isOn: $hillshade)
                             Toggle("Contour lines", isOn: $contours)
@@ -186,6 +192,7 @@ struct NavigateView: View {
             VStack(spacing: 8) {
                 if let cue = hike.nextCue, let d = hike.distanceToCue { turnPanel(cue, distance: d) }
                 if hike.offRouteBannerVisible { offTrailBanner }
+                if hike.engine?.walkingAgainst == true, hike.canFlip { againstBanner }
                 if let warn = hike.sunsetWarning { sunsetBanner(warn) }
                 HStack(alignment: .top) {
                     gpsBadge
@@ -435,8 +442,26 @@ struct NavigateView: View {
         switch e.status {
         case .notStarted: return "Remaining from start"
         case .offRoute: return "Remaining (off trail)"
-        case .onRoute: return "Remaining"
+        case .onRoute: return hike.canFlip ? "Left to the trailhead" : "Remaining"
         }
+    }
+
+    /// A loop walked the other way round: one tap turns the route, turns and Remaining around.
+    private var againstBanner: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "arrow.triangle.2.circlepath").font(.headline).foregroundStyle(Color.brand)
+            Text("You're walking this loop the other way.").font(.subheadline)
+            Spacer(minLength: 4)
+            Button { hike.flipDirection() } label: {
+                Text("Flip").font(.subheadline.weight(.semibold)).padding(.horizontal, 14).frame(minHeight: 34)
+                    .foregroundStyle(.white).background(Color.brand, in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("flipAgainstButton")
+        }
+        .padding(12)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+        .padding(.horizontal, 12)
     }
 
     private var fullStats: some View {

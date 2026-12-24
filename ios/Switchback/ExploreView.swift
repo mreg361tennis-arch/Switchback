@@ -124,7 +124,12 @@ struct ExploreView: View {
         }
         .sorted { $0.trailIds.count > $1.trailIds.count }
     }
-    private var selected: Trail? { selectedId.flatMap { store.trail($0) } }
+    private var selected: Trail? {
+        guard let id = selectedId, let t = store.trail(id) else { return nil }
+        return flippedLoops.contains(id) ? t.reversed() : t
+    }
+    /// Loops she turned the other way round on the card (arrows, Start and the trail page follow).
+    @State private var flippedLoops: Set<String> = []
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -386,16 +391,20 @@ struct ExploreView: View {
                 .accessibilityLabel("Close")
                 .accessibilityIdentifier("closeTrailCard")
             }
-            if t.profile.count > 1 {
-                Button { path.append(t.id) } label: {
-                    ElevationChart(profile: t.profile, compact: true).frame(height: 44)
-                }
-                .buttonStyle(.plain)
-                .accessibilityHidden(true)
-            }
             AllTrailsCardNote(trail: t, compact: true)
             if t.noRoute != true {
             HStack(spacing: 10) {
+                if t.routeType == .loop && t.routeLabel == "Loop" && t.coords.count > 2, let id = selectedId {
+                    Button {
+                        if flippedLoops.contains(id) { flippedLoops.remove(id) } else { flippedLoops.insert(id) }
+                    } label: {
+                        Image(systemName: "arrow.triangle.2.circlepath").font(.headline)
+                            .frame(width: 50, height: 50).background(Color(.secondarySystemBackground), in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(flippedLoops.contains(id) ? "Walking it the other way. Flip back" : "Flip direction")
+                    .accessibilityIdentifier("flipCardButton")
+                }
                 DownloadButton(kind: .trail, id: t.id, estimate: t.downloadBytes, bbox: t.bbox, compact: true) {
                     offline.download(.trail(t), layers: $0)
                 }

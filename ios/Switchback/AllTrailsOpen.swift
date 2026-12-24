@@ -364,7 +364,9 @@ struct MatchChoiceSheet: View {
                                     Spacer(minLength: 0)
                                     Text("Open").font(.subheadline.weight(.semibold)).foregroundStyle(Color.brand)
                                 }
+                                .contentShape(Rectangle())
                             }
+                            .buttonStyle(.plain)
                             .accessibilityIdentifier("matchChoice\(i + 1)")
                         }
                     } header: {

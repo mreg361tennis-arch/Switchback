@@ -19,7 +19,6 @@ struct SavedView: View {
             }
             .navigationTitle("Saved")
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) { ImportGPXButton() }
                 ToolbarItem(placement: .topBarTrailing) {
                     NavigationLink { SettingsView() } label: { Image(systemName: "gearshape") }
                         .accessibilityLabel("Settings")
@@ -48,6 +47,12 @@ struct SavedView: View {
                 .accessibilityIdentifier("savedTab-\(p.rawValue)")
             }
             Spacer()
+            // one tap to the Files picker: the file becomes a full trail card
+            ImportGPXButton()
+                .font(.subheadline.weight(.semibold))
+                .buttonStyle(.bordered)
+                .buttonBorderShape(.capsule)
+                .padding(.bottom, 10)
         }
         .padding(.horizontal, 20)
         .padding(.top, 4)

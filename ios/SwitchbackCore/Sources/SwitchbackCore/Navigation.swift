@@ -106,6 +106,18 @@ public struct NavigationEngine: Sendable {
     private var turnaround: Double? { trail.routeType == .outAndBack ? trail.oneWayM : nil }
     /// Out and back only: true once the hiker turned back before the end of the trail.
     public private(set) var turnedBackEarly = false
+    /// Out and back: the way out as one line, where you are on it (0 to its length) and which way you're
+    /// walking. A turn is read from the furthest point reached, not from the last fix, so it registers with
+    /// fixes a few metres apart; wandering at a viewpoint (under 60 m back) doesn't count as turning.
+    private let outLine: Polyline?
+    private var x: Double = 0
+    public private(set) var goingBack = false
+    private var extreme: Double = 0
+    /// Loop only: the furthest along reached since the start (or a flip), and whether she's walking it the
+    /// other way round. The app then offers a one-tap flip.
+    private var peak: Double = 0
+    private var againstCount = 0
+    public private(set) var walkingAgainst = false
 
     public init(trail: Trail) {
         self.trail = trail
@@ -120,12 +132,19 @@ public struct NavigationEngine: Sendable {
             self.route = Polyline(pts)
             self.fullProfile = trail.profile
         }
+        self.outLine = trail.routeType == .outAndBack && pts.count > 1 ? Polyline(pts) : nil
         var lines = trail.display.filter { $0.count > 1 }.map { Polyline($0) }
         if lines.isEmpty { lines = [Polyline(pts)] }
         self.anyTrailLine = lines
     }
 
     public var distanceLeft: Double { max(0, route.length - along) }
+
+    /// Puts the hiker at a point along this route (after a flip), already started.
+    public mutating func place(along a: Double) {
+        along = min(max(0, a), route.length)
+        peak = along; started = true; againstCount = 0; walkingAgainst = false
+    }
     public var progress: Double { route.length > 0 ? along / route.length : 0 }
 
     /// Climb and descent left from the current point, from the trail's elevation profile.
@@ -151,24 +170,48 @@ public struct NavigationEngine: Sendable {
         // Position on the route is tracked apart from distance walked: joining the trail partway, or coming
         // back to it after a detour further along, puts you where you are, not where the walk began.
         let global = route.project(fix.coord)
-        if !started {
-            // the first fix: on a loop or an out-and-back the start and the finish are the same place, so take
-            // the earliest point on the route that is about as close as the nearest one (never the finish)
+        if let line = outLine, let L = turnaround {
+            var p = line.project(fix.coord, near: x, window: 500)
+            let g = line.project(fix.coord)
+            if !started || (p.distanceFromLine > 60 && g.distanceFromLine < 30) { p = g }
+            if p.distanceFromLine < offRouteMeters * 2 {
+                if !started { started = true; extreme = p.along }
+                if !goingBack {
+                    extreme = max(extreme, p.along)
+                    // at the far end a short way back is the turnaround; anywhere else it takes 60 m
+                    let need = extreme >= L - 40 ? 15.0 : 60.0
+                    if p.distanceFromLine < 30 && p.along < extreme - need { backCount += 1 } else { backCount = 0 }
+                    if backCount >= 3 { goingBack = true; turnedBackEarly = extreme < L - 40; extreme = p.along; backCount = 0 }
+                } else {
+                    extreme = min(extreme, p.along)
+                    // heading out again after turning (a missed junction, say)
+                    if p.distanceFromLine < 30 && p.along > extreme + 60 { backCount += 1 } else { backCount = 0 }
+                    if backCount >= 3 { goingBack = false; turnedBackEarly = false; extreme = p.along; backCount = 0 }
+                }
+                x = p.along
+                along = goingBack ? 2 * L - x : x
+            }
+        } else if !started {
+            // the first fix: on a loop the start and the finish are the same place, so take the earliest point
+            // on the route that is about as close as the nearest one (never the finish)
             let early = route.project(fix.coord, near: 0, window: route.length / 2)
             let pick = early.distanceFromLine <= global.distanceFromLine + 15 ? early : global
-            if pick.distanceFromLine < offRouteMeters * 2 { along = pick.along; started = true }
+            if pick.distanceFromLine < offRouteMeters * 2 { along = pick.along; started = true; peak = along }
         } else {
             var proj = route.project(fix.coord, near: along, window: 500)
-            if proj.distanceFromLine > 60, global.distanceFromLine < 30, global.along > along - 200 { proj = global }
-            // Out and back, turned round before the far end: walking back along the way out puts you on
-            // the way back at the same spot, so Remaining counts down to the start instead of going up.
-            if let L = turnaround, along < L, proj.distanceFromLine < 30, proj.along < along - 60 {
-                backCount += 1
-                if backCount >= 3 { along = 2 * L - proj.along; turnedBackEarly = true; backCount = 0 }
-            } else {
-                backCount = 0
-                if proj.distanceFromLine < offRouteMeters * 2 { along = max(along - 50, proj.along) }
+            let isLoop = trail.routeType == .loop && route.points.count > 2
+                && Geo.distance(route.points[0], route.points[route.points.count - 1]) < 80
+            // a jump to near the finish from near the start is the loop walked backwards, not the end reached
+            let wrapsBack = isLoop && global.along > along + route.length / 2 && proj.distanceFromLine > 30
+            if !wrapsBack, proj.distanceFromLine > 60, global.distanceFromLine < 30, global.along > along - 200 { proj = global }
+            if isLoop, global.distanceFromLine < 30, wrapsBack || proj.along < peak - 80 {
+                againstCount += 1
+            } else if proj.along >= peak - 20 {
+                againstCount = 0
             }
+            walkingAgainst = isLoop && againstCount >= 3
+            if !wrapsBack, proj.distanceFromLine < offRouteMeters * 2 { along = max(along - 50, proj.along) }
+            peak = max(peak, along)
         }
         switch status {
         case .notStarted, .onRoute:

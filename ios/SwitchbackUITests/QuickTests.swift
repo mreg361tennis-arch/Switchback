@@ -228,7 +228,7 @@ final class CardShots: XCTestCase {
         sleep(2)
         shot(app, "trail-page-top")
         let use = app.buttons["useGPXButton"].firstMatch
-        for _ in 0..<8 where !use.isHittable { app.swipeUp() }
+        for _ in 0..<12 where !(use.exists && use.frame.minY > 120 && use.frame.maxY < 700) { app.swipeUp(velocity: .slow) }
         XCTAssertTrue(use.exists, "no Use GPX button")
         shot(app, "trail-page-gpx")
         app.terminate()

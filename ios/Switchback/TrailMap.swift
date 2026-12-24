@@ -351,13 +351,14 @@ struct TrailMap: UIViewRepresentable {
         private var shownWalkedCount = -1
         private var shownFocus: String?
         private var shownFocusToken = 0
+        private var shownDir: String?
 
         init(_ p: TrailMap) { parent = p }
 
         func mapView(_ mapView: MLNMapView, didFinishLoading style: MLNStyle) {
             styleLoaded = true
             addLayers(style)
-            shownTrailIds = []; shownWalkedCount = -1; shownFocus = nil; shownParts = []; shownLayers = nil; shownRoute = nil
+            shownTrailIds = []; shownWalkedCount = -1; shownFocus = nil; shownParts = []; shownLayers = nil; shownRoute = nil; shownDir = nil
             shownTilt = nil
             shownPins = []; shownCue = nil; shownMarker = nil
             addOverlayLayers(style)
@@ -574,6 +575,20 @@ struct TrailMap: UIViewRepresentable {
                 s.circleStrokeWidth = NSExpression(forConstantValue: 3)
                 style.addLayer(s)
             }
+            if parent.mode != .navigate {
+                // which way round a loop goes, on the trail page's map and the selected loop on Explore
+                let dir = MLNShapeSource(identifier: "sb-dir", shape: nil, options: nil)
+                style.addSource(dir)
+                if style.image(forName: "sb-arrow") == nil { style.setImage(arrowImage(), forName: "sb-arrow") }
+                let arrows = MLNSymbolStyleLayer(identifier: "sb-dir-arrows", source: dir)
+                arrows.symbolPlacement = NSExpression(forConstantValue: "line")
+                arrows.symbolSpacing = NSExpression(forConstantValue: 80)
+                arrows.iconImageName = NSExpression(forConstantValue: "sb-arrow")
+                arrows.iconAllowsOverlap = NSExpression(forConstantValue: true)
+                arrows.iconRotationAlignment = NSExpression(forConstantValue: "map")
+                arrows.minimumZoomLevel = 12.5
+                style.addLayer(arrows)
+            }
         }
 
         func refreshData() {
@@ -667,6 +682,15 @@ struct TrailMap: UIViewRepresentable {
                                                      ne: CLLocationCoordinate2D(latitude: all.map { $0[3] }.max()!, longitude: all.map { $0[2] }.max()!))
                     map.setVisibleCoordinateBounds(bounds, edgePadding: UIEdgeInsets(top: 50, left: 20, bottom: map.bounds.height * 0.45 + 20, right: 20), animated: true)
                 }
+            }
+            // direction arrows for a loop (a reversed loop's id ends in its own suffix, so a flip redraws them)
+            let dirKey = parent.mode == .navigate ? nil : parent.focus.map { "\($0.id)-\($0.coords.count)" }
+            if parent.mode != .navigate, dirKey != shownDir, let src = style.source(withIdentifier: "sb-dir") as? MLNShapeSource {
+                shownDir = dirKey
+                if let t = parent.focus, t.routeType == .loop, t.routeLabel == "Loop", t.coords.count > 2 {
+                    var c = t.coords.map { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon) }
+                    src.shape = MLNPolylineFeature(coordinates: &c, count: UInt(c.count))
+                } else { src.shape = nil }
             }
             let routeKey = parent.focus.map { "\($0.id)-\(parent.routeReversed)" }
             if parent.mode == .navigate, routeKey != shownRoute, let src = style.source(withIdentifier: "sb-route") as? MLNShapeSource {

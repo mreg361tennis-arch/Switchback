@@ -141,6 +141,20 @@ final class HikeSession: NSObject, ObservableObject, CLLocationManagerDelegate {
         }
     }
 
+    /// A loop walked the other way round: same hike, the other direction. The recording, distance walked and
+    /// time carry on; the route, turns and Remaining follow the new direction from where she is.
+    var canFlip: Bool { trail.map { $0.routeType == .loop && $0.routeLabel == "Loop" && $0.coords.count > 2 } ?? false }
+    func flipDirection() {
+        guard canFlip, let t = trail, let e = engine else { return }
+        let r = t.reversed()
+        var n = NavigationEngine(trail: r)
+        if e.status != .notStarted { n.place(along: e.route.length - e.along) }
+        trail = r
+        engine = n
+        cues = TurnCues.build(for: r)
+        spokenCues = []
+    }
+
     func start(trail: Trail?) {
         self.trail = trail
         engine = trail.map { NavigationEngine(trail: $0) }
