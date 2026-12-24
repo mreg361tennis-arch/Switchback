@@ -702,8 +702,16 @@ public extension ProbableRoute {
             }
             for (s, via) in starts.prefix(24) {
                 // along the trail the name gives where it and a parallel mapped line both go
-                let prefer: ((Int) -> Double)? = via.map { v in { k in b.network.edges[k].line == v ? 1 : 1.3 } }
-                guard let a = b.snap(s, within: 60), let path = b.path(from: a, to: goal, extra: prefer), !path.isEmpty else { continue }
+                let prefer: ((Int) -> Double)? = via.map { v in { k in b.network.edges[k].line == v ? 1 : 2 } }
+                // and to the place on that trail itself when it passes by, not on a line drawn beside it
+                let to = via.flatMap { b.snap(pl.coord, onLine: $0, within: 150) } ?? goal
+                var path: [RoutePiece] = []
+                if let v = via, let a = b.snap(s, onLine: v, within: 60), let z = b.snap(pl.coord, onLine: v, within: 150) {
+                    path = b.slice(v, from: a.along, to: z.along)      // the named trail alone reaches it
+                } else if let a = b.snap(s, within: 60), let p = b.path(from: a, to: to, extra: prefer) {
+                    path = p
+                }
+                guard !path.isEmpty else { continue }
                 let len = path.reduce(0) { $0 + $1.length }
                 guard len > 100 else { continue }
                 // a fair part of the way on the trail the name gives
@@ -721,5 +729,30 @@ public extension ProbableRoute {
             }
         }
         return best.map { ($0.t, $0.place) }
+    }
+}
+
+extension RouteBuilder {
+    /// One trail from one point along it to another, stretch by stretch.
+    func slice(_ id: String, from x: Double, to y: Double) -> [RoutePiece] {
+        guard let ks = edgesByLine[id] else { return [] }
+        let lo = min(x, y), hi = max(x, y)
+        var out: [RoutePiece] = []
+        for k in ks {
+            let e = network.edges[k]
+            guard e.a1 > lo + 0.5, e.a0 < hi - 0.5 else { continue }
+            out.append(RoutePiece(line: id, from: max(e.a0, lo), to: min(e.a1, hi), edge: k))
+        }
+        return x <= y ? out : out.reversed().map { RoutePiece(line: $0.line, from: $0.to, to: $0.from, edge: $0.edge) }
+    }
+
+    /// The nearest point on one trail's line, if it passes within `within` metres.
+    func snap(_ p: LonLat, onLine id: String, within: Double) -> NetPoint? {
+        guard let pl = lines[id], let ks = edgesByLine[id] else { return nil }
+        let pr = pl.project(p)
+        guard pr.distanceFromLine <= within else { return nil }
+        let k = ks.first { network.edges[$0].a0 <= pr.along + 0.01 && pr.along <= network.edges[$0].a1 + 0.01 } ?? ks[0]
+        let e = network.edges[k]
+        return NetPoint(edge: k, along: min(max(pr.along, e.a0), e.a1), point: pr.point)
     }
 }
