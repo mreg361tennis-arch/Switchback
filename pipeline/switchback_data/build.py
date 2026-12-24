@@ -453,7 +453,9 @@ def main(argv=None):
         w = re.sub(r"[^a-z0-9 ]", " ", n.lower()).split()
         w = [x for x in w if x not in ("the", "summit", "mountain", "mount", "mt", "peak", "point", "butte", "hill")]
         return "".join(w)
-    for c, n, kind in list(od.landmarks) + [(c, n, "trailhead") for c, n in od.trailheads]:
+    # campgrounds, mesas and named localities ("Havasupai Gardens", "Horseshoe Mesa") too: hikes turn around there
+    extra_places = list(getattr(od, "named_areas", [])) + [(c, n, "locality") for c, n, k in od.places if k == "locality"]
+    for c, n, kind in list(od.landmarks) + [(c, n, "trailhead") for c, n in od.trailheads] + extra_places:
         if not n or not inside(c):
             continue
         dup = next((p for p in places_out if p[1] == kind and core_name(p[0]) == core_name(n)

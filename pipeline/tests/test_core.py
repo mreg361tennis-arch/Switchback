@@ -324,3 +324,11 @@ def test_loop_with_spurs_is_walked_as_a_loop():
     L = line_length_m(r.coords)
     assert 2000 + 2 * 150 - 30 < L < 2000 + 2 * 150 + 30
     assert haversine_m(r.coords[0], P(-150, 0)) < 20
+
+
+def test_area_kind_campgrounds_and_mesas():
+    from switchback_data.osm import area_kind, landmark_kind
+    assert area_kind({"name": "Havasupai Gardens Campground", "tourism": "camp_site"}) == "camp"
+    assert area_kind({"name": "Horseshoe Mesa", "natural": "plateau"}) == "plateau"
+    assert area_kind({"tourism": "camp_site"}) is None          # unnamed: not a place
+    assert landmark_kind({"name": "Horseshoe Mesa", "natural": "plateau"}) is None   # never a trail landmark

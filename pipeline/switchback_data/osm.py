@@ -38,6 +38,9 @@ class OsmData:
     vehicle_tracks: int = 0   # named tracks open to vehicles, left out of the trail list
     borderline_tracks: set = field(default_factory=set)   # tracks kept only because the name says trail
     landmarks: List[Tuple[Coord, Optional[str], str]] = field(default_factory=list)  # (coord, name, kind)
+    # named places hikes turn around at that aren't sights on a trail (a campground, a mesa): for search and for
+    # matching a page's name ("Plateau Point via Havasupai Gardens"); never shown as trail landmarks
+    named_areas: List[Tuple[Coord, str, str]] = field(default_factory=list)  # (coord, name, kind)
     public_parking: List[Tuple[Coord, Optional[str]]] = field(default_factory=list)  # (coord, name)
     # every named point, path or area with a nature, tourism or history tag: written to the ci-data branch
     # so landmark gaps can be checked without downloading the extract
@@ -90,6 +93,17 @@ def landmark_kind(t) -> Optional[str]:
         return "historic"
     if name and t.get("tourism") == "attraction" and not t.get("highway") and not t.get("amenity") and not t.get("shop"):
         return "attraction"
+    return None
+
+
+def area_kind(t) -> Optional[str]:
+    """Named campgrounds, huts and mesas: places a hike goes to that aren't trail landmarks."""
+    if not t.get("name"):
+        return None
+    if t.get("tourism") in ("camp_site", "wilderness_hut", "alpine_hut") or t.get("amenity") == "shelter" and t.get("shelter_type") == "basic_hut":
+        return "camp"
+    if t.get("natural") in ("plateau", "mesa", "butte", "bench"):
+        return "plateau"
     return None
 
 
@@ -198,6 +212,8 @@ class _Main(osmium.SimpleHandler):
         kind = landmark_kind(t)
         if kind:
             self.data.landmarks.append(((n.location.lon, n.location.lat), t.get("name"), kind))
+        elif area_kind(t):
+            self.data.named_areas.append(((n.location.lon, n.location.lat), t.get("name"), area_kind(t)))
         if t.get("name") and any(t.get(k) for k in DEBUG_KEYS[:8]):
             self.data.debug_named.append(["n", t.get("name"), round(n.location.lon, 6), round(n.location.lat, 6), _debug_tags(t), kind])
         if t.get("place") in PLACE_KINDS and t.get("name"):
@@ -227,6 +243,9 @@ class _Main(osmium.SimpleHandler):
             self.data.debug_named.append(["w", t.get("name"), round(sum(xs) / len(xs), 6), round(sum(ys) / len(ys), 6),
                                           _debug_tags(t), landmark_kind(t),
                                           [[round(coords[0][0], 6), round(coords[0][1], 6)], [round(coords[-1][0], 6), round(coords[-1][1], 6)]]])
+        if area_kind(t) and not landmark_kind(t):
+            xs, ys = zip(*coords)
+            self.data.named_areas.append(((sum(xs) / len(xs), sum(ys) / len(ys)), t.get("name"), area_kind(t)))
         if coords[0] != coords[-1] and landmark_kind(t) in ("cave", "rock", "saddle", "historic", "attraction"):
             # a named feature drawn as an open line: pin it at its middle
             mid = coords[len(coords) // 2]
