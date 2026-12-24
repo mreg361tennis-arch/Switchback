@@ -112,7 +112,7 @@ final class TurnBackTests: XCTestCase {
         XCTAssertEqual(nav2.along, 400, accuracy: 20)
     }
 
-    func testClimbColorsMarkClimbsNotDescents() {
+    func testSteepnessColorsUpAndDown() {
         // 0-400 m flat, 400-600 m up 20%, 600-800 m up 30%, then down 30% to 1,000 m
         let p = [ProfilePoint(distance: 0, elevation: 1000), ProfilePoint(distance: 400, elevation: 1000),
                  ProfilePoint(distance: 600, elevation: 1040), ProfilePoint(distance: 800, elevation: 1100),
@@ -120,7 +120,7 @@ final class TurnBackTests: XCTestCase {
         let s = ProfileMath.climbStretches(p)
         XCTAssertTrue(s.contains { !$0.big && $0.range.contains(500) }, "\(s)")
         XCTAssertTrue(s.contains { $0.big && $0.range.contains(700) }, "\(s)")
-        XCTAssertFalse(s.contains { $0.range.contains(920) }, "a descent isn't a climb: \(s)")
+        XCTAssertTrue(s.contains { $0.big && $0.range.contains(920) }, "a steep way down is colored too: \(s)")
         XCTAssertFalse(s.contains { $0.range.contains(200) })
     }
 }

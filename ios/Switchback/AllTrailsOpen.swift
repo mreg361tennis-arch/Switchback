@@ -43,7 +43,8 @@ extension AllTrailsBrowser {
             message = "Switchback couldn't read a trail name on this page. Open a trail's own page, then tap again."
             return
         }
-        let (page, hints) = read
+        let (page, h0) = read
+        var hints = h0
         // where the trail is: the town the page names, else our trail of that name nearest the map she last used
         var place = await Self.geocode(page.near)
         if let p = place, let a = store.area(at: p) { await store.openArea(a.id) }
@@ -67,6 +68,8 @@ extension AllTrailsBrowser {
         let pool = store.matchPool(near: place)
 
         lastPlace = place
+        // checkpoints: public map points (trailheads, springs, summits, caves) the page names, near the hike
+        if let p = place { hints.places = store.places.filter { Geo.distance($0.coord, p) <= 25_000 } }
         switch TrailMatcher.decide(page, among: pool, hints: hints) {
         case .sure(let t):
             store.setMatchNote("Our route, matched to AllTrails' \(page.name) by name and distance. " + ProbableRoute.compare(page, t), for: t.id)

@@ -107,13 +107,55 @@ public enum TrailMatcher {
         public var hint = 0.0
         /// the page names this route's park
         public var inPark = false
+        /// how many of the named places on public maps (trailheads, springs, summits, caves...) this route passes,
+        /// and whether it meets them in the order the page names them
+        public var checks = 0
+        public var inOrder = false
     }
 
     /// What the page's visible text says beyond the figures, read on her tap and never kept: its description
     /// (trails and landmarks it names) and the line under the title (the park).
     public struct Hints: Sendable {
         public var text: String
-        public init(text: String) { self.text = text }
+        /// public map points near the hike (OpenStreetMap and Forest Service peaks, springs, caves, arches,
+        /// viewpoints, trailheads); the ones the text names become checkpoints a route should pass
+        public var places: [Place]
+        public init(text: String, places: [Place] = []) { self.text = text; self.places = places }
+    }
+
+    /// The places on our map that the page's text names, in the order it names them. Only positive evidence:
+    /// a page also names what you see from the trail ("views of Wilson Mountain") and other ways in, so a route
+    /// that misses one isn't marked down for it, only one that passes more is preferred.
+    public static func checkpoints(_ hints: Hints?, page: AllTrailsPage) -> [(name: String, at: [LonLat])] {
+        guard let h = hints, !h.places.isEmpty else { return [] }
+        func norm(_ s: String) -> String {
+            " " + s.lowercased().replacingOccurrences(of: "\u{2019}", with: "").replacingOccurrences(of: "'", with: "")
+                .split { !($0.isLetter || $0.isNumber) }.joined(separator: " ") + " "
+        }
+        let text = norm(h.text + " " + page.name)
+        var found: [(Int, String, [LonLat])] = []
+        for pl in h.places {
+            var key = norm(pl.name)
+            if pl.kind == "trailhead" && !text.contains(key) { key = key.replacingOccurrences(of: " trailhead ", with: " ") + "trailhead " }
+            guard key.count >= 7, let r = text.range(of: key) else { continue }
+            let i = text.distance(from: text.startIndex, to: r.lowerBound)
+            if let j = found.firstIndex(where: { $0.1 == pl.name }) { found[j].2.append(pl.coord) } else { found.append((i, pl.name, [pl.coord])) }
+        }
+        return found.sorted { $0.0 < $1.0 }.map { (name: $0.1, at: $0.2) }
+    }
+
+    /// Checkpoints a route passes within 80 m, and whether in the page's order (either way round, for a loop).
+    static func passes(_ t: Trail, _ cps: [(name: String, at: [LonLat])]) -> (Int, Bool) {
+        guard !cps.isEmpty, t.coords.count > 1 else { return (0, false) }
+        let line = Polyline(t.coords)
+        var along: [Double] = []
+        for c in cps {
+            let best = c.at.map { line.project($0) }.min { $0.distanceFromLine < $1.distanceFromLine }
+            if let b = best, b.distanceFromLine <= 80 { along.append(b.along) }
+        }
+        let up = zip(along, along.dropFirst()).allSatisfy { $0 <= $1 }
+        let down = zip(along, along.dropFirst()).allSatisfy { $0 >= $1 }
+        return (along.count, along.count >= 2 && (up || down))
     }
 
     private static let stop: Set<String> = ["trail", "trails", "tr", "loop", "the", "via", "to", "and", "of", "a", "trailhead",
@@ -240,6 +282,7 @@ public enum TrailMatcher {
         let text = hints?.text ?? ""
         let named = mentioned(page, text, among: trails)
         let pageWords = Set(tokens(text))
+        let cps = checkpoints(hints, page: page)
         for t in trails where !t.isReversed && t.noRoute != true {
             let n = nameScore(page.name, trail: t)
             guard n > 0 else { continue }
@@ -257,6 +300,8 @@ public enum TrailMatcher {
                 c.hint = Double(named.filter { w.contains($0) }.count) / Double(named.count)
                 c.score += 0.1 * c.hint
             }
+            (c.checks, c.inOrder) = passes(t, cps)
+            if !cps.isEmpty { c.score += 0.1 * Double(c.checks) / Double(cps.count) }
             if let pk = t.parkName {
                 let pw = Set(tokens(pk)).subtracting(genericParkWords)
                 c.inPark = !pw.isEmpty && common(pw, pageWords) == pw.count
@@ -299,11 +344,21 @@ public enum TrailMatcher {
         let strong = inPark(distinct(cs.filter { $0.nameScore >= 0.85 }))
         let close = strong.filter { typeFits(page.routeType, $0.trail) && lk($0) <= 0.15 && ($0.gainError ?? 0) <= 0.6 }
         let exact = close.filter(\.exact)
-        if close.count == 1 || exact.count == 1 { return .sure((exact.first ?? close[0]).trail) }
+        // a route that passes clearly fewer of the places the page names than another fitting one isn't sure
+        func checked(_ pick: Candidate) -> Decision {
+            let rivals = inPark(distinct(cs.filter { $0.nameScore >= 0.5 && typeFits(page.routeType, $0.trail) && lk($0) <= 0.25 }))
+                .filter { !sameRoute($0.trail, pick.trail) && $0.checks >= pick.checks + 2 }
+            return rivals.isEmpty ? .sure(pick.trail) : .choose([rivals[0].trail, pick.trail])
+        }
+        func cpv(_ c: Candidate) -> Double { Double(c.checks) + (c.inOrder ? 0.5 : 0) }
+        if close.count == 1 || exact.count == 1 { return checked(exact.first ?? close[0]) }
         if close.count > 1 {
             // the description names trails or landmarks that only one of them passes
             let byHint = close.sorted { $0.hint > $1.hint }
-            if byHint[0].hint > 0 && byHint[0].hint - byHint[1].hint >= 0.34 { return .sure(byHint[0].trail) }
+            if byHint[0].hint > 0 && byHint[0].hint - byHint[1].hint >= 0.34 { return checked(byHint[0]) }
+            // or it passes more of the places the page names, in its order
+            let byCheck = close.sorted { cpv($0) > cpv($1) }
+            if byCheck[0].checks >= 2 && cpv(byCheck[0]) - cpv(byCheck[1]) >= 1 { return .sure(byCheck[0].trail) }
             return .choose(close.sorted { lk($0) < lk($1) }.prefix(3).map(\.trail))
         }
         let ex = strong.filter(\.exact)

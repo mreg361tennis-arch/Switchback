@@ -118,7 +118,7 @@ struct ElevationChart: View {
 }
 
 
-/// Climb colors on a chart's line: orange where it climbs 15% and up, red at 25% and up, in walking order.
+/// Steepness colors on a chart's line: orange at 15% grade and up, red at 25% and up, up or down.
 func climbPoints(_ p: [ProfilePoint], _ r: ClosedRange<Double>) -> [ProfilePoint] {
     var out: [ProfilePoint] = []
     if let e = ProfileMath.elevation(p, at: r.lowerBound) { out.append(ProfilePoint(distance: r.lowerBound, elevation: e)) }
@@ -150,8 +150,9 @@ struct ClimbLegend: View {
         if !s.isEmpty {
             HStack(spacing: 14) {
                 key(.brand, "Gentle")
-                key(.orange, "Steep climb, 15%+")
+                key(.orange, "Steep, 15%+")
                 if s.contains(where: \.big) { key(.red, "Very steep, 25%+") }
+                Text("up or down")
             }
             .font(.caption2).foregroundStyle(.secondary)
             .accessibilityElement(children: .combine)

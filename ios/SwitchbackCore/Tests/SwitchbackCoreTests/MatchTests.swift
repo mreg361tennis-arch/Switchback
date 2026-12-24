@@ -134,4 +134,33 @@ final class MatchTests: XCTestCase {
         let hints = TrailMatcher.Hints(text: "It continues to the Seven Sacred Pools.")
         if case .sure(let t) = TrailMatcher.decide(page, among: [a, b], hints: hints) { XCTAssertEqual(t.id, "b") } else { XCTFail("hint: sure") }
     }
+
+    /// Checkpoints: places on public maps the page names. A route passing them wins a tie; a sure pick that
+    /// passes clearly fewer than another fitting route becomes a choice; a place only seen from the trail
+    /// ("views of") counts against nobody.
+    func testCheckpointsFromPublicMapPoints() {
+        func north(_ t: Trail, _ m: Double) -> Trail {
+            var t = t; let b = Geo.offset(sedona, east: 0, north: m); t.coords = [sedona, b]; t.display = [t.coords]; return t
+        }
+        let page = AllTrailsPage(name: "Soldier Pass Trail", miles: 4.0, gainFeet: nil, routeType: "Out & back", near: nil, region: nil, url: "x")
+        var a = trail("Soldier Pass Trail", oneWayM: 3200); a.id = "a"
+        var b = north(trail("Soldier Pass Trail", oneWayM: 3250), 3250); b.id = "b"
+        let places = [Place(name: "Jordan Trailhead", kind: "trailhead", coord: Geo.offset(sedona, east: 0, north: 200)),
+                      Place(name: "Red Tank Spring", kind: "spring", coord: Geo.offset(sedona, east: 20, north: 1500)),
+                      Place(name: "Wilson Mountain", kind: "peak", coord: Geo.offset(sedona, east: -4000, north: 2000))]
+        let text = "Start at the Jordan Trailhead. Views of Wilson Mountain open up before you reach Red Tank Spring."
+        XCTAssertEqual(TrailMatcher.checkpoints(.init(text: text, places: places), page: page).map(\.name),
+                       ["Jordan Trailhead", "Wilson Mountain", "Red Tank Spring"])
+        if case .choose = TrailMatcher.decide(page, among: [a, b], hints: .init(text: text)) {} else { XCTFail("no map points: a choice") }
+        if case .sure(let t) = TrailMatcher.decide(page, among: [a, b], hints: .init(text: text, places: places)) { XCTAssertEqual(t.id, "b") }
+        else { XCTFail("b passes the trailhead and the spring, in order") }
+
+        // the only route with the name passes neither; a via route of about the right length passes both
+        let only = trail("Soldier Pass Trail", oneWayM: 3220)
+        var via = north(trail("Soldier Pass via Jordan", oneWayM: 3400), 3400); via.id = "via"
+        if case .choose(let ts) = TrailMatcher.decide(page, among: [only, via], hints: .init(text: text, places: places)) {
+            XCTAssertEqual(ts.map(\.id), ["via", only.id])
+        } else { XCTFail("low checkpoint score: unsure, not a match") }
+        if case .sure = TrailMatcher.decide(page, among: [only, via], hints: .init(text: text)) {} else { XCTFail("without points: sure as before") }
+    }
 }
