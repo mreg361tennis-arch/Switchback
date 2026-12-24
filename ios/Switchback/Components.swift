@@ -99,9 +99,10 @@ struct ElevationChart: View {
                     .foregroundStyle(LinearGradient(colors: [Color.green.opacity(0.45), Color.green.opacity(0.08)],
                                                     startPoint: .top, endPoint: .bottom))
                 LineMark(x: .value("Distance", p.distance / Units.metersPerMile),
-                         y: .value("Elevation", p.elevation * Units.feetPerMeter))
+                         y: .value("Elevation", p.elevation * Units.feetPerMeter), series: .value("Stretch", "trail"))
                     .foregroundStyle(Color.brand)
             }
+            ClimbLines(profile: profile, width: compact ? 2.5 : 3)
             if let m = marker {
                 RuleMark(x: .value("You", m / Units.metersPerMile))
                     .foregroundStyle(Color.blue)
@@ -113,6 +114,51 @@ struct ElevationChart: View {
         .chartYAxisLabel(compact ? "" : "ft")
         .chartXAxis(compact ? .hidden : .automatic)
         .chartYAxis(compact ? .hidden : .automatic)
+    }
+}
+
+
+/// Climb colors on a chart's line: orange where it climbs 15% and up, red at 25% and up, in walking order.
+func climbPoints(_ p: [ProfilePoint], _ r: ClosedRange<Double>) -> [ProfilePoint] {
+    var out: [ProfilePoint] = []
+    if let e = ProfileMath.elevation(p, at: r.lowerBound) { out.append(ProfilePoint(distance: r.lowerBound, elevation: e)) }
+    out += p.filter { $0.distance > r.lowerBound && $0.distance < r.upperBound }
+    if let e = ProfileMath.elevation(p, at: r.upperBound) { out.append(ProfilePoint(distance: r.upperBound, elevation: e)) }
+    return out
+}
+
+struct ClimbLines: ChartContent {
+    var profile: [ProfilePoint]
+    var width: CGFloat = 3
+    var body: some ChartContent {
+        ForEach(Array(ProfileMath.climbStretches(profile).enumerated()), id: \.offset) { i, s in
+            ForEach(Array(climbPoints(profile, s.range).enumerated()), id: \.offset) { _, q in
+                LineMark(x: .value("Distance", q.distance / Units.metersPerMile), y: .value("Elevation", q.elevation * Units.feetPerMeter),
+                         series: .value("Stretch", "climb\(i)"))
+                    .foregroundStyle(s.big ? Color.red : Color.orange)
+                    .lineStyle(StrokeStyle(lineWidth: width, lineCap: .round))
+            }
+        }
+    }
+}
+
+/// The key under the trail page's chart: what the line's colors mean.
+struct ClimbLegend: View {
+    var profile: [ProfilePoint]
+    var body: some View {
+        let s = ProfileMath.climbStretches(profile)
+        if !s.isEmpty {
+            HStack(spacing: 14) {
+                key(.brand, "Gentle")
+                key(.orange, "Steep climb, 15%+")
+                if s.contains(where: \.big) { key(.red, "Very steep, 25%+") }
+            }
+            .font(.caption2).foregroundStyle(.secondary)
+            .accessibilityElement(children: .combine)
+        }
+    }
+    private func key(_ c: Color, _ t: String) -> some View {
+        HStack(spacing: 4) { Capsule().fill(c).frame(width: 14, height: 4); Text(t) }
     }
 }
 
@@ -311,26 +357,16 @@ struct NavElevationChart: View {
 
     var body: some View {
         let pad = max(40, (maxE - minE) * 0.12)
-        let steep = ProfileMath.steepStretches(profile, threshold: 0.15)
-        let verySteep = ProfileMath.steepStretches(profile, threshold: 0.25)
         Chart {
-            ForEach(Array(steep.enumerated()), id: \.offset) { _, r in
-                RectangleMark(xStart: .value("s", r.lowerBound / Units.metersPerMile), xEnd: .value("e", r.upperBound / Units.metersPerMile),
-                              yStart: .value("lo", minE - pad), yEnd: .value("hi", maxE + pad))
-                    .foregroundStyle(Color.orange.opacity(0.18))
-            }
-            ForEach(Array(verySteep.enumerated()), id: \.offset) { _, r in
-                RectangleMark(xStart: .value("s", r.lowerBound / Units.metersPerMile), xEnd: .value("e", r.upperBound / Units.metersPerMile),
-                              yStart: .value("lo", minE - pad), yEnd: .value("hi", maxE + pad))
-                    .foregroundStyle(Color.red.opacity(0.18))
-            }
             ForEach(Array(profile.enumerated()), id: \.offset) { _, p in
                 AreaMark(x: .value("Distance", p.distance / Units.metersPerMile),
                          yStart: .value("Base", minE - pad), yEnd: .value("Elevation", p.elevation * Units.feetPerMeter))
                     .foregroundStyle(LinearGradient(colors: [Color.green.opacity(0.4), Color.green.opacity(0.06)], startPoint: .top, endPoint: .bottom))
-                LineMark(x: .value("Distance", p.distance / Units.metersPerMile), y: .value("Elevation", p.elevation * Units.feetPerMeter))
+                LineMark(x: .value("Distance", p.distance / Units.metersPerMile), y: .value("Elevation", p.elevation * Units.feetPerMeter),
+                         series: .value("Stretch", "trail"))
                     .foregroundStyle(Color.brand)
             }
+            ClimbLines(profile: profile)
             if let m = marker, let e = ProfileMath.elevation(profile, at: m) {
                 PointMark(x: .value("You", m / Units.metersPerMile), y: .value("Elevation", e * Units.feetPerMeter))
                     .symbolSize(110).foregroundStyle(Color.blue)

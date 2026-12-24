@@ -62,3 +62,4 @@ jobs:
           git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm "Pictures for ${GITHUB_SHA}" || exit 0
           git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" ci-shots
 # v0.7.2 pictures
+# climb colors

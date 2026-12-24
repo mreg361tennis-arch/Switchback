@@ -227,6 +227,9 @@ final class CardShots: XCTestCase {
         XCTAssertTrue(app.staticTexts["trailTitle"].waitForExistence(timeout: 10), "trail page didn't open")
         sleep(2)
         shot(app, "trail-page-top")
+        let chart = app.descendants(matching: .any)["trailElevationChart"].firstMatch
+        for _ in 0..<6 where !(chart.exists && chart.frame.minY > 120 && chart.frame.maxY < 650) { app.swipeUp(velocity: .slow) }
+        shot(app, "trail-page-chart")
         let use = app.buttons["useGPXButton"].firstMatch
         for _ in 0..<12 where !(use.exists && use.frame.minY > 120 && use.frame.maxY < 700) { app.swipeUp(velocity: .slow) }
         XCTAssertTrue(use.exists, "no Use GPX button")

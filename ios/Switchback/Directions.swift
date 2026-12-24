@@ -236,6 +236,13 @@ struct DirectionsView: View {
             }
             .buttonStyle(.plain)
             if i == selected {
+                // the whole walk's climb before Start: there and back mirrored, steep climbs in orange and red
+                let full = NavigationEngine(trail: o.trail).fullProfile
+                if full.count > 1 {
+                    ElevationChart(profile: full, compact: true).frame(height: 56)
+                        .accessibilityLabel("Elevation along this route")
+                        .accessibilityIdentifier("directionsChart")
+                }
                 HStack {
                     Button {
                         app.pendingNavigationTrail = o.trail

@@ -249,6 +249,7 @@ struct TrailDetailView: View {
                 .fullScreenCover(isPresented: $fullMap) { FullTrailMap(trail: trail).environmentObject(store) }
             NavElevationChart(profile: trail.profile, scrub: scrub, onScrub: { scrub = $0 }).frame(height: 160)
                 .accessibilityIdentifier("trailElevationChart")
+            ClimbLegend(profile: trail.profile)
             Group {
                 if let d = scrub, let e = ProfileMath.elevation(trail.profile, at: d) {
                     let g = ProfileMath.grade(trail.profile, at: d) * 100
