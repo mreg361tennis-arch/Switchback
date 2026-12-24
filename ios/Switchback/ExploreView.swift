@@ -420,6 +420,7 @@ struct ExploreView: View {
             guard many else { return }
             if v.translation.width < -40 { step(1) } else if v.translation.width > 40 { step(-1) }
         })
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("selectedTrailCard")
     }
 

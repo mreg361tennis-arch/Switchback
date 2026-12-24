@@ -216,10 +216,10 @@ final class CardShots: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-UITest", "-CardDemo"]
         app.launch()
-        let card = app.descendants(matching: .any)["selectedTrailCard"]
+        let card = app.descendants(matching: .any)["selectedTrailCard"].firstMatch
         XCTAssertTrue(card.waitForExistence(timeout: 60), "no card on the map")
         sleep(4)
-        let close = app.buttons["closeTrailCard"]
+        let close = app.buttons["closeTrailCard"].firstMatch
         XCTAssertTrue(close.exists, "no close button")
         print("SHOT card \(card.frame) close \(close.frame)")
         shot(app, "card-map")
@@ -227,7 +227,7 @@ final class CardShots: XCTestCase {
         XCTAssertTrue(app.staticTexts["trailTitle"].waitForExistence(timeout: 10), "trail page didn't open")
         sleep(2)
         shot(app, "trail-page-top")
-        let use = app.buttons["useGPXButton"]
+        let use = app.buttons["useGPXButton"].firstMatch
         for _ in 0..<8 where !use.isHittable { app.swipeUp() }
         XCTAssertTrue(use.exists, "no Use GPX button")
         shot(app, "trail-page-gpx")
