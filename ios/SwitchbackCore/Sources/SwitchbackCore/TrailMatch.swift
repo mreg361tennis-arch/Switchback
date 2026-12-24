@@ -182,17 +182,31 @@ public enum TrailMatcher {
     static func near(_ a: String, _ b: String) -> Bool {
         if a == b { return true }
         let x = Array(a), y = Array(b)
-        guard min(x.count, y.count) >= 4, abs(x.count - y.count) <= 1 else { return false }
+        guard min(x.count, y.count) >= 4, abs(x.count - y.count) <= 1, x[0] == y[0] else { return false }
+        // a plural ("Hermits", "Hermit")
         if a.hasSuffix("s") && String(x.dropLast()) == b || b.hasSuffix("s") && String(y.dropLast()) == a { return true }
         if x.count == y.count {
             let d = x.indices.filter { x[$0] != y[$0] }
-            return d.count == 1 || (d.count == 2 && d[1] == d[0] + 1 && x[d[0]] == y[d[1]] && x[d[1]] == y[d[0]])
+            // two letters swapped ("Klin", "Kiln"; "Scheurman", "Schuerman")
+            if d.count == 2 && d[1] == d[0] + 1 && x[d[0]] == y[d[1]] && x[d[1]] == y[d[0]] { return true }
+            // one letter changed, only in longer words ("wave" and "cave" are different words)
+            return d.count == 1 && x.count >= 6
         }
+        // one letter missing ("Pinacle", "Pinnacle"), only in longer words
         let (s, l) = x.count < y.count ? (x, y) : (y, x)
+        guard s.count >= 6 else { return false }
         return l.indices.contains { i in Array(l[..<i] + l[(i + 1)...]) == s }
     }
-    /// How many words of `x` have a match in `y`.
-    static func common(_ x: Set<String>, _ y: Set<String>) -> Int { x.filter { a in y.contains { near(a, $0) } }.count }
+    /// How many words of `x` have a match in `y`, each word of `y` used once.
+    static func common(_ x: Set<String>, _ y: Set<String>) -> Int {
+        var free = Array(y), n = 0
+        // exact matches first, so a slip never takes a word another one matches exactly
+        for a in x.sorted() where free.contains(a) { free.remove(at: free.firstIndex(of: a)!); n += 1 }
+        for a in x.sorted() where !y.contains(a) {
+            if let i = free.firstIndex(where: { near(a, $0) }) { free.remove(at: i); n += 1 }
+        }
+        return n
+    }
 
     /// 0...1: the share of words the two names have in common (Dice), allowing one-letter slips.
     public static func nameScore(_ a: String, _ b: String) -> Double {
@@ -230,6 +244,9 @@ public enum TrailMatcher {
     /// The page's name with our trail's words taken out still names another of our trails: the page is about
     /// both ("Finger Rock Trail #42 to Pima Canyon Trail #62"), not about ours alone.
     static func restIsAnotherTrail(_ page: String, _ t: Trail, among trails: [Trail]) -> Bool {
+        // a trail number both names carry ("#300") says it's this trail
+        let pn = Set(tokens(page).filter { $0.allSatisfy(\.isNumber) })
+        if !pn.isDisjoint(with: tokens(t.name).filter { $0.allSatisfy(\.isNumber) }) { return false }
         let rest = Set(tokens(page)).filter { w in !w.allSatisfy(\.isNumber) && !tokens(t.name).contains { near(w, $0) } }
         guard !rest.isEmpty else { return false }
         return trails.contains { o in
@@ -333,6 +350,11 @@ public enum TrailMatcher {
             // a suggested route to somewhere ("Gardeners Wall via Tom's Thumb") only if the page names where
             var loose = false
             let destNamed = viaDestination(t).map { covers(Set(tokens(page.name)), $0) } ?? true
+            // the same name but for a trail number ("Pima Canyon Trail", "Pima Canyon Trail #62") is that trail
+            if n < 0.85, ([t.name] + (t.aka ?? [])).contains(where: { nm in
+                let a = tokens(page.name).filter { !$0.allSatisfy(\.isNumber) }, b = tokens(nm).filter { !$0.allSatisfy(\.isNumber) }
+                return !a.isEmpty && Set(a) == Set(b)
+            }) { n = 0.9 }
             if n < 0.85, destNamed, sameType(page.routeType, t),
                ([t.name, cleanName(t)] + (t.aka ?? [])).contains(where: { contained(page.name, $0, oursMayBeLonger: !t.isCombo && !t.isVia) }),
                !restIsAnotherTrail(page.name, t, among: trails) {
@@ -433,7 +455,9 @@ public enum TrailMatcher {
         let ex = named.filter(\.exact)
         let exFit = ex.filter { typeFits(page.routeType, $0.trail) }
         let fitStrong = named.filter { typeFits(page.routeType, $0.trail) }
-        var pick = !exFit.isEmpty ? exFit : !ex.isEmpty ? ex : !fitStrong.isEmpty ? fitStrong : named
+        // another kind of route (a loop for an out-and-back page) only when the page doesn't say which
+        let anyType = page.routeType == nil
+        var pick = !exFit.isEmpty ? exFit : !fitStrong.isEmpty ? fitStrong : anyType ? (!ex.isEmpty ? ex : named) : []
         if !pick.isEmpty {
             pick.sort { lk($0) - 0.1 * $0.hint < lk($1) - 0.1 * $1.hint }
             if pick.count > 1 && lk(pick[1]) - lk(pick[0]) < 0.15 && !(pick[0].hint - pick[1].hint >= 0.34) {
@@ -441,7 +465,8 @@ public enum TrailMatcher {
             }
             return .lengthDiffers(pick[0].trail)
         }
-        let mid = inPark(distinct(cs.filter { $0.nameScore >= 0.7 && !$0.loose && ($0.lengthError ?? 0) <= maxOff }))
+        let mid = inPark(distinct(cs.filter { $0.nameScore >= 0.7 && !$0.loose && ($0.lengthError ?? 0) <= maxOff
+                                              && typeFits(page.routeType, $0.trail) }))
         if mid.count >= 2 { return .choose(mid.prefix(3).map(\.trail)) }
         return .none
     }
@@ -694,7 +719,10 @@ public extension ProbableRoute {
             } else {
                 for t in trails where !t.isCombo && !t.isVia && !t.isCustom && t.coords.count > 1 && Geo.distance(t.start, pl.coord) < 20_000 {
                     let tw = Set(TrailMatcher.tokens(t.name).filter { !num($0) })
-                    guard TrailMatcher.common(tw, Set(rest)) >= min(2, rest.count) else { continue }
+                    // every word of our trail's name is in the page's ("Peralta" in "via Peralta Canyon Trail"),
+                    // or two of the page's other words are in ours
+                    guard !tw.isEmpty, TrailMatcher.common(tw, pageWords) == tw.count || TrailMatcher.common(tw, Set(rest)) >= min(2, rest.count)
+                    else { continue }
                     let ends = [t.coords.first!, t.coords.last!]
                     let atHead = ends.filter { e in heads.contains { Geo.distance($0.coord, e) < 300 } }
                     starts += (atHead.isEmpty ? ends : atHead).map { ($0, t.id) }

@@ -119,4 +119,44 @@ final class MatchFixTests: XCTestCase {
         let ridge = trail("Dogwood Ridge Trail", oneWayM: 1800, type: .loop, north: 900)
         isSure(TrailMatcher.decide(page("Dogwood Trail", Geo.length(dog.coords) / 1609.344, "Loop"), among: [dog, ridge]), dog.id)
     }
+
+    func testFreshSetFixes() {
+        // one word of ours can't match two of the page's, and "wave" isn't a slip of "cave"
+        let cave = trail("Cave Trail #233", oneWayM: 2000)
+        let wave = trail("Wave Cave via Carney Springs", oneWayM: 2000, kind: "via", north: 1500)
+        if case .sure(let t) = TrailMatcher.decide(page("Wave Cave Trail", 2.5, "Out & back"), among: [cave, wave]) {
+            XCTAssertNotEqual(t.id, cave.id, "Wave Cave isn't Cave Trail")
+        }
+        XCTAssertTrue(TrailMatcher.near("kiln", "klin"))
+        XCTAssertTrue(TrailMatcher.near("pinacle", "pinnacle"))
+        XCTAssertFalse(TrailMatcher.near("wave", "cave"))
+        XCTAssertFalse(TrailMatcher.near("lime", "line"))
+        // a trail number alone doesn't make the name loose: still our trail with its distance said
+        let pima = trail("Pima Canyon Trail #62", oneWayM: 3000)
+        if case .lengthDiffers(let t) = TrailMatcher.decide(page("Pima Canyon Trail", 4.65, "Out & back"), among: [pima]) {
+            XCTAssertEqual(t.id, pima.id)
+        } else { XCTFail("Pima Canyon Trail #62, 28% off: our trail, distance differs") }
+        // a shared trail number settles it, even with another trail's name in the rest
+        let summit = trail("Summit Trail 300", oneWayM: 1610)
+        let peak = trail("Piestewa Peak Trail", oneWayM: 900, north: 2500)
+        isSure(TrailMatcher.decide(page("Piestewa Peak Summit Trail #300", 2.0, "Out & back"), among: [summit, peak]), summit.id)
+        // an out-and-back page never gets loops to choose from
+        let l1 = trail("Shaw Butte Loop", oneWayM: 2500, type: .loop)
+        let l2 = trail("Shaw Butte Trail Loop", oneWayM: 2600, type: .loop, north: 1000)
+        switch TrailMatcher.decide(page("Shaw Butte Trail", 4.0, "Out & back"), among: [l1, l2]) {
+        case .none: break
+        default: XCTFail("loops for an out-and-back page: a new card instead")
+        }
+    }
+
+    func testNamedPlaceWithTheTrailsFullWording() throws {
+        let long = trail("Peralta Trail #102", oneWayM: 6000)
+        let saddle = Geo.offset(o, east: 2000, north: 10)
+        let places = [Place(name: "Fremont Saddle", kind: "saddle", coord: saddle), Place(name: "Peralta Trailhead", kind: "trailhead", coord: o)]
+        let net = TrailNetwork(nodes: [o, long.coords[1]], connectors: [], edges: [NetEdge(line: long.id, a0: 0, a1: 6000, n0: 0, n1: 1, length: 6000)])
+        let b = RouteBuilder(network: net, trails: [long])
+        let r = try XCTUnwrap(ProbableRoute.toNamedPlace(page("Fremont Saddle via Peralta Canyon Trail", 2.5, "Out & back"),
+                                                         places: places, trails: [long], builder: b, id: "at-9"))
+        XCTAssertEqual(r.trail.lengthM, 4000, accuracy: 40)
+    }
 }
