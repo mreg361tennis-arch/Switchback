@@ -264,6 +264,7 @@ struct TrailDetailView: View {
     }
 
     @ViewBuilder private func actions(_ trail: Trail) -> some View {
+        GPXActions(trail: self.trail)
         Button { directions = true } label: {
             Label("Directions", systemImage: "arrow.triangle.turn.up.right.diamond").frame(maxWidth: .infinity)
         }

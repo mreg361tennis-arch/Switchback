@@ -49,6 +49,9 @@ struct ExploreView: View {
     @State private var visible: [Double] = [-112.1, 34.6, -111.35, 35.45]
     @State private var zoom: Double = 10
     @State private var selectedId: String?
+    /// moves the map to a hike opened from elsewhere (an AllTrails page, an import)
+    @State private var focusToken = 0
+    @State private var demoShown = false
     /// Every hike behind the last map tap, shown one at a time with arrows ("1 / 3").
     @State private var tapHits: [String] = []
     @State private var tapIndex = 0
@@ -143,6 +146,17 @@ struct ExploreView: View {
             .toolbar(.hidden, for: .navigationBar)
             .onChange(of: app.openTrailId) { _, id in openFromElsewhere(id) }
             .onAppear { openFromElsewhere(app.openTrailId) }
+            // UI test pictures: a trail opened as from an AllTrails page, with its note
+            .onChange(of: store.trails.count) { _, _ in
+                guard Config.isUITest, ProcessInfo.processInfo.arguments.contains("-CardDemo"), !demoShown,
+                      let t = store.trails.first(where: { $0.name == "Devil's Bridge Trail" }) else { return }
+                demoShown = true
+                let page = AllTrailsPage(name: "Devil's Bridge Trail", miles: 1.6, gainFeet: 371, routeType: "Out & back",
+                                         near: "Sedona, Arizona", region: "arizona", url: "https://www.alltrails.com/trail/us/arizona/demo")
+                store.setMatchNote("Our route, matched to AllTrails' Devil's Bridge Trail by name and distance. " + ProbableRoute.compare(page, t), for: t.id)
+                store.setMatchPage(page, for: t.id)
+                app.openTrailId = t.id
+            }
             .fullScreenCover(isPresented: $drawing) { RouteEditorView(mode: .draw).environmentObject(store) }
             .fullScreenCover(item: $directionsTo) { p in DirectionsView(to: p).environmentObject(store).environmentObject(app) }
             .sheet(item: $plan, onDismiss: { plan = nil }) { p in
@@ -214,7 +228,8 @@ struct ExploreView: View {
                      },
                      onRegionChange: { b, z in visible = b; zoom = z; store.showArea(b, zoom: z) },
                      onMapReady: { handle.map = $0 }, pins: store.pins, landmarks: mapPlaces,
-                     buildings3D: buildings3D, satellite: satellite)
+                     buildings3D: buildings3D, satellite: satellite,
+                     focusToken: focusToken, focusInset: sh + 230, onTapEmpty: { closeCard() })
                 // the map's size is the screen's, whatever the panel and controls do, so it never shifts
                 .frame(width: geo.size.width, height: H)
                 .ignoresSafeArea(edges: .top)
@@ -346,22 +361,38 @@ struct ExploreView: View {
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("tapPager")
             }
-            Button { path.append(t.id) } label: {
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack {
-                        Text(t.name).font(.headline).lineLimit(2).multilineTextAlignment(.leading)
-                        KindBadge(trail: t)
-                        Spacer(minLength: 0)
-                        Image(systemName: "chevron.right").font(.caption.weight(.bold)).foregroundStyle(.secondary)
+            HStack(alignment: .top, spacing: 8) {
+                Button { path.append(t.id) } label: {
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 6) {
+                            Text(t.name).font(.headline).lineLimit(1).truncationMode(.tail)
+                            KindBadge(trail: t)
+                        }
+                        Text("\(t.lengthText) · \(Units.feet(t.gainM)) gain · \(Units.shortDuration(minutes: t.minutes)) · \(t.routeLabel)")
+                            .font(.subheadline).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.85)
                     }
-                    Text("\(t.lengthText) · \(Units.feet(t.gainM)) gain · \(Units.shortDuration(minutes: t.minutes)) · \(t.routeDetail)")
-                        .font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
-                    if !t.scenicLine.isEmpty { Text(t.scenicLine).font(.caption).foregroundStyle(Color.brand).lineLimit(1) }
-                    if t.profile.count > 1 { ElevationChart(profile: t.profile).frame(height: 64).chartXAxis(.hidden).chartYAxis(.hidden) }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
                 }
-                .contentShape(Rectangle())
+                .buttonStyle(.plain)
+                .accessibilityHint("Opens the trail page")
+                Button { closeCard() } label: {
+                    Image(systemName: "xmark").font(.caption.weight(.bold)).foregroundStyle(.secondary)
+                        .frame(width: 30, height: 30).background(Color(.tertiarySystemFill), in: Circle())
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .padding(.top, -8).padding(.trailing, -8)
+                .accessibilityLabel("Close")
+                .accessibilityIdentifier("closeTrailCard")
             }
-            .buttonStyle(.plain)
+            if t.profile.count > 1 {
+                Button { path.append(t.id) } label: {
+                    ElevationChart(profile: t.profile, compact: true).frame(height: 44)
+                }
+                .buttonStyle(.plain)
+                .accessibilityHidden(true)
+            }
             AllTrailsCardNote(trail: t, compact: true)
             if t.noRoute != true {
             HStack(spacing: 10) {
@@ -384,6 +415,8 @@ struct ExploreView: View {
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
         .padding(.horizontal, 12)
         .gesture(DragGesture(minimumDistance: 30).onEnded { v in
+            // down closes the card; sideways steps between hikes at the same spot
+            if v.translation.height > 60 && abs(v.translation.height) > abs(v.translation.width) { closeCard(); return }
             guard many else { return }
             if v.translation.width < -40 { step(1) } else if v.translation.width > 40 { step(-1) }
         })
@@ -652,7 +685,14 @@ struct ExploreView: View {
         query = ""
         selectedId = id
         withAnimation(.snappy) { detent = .peek }
+        focusToken += 1
         app.openTrailId = nil
+    }
+
+    /// The card at the bottom of the map closes: the X, a tap on empty map, or a swipe down.
+    private func closeCard() {
+        guard selectedId != nil else { return }
+        withAnimation(.snappy) { selectedId = nil; tapHits = []; tapIndex = 0 }
     }
 
     /// A trail or place in a square not loaded yet: shows where it is; tapping loads the square and opens it.

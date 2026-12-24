@@ -125,6 +125,8 @@ final class DataStore: ObservableObject {
     @Published private(set) var myRoutes: [Trail] = []
     /// Routes opened from .gpx files (AllTrails exports and others), newest first. Kept on the phone only.
     @Published private(set) var imports: [Trail] = []
+    /// Her own versions of our trails (a GPX file's line, her name), by trail id.
+    @Published private(set) var overrides: [String: Trail] = [:]
     /// Builds routes on the trail network shipped with the data (nil until the data has a network): the
     /// first region's. Use routeBuilder(at:) for the region or square a route is in.
     private(set) var routeBuilder: RouteBuilder?
@@ -166,6 +168,7 @@ final class DataStore: ObservableObject {
         if let d = try? Data(contentsOf: pinsURL), let p = try? JSONDecoder().decode([UserPin].self, from: d) { pins = p }
         if let d = try? Data(contentsOf: routesURL), let r = try? JSONDecoder().decode([Trail].self, from: d) { myRoutes = r }
         if let d = try? Data(contentsOf: importsURL), let r = try? JSONDecoder().decode([Trail].self, from: d) { imports = r }
+        if let d = try? Data(contentsOf: overridesURL), let r = try? JSONDecoder().decode([String: Trail].self, from: d) { overrides = r }
         loadHikes()
         // a hike that was being recorded when the app last closed (crash, battery, iOS): keep what was walked
         if var cut = HikeCheckpoint.load() {
@@ -189,6 +192,7 @@ final class DataStore: ObservableObject {
     private(set) var aliases: [String: String] = [:]
     func trail(_ id: String) -> Trail? {
         if id.hasSuffix(Trail.reverseSuffix) { return trail(String(id.dropLast(Trail.reverseSuffix.count)))?.reversed() }
+        if let o = overrides[id] { return o }
         return trailById[id] ?? aliases[id].flatMap { trailById[$0] } ?? external[id]?.trail ?? savedCopies[id]
     }
     var loops: [Trail] { bundleTrails.filter(\.isCombo) }
@@ -458,6 +462,10 @@ final class DataStore: ObservableObject {
     private func apply(_ bundles: [RegionBundle]) {
         var ts: [Trail] = [], ps: [Park] = []
         for b in bundles { ts += b.trails; ps += b.parks; tileStats = b.tiles ?? tileStats }
+        // a loop's title without its connector or access stretch ("Dogwood Loop", not "White Connector 1 to Dogwood Loop")
+        ts = ts.map { t in guard t.isCombo else { return t }; var c = t; c.name = TrailMatcher.cleanName(t); return c }
+        // her own version of a trail (a GPX file's line, her name for it) replaces ours everywhere
+        if !overrides.isEmpty { ts = ts.map { overrides[$0.id] ?? $0 } }
         regionInfos = bundles.map(\.region)
         vias = ts.filter(\.isVia)
         ts.removeAll(where: \.isVia)
@@ -853,5 +861,66 @@ extension DataStore {
         var d = UserDefaults.standard.dictionary(forKey: "allTrailsMatchNotes") as? [String: String] ?? [:]
         d[id] = note
         UserDefaults.standard.set(d, forKey: "allTrailsMatchNotes")
+    }
+}
+
+// MARK: her own version of one of our trails: a GPX file's line, her name for it. On the phone only; kept across
+// data updates (trails keep their ids); "Back to our route" removes it.
+
+extension DataStore {
+    var overridesURL: URL { dir.appendingPathComponent("trail-overrides.json") }
+
+    func hasOwnVersion(_ t: Trail) -> Bool { overrides[t.id] != nil }
+
+    private func saveOverrides() {
+        if let d = try? JSONEncoder().encode(overrides) { try? d.write(to: overridesURL, options: .atomic) }
+        loadLocal()
+    }
+
+    /// A GPX file's route on any card. Cards made from an AllTrails page take it as their route; our own trails
+    /// keep their name, reviews, photos and saved state, with the file's line, length, climb, chart and time.
+    func useGPX(_ data: Data, for t: Trail) async -> String? {
+        if t.isImported { return await attachRoute(data, to: t) }
+        guard let f = GPXFile.parse(data) else { return "Switchback couldn't find a route in this file." }
+        if f.isRouteOnly && f.points.count < 100 {
+            return "This file has only \(f.points.count) route points, not the walked line. Export it again as a GPX track."
+        }
+        guard var n = GPXImport.makeTrail(f, id: t.id, builder: routeBuilder(at: f.points[0])) else {
+            return "Switchback couldn't read a route in this file."
+        }
+        let base = overrides[t.id] ?? t
+        n.name = base.name
+        n.subtitle = base.subtitle
+        // same kind of card; a loop's network stretches no longer describe the line, so they go
+        n.routeKind = t.routeKind
+        n.combo = t.combo.map { var c = $0; c.edges = nil; c.reverseJunctions = nil; return c }
+        n.viaTo = t.viaTo
+        n.parkId = t.parkId; n.parkName = t.parkName; n.areas = t.areas; n.locality = t.locality
+        n.city = t.city; n.state = t.state; n.scenic = t.scenic; n.info = t.info; n.aka = t.aka
+        n.matchNote = "Route from your GPX file (\(f.name)). Back to our route puts ours back."
+        overrides[t.id] = n
+        saveOverrides()
+        return nil
+    }
+
+    /// Her name for a trail.
+    func rename(_ t: Trail, to name: String) {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return }
+        if t.isImported, let i = imports.firstIndex(where: { $0.id == t.id }) {
+            imports[i].name = name
+            putCard(imports[i])
+            return
+        }
+        var o = overrides[t.id] ?? t
+        o.name = name
+        overrides[t.id] = o
+        saveOverrides()
+    }
+
+    /// Our own route and name again.
+    func backToOurRoute(_ t: Trail) {
+        overrides[t.id] = nil
+        saveOverrides()
     }
 }

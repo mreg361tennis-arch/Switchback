@@ -21,22 +21,29 @@ extension AllTrailsBrowser {
     })()
     """
 
-    func readTrailPage() async -> AllTrailsPage? {
+    /// The page's name and figures, and its visible text as hints (park, trails and landmarks its description
+    /// names). The hints are used for this one match and never kept.
+    func readTrailPage() async -> (AllTrailsPage, TrailMatcher.Hints)? {
         guard let s = try? await view.evaluateJavaScript(Self.readScript) as? String, let d = s.data(using: .utf8),
               let o = try? JSONSerialization.jsonObject(with: d) as? [String: String] else { return nil }
         var url = o["url"] ?? ""
         if var c = URLComponents(string: url) { c.query = nil; c.fragment = nil; url = c.string ?? url }
-        return AllTrailsPage.read(url: url, h1: o["h1"] ?? "", title: o["title"] ?? "", description: o["desc"] ?? "", text: o["text"] ?? "")
+        let text = o["text"] ?? ""
+        guard let page = AllTrailsPage.read(url: url, h1: o["h1"] ?? "", title: o["title"] ?? "", description: o["desc"] ?? "", text: text)
+        else { return nil }
+        // the top of the page: name, park, figures and the description (reviews come later)
+        return (page, TrailMatcher.Hints(text: (o["desc"] ?? "") + "\n" + String(text.prefix(3000))))
     }
 
     func openInSwitchback(store: DataStore, app: AppState) async {
         guard !matching, !exporting else { return }
         matching = true; message = nil; details = nil; offerApp = false
         defer { matching = false }
-        guard let page = await readTrailPage() else {
+        guard let read = await readTrailPage() else {
             message = "Switchback couldn't read a trail name on this page. Open a trail's own page, then tap again."
             return
         }
+        let (page, hints) = read
         // where the trail is: the town the page names, else our trail of that name nearest the map she last used
         var place = await Self.geocode(page.near)
         if let p = place, let a = store.area(at: p) { await store.openArea(a.id) }
@@ -60,9 +67,10 @@ extension AllTrailsBrowser {
         let pool = store.matchPool(near: place)
 
         lastPlace = place
-        switch TrailMatcher.decide(page, among: pool) {
+        switch TrailMatcher.decide(page, among: pool, hints: hints) {
         case .sure(let t):
             store.setMatchNote("Our route, matched to AllTrails' \(page.name) by name and distance. " + ProbableRoute.compare(page, t), for: t.id)
+            store.setMatchPage(page, for: t.id)
             if let u = URL(string: page.url) { AllTrailsMatch.pin(u, for: t) }
             show(t.id, app: app)
         case .lengthDiffers(let t):
@@ -121,6 +129,7 @@ extension AllTrailsBrowser {
         }
         message = nil
         store.putCard(t)
+        store.setMatchPage(page, for: t.id)
         if let u = URL(string: page.url) { AllTrailsMatch.pin(u, for: t) }
         show(t.id, app: app)
     }
@@ -240,16 +249,32 @@ struct AllTrailsCardNote: View {
     @State private var problem: String?
     @State private var working = false
 
-    private var madeFromPage: Bool { trail.isImported && trail.source == "alltrails" && trail.matchNote != nil }
+    private var icon: String {
+        trail.noRoute == true ? "exclamationmark.circle" : trail.isImported ? "questionmark.circle" : "checkmark.circle"
+    }
+    /// "Our route · AllTrails says 2.3 mi, 314 ft"
+    private func shortLine(_ note: String) -> String {
+        let kind = trail.noRoute == true ? "No route yet" : trail.subtitle == "Probable route" ? "Probable route"
+            : note.hasPrefix("You picked") ? "Your pick" : note.contains("not its distance") ? "Our route, other length" : "Our route"
+        guard let p = store.matchPage(trail), !p.figuresLine.isEmpty else { return kind }
+        let f = [p.miles.map { String(format: "%.1f mi", $0) }, p.gainFeet.map { "\(Int($0.rounded())) ft" }].compactMap { $0 }
+        return kind + " · AllTrails says " + f.joined(separator: ", ")
+    }
 
     var body: some View {
         if let note = store.matchNote(trail) {
             VStack(alignment: .leading, spacing: 8) {
-                Label(note, systemImage: trail.noRoute == true ? "exclamationmark.circle" : "point.topleft.down.to.point.bottomright.curvepath")
-                    .font(compact ? .caption : .subheadline)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(compact ? 2 : nil)
-                    .accessibilityIdentifier("matchNote")
+                if compact {
+                    // one short line on the map's card; the whole note is on the trail page
+                    Label(shortLine(note), systemImage: icon)
+                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        .accessibilityIdentifier("matchNote")
+                } else {
+                    Label(note, systemImage: icon)
+                        .font(.subheadline).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("matchNote")
+                }
                 if trail.noRoute == true {
                     Button { picking = true } label: {
                         Label(working ? "Adding route…" : "Add route", systemImage: "plus.circle.fill")
@@ -259,14 +284,16 @@ struct AllTrailsCardNote: View {
                     .buttonStyle(.plain)
                     .disabled(working)
                     .accessibilityIdentifier("addRoute")
-                } else if !trail.isImported, let page = store.matchPage(trail), let mi = page.miles,
+                } else if !compact, !trail.isImported, let page = store.matchPage(trail), let mi = page.miles,
                           abs(trail.lengthM / 1609.344 - mi) >= 0.1 {
                     // our trail at AllTrails' distance: a new card, labeled as a probable route
                     Button {
                         let id = "at-" + AllTrailsBrowser.hashId(page.url)
                         if let t = ProbableRoute.version(of: trail, page: page, id: id) {
                             store.putCard(t)
+                            store.setMatchPage(page, for: t.id)
                             if let u = URL(string: page.url) { AllTrailsMatch.pin(u, for: t) }
+                            app.tab = .explore
                             app.openTrailId = t.id
                         } else { problem = "Switchback couldn't make that version." }
                     } label: {
@@ -274,11 +301,6 @@ struct AllTrailsCardNote: View {
                             .font(.subheadline.weight(.semibold))
                     }
                     .accessibilityIdentifier("makeAllTrailsVersion")
-                } else if madeFromPage && !compact {
-                    Button { picking = true } label: {
-                        Label("Use a GPX file for the route", systemImage: "doc.badge.plus").font(.subheadline.weight(.semibold))
-                    }
-                    .accessibilityIdentifier("replaceRoute")
                 }
                 if let problem { Text(problem).font(.caption).foregroundStyle(.red) }
             }

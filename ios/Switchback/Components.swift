@@ -84,6 +84,8 @@ struct TrailRow: View {
 struct ElevationChart: View {
     var profile: [ProfilePoint]
     var marker: Double? = nil  // meters along
+    /// a small sparkline (the card on the map): no axes, no unit labels
+    var compact = false
     var body: some View {
         let minE = (profile.map(\.elevation).min() ?? 0) * Units.feetPerMeter
         let maxE = (profile.map(\.elevation).max() ?? 0) * Units.feetPerMeter
@@ -106,8 +108,10 @@ struct ElevationChart: View {
             }
         }
         .chartYScale(domain: (minE - pad)...(maxE + pad))
-        .chartXAxisLabel("mi")
-        .chartYAxisLabel("ft")
+        .chartXAxisLabel(compact ? "" : "mi")
+        .chartYAxisLabel(compact ? "" : "ft")
+        .chartXAxis(compact ? .hidden : .automatic)
+        .chartYAxis(compact ? .hidden : .automatic)
     }
 }
 

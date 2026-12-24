@@ -111,4 +111,27 @@ final class MatchTests: XCTestCase {
         XCTAssertEqual(TrailMatcher.nameScore("Lime Kiln Loop Trail", "Lime Klin Loop Trail"), 1)
         XCTAssertEqual(TrailMatcher.nameScore("Schuerman Mtn Trail", "Scheurman Mountain"), 1)
     }
+
+    func testParkOnThePageDecidesAndLoopTitlesDropConnectors() {
+        let page = AllTrailsPage(name: "Dogwood Trail", miles: 2.3, gainFeet: 314, routeType: "Loop", near: nil, region: nil, url: "x")
+        var babler = trail("White Connector 1 to Dogwood Loop", oneWayM: 1800, kind: "combo", type: .loop, combo: ["White Connector 1", "Dogwood Trail"])
+        babler.parkName = "Dr. Edmund A. Babler Memorial State Park"
+        var other = trail("Dogwood Trail", oneWayM: 1800, type: .loop)
+        other.parkName = "Greensfelder County Park"
+        other.start = Geo.offset(sedona, east: 0, north: 9000)
+        XCTAssertEqual(TrailMatcher.cleanName(babler), "Dogwood Loop")
+        if case .choose = TrailMatcher.decide(page, among: [babler, other]) {} else { XCTFail("two parks, no park named: a choice") }
+        let hints = TrailMatcher.Hints(text: "Dogwood Trail\nDr. Edmund A. Babler Memorial State Park\nLength 2.3 mi")
+        if case .sure(let t) = TrailMatcher.decide(page, among: [babler, other], hints: hints) { XCTAssertEqual(t.id, babler.id) } else { XCTFail("park named: sure") }
+    }
+
+    func testDescriptionNamesBreakATie() {
+        let page = AllTrailsPage(name: "Soldier Pass Trail", miles: 4.0, gainFeet: nil, routeType: "Out & back", near: nil, region: nil, url: "x")
+        var a = trail("Soldier Pass Trail", oneWayM: 3200); a.id = "a"
+        var b = trail("Soldier Pass Trail", oneWayM: 3250); b.id = "b"; b.start = Geo.offset(sedona, east: 0, north: 3000)
+        b.landmarks = [Landmark(along: 400, kind: "spring", name: "Seven Sacred Pools", coord: sedona)]
+        if case .choose = TrailMatcher.decide(page, among: [a, b]) {} else { XCTFail("no hints: a choice") }
+        let hints = TrailMatcher.Hints(text: "It continues to the Seven Sacred Pools.")
+        if case .sure(let t) = TrailMatcher.decide(page, among: [a, b], hints: hints) { XCTAssertEqual(t.id, "b") } else { XCTFail("hint: sure") }
+    }
 }

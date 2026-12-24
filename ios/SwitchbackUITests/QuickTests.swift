@@ -204,3 +204,52 @@ final class AllTrailsBarShots: XCTestCase {
         }
     }
 }
+
+/// Pictures of 0.7.2's new screens on an iPhone 16: the map card opened as from an AllTrails page, the trail
+/// page's GPX row, the choice between two close routes, and Saved with Import GPX.
+final class CardShots: XCTestCase {
+    func shot(_ app: XCUIApplication, _ name: String) {
+        let a = XCTAttachment(screenshot: app.screenshot()); a.name = name; a.lifetime = .keepAlways; add(a)
+    }
+
+    func testCardPictures() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-UITest", "-CardDemo"]
+        app.launch()
+        let card = app.descendants(matching: .any)["selectedTrailCard"]
+        XCTAssertTrue(card.waitForExistence(timeout: 60), "no card on the map")
+        sleep(4)
+        let close = app.buttons["closeTrailCard"]
+        XCTAssertTrue(close.exists, "no close button")
+        print("SHOT card \(card.frame) close \(close.frame)")
+        shot(app, "card-map")
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Devil'")).firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["trailTitle"].waitForExistence(timeout: 10), "trail page didn't open")
+        sleep(2)
+        shot(app, "trail-page-top")
+        let use = app.buttons["useGPXButton"]
+        for _ in 0..<8 where !use.isHittable { app.swipeUp() }
+        XCTAssertTrue(use.exists, "no Use GPX button")
+        shot(app, "trail-page-gpx")
+        app.terminate()
+
+        app.launchArguments = ["-UITest", "-ChoiceDemo"]
+        app.launch()
+        let tab = app.tabBars.buttons["AllTrails"]
+        XCTAssertTrue(tab.waitForExistence(timeout: 60), "no AllTrails tab")
+        sleep(8)
+        tab.tap()
+        sleep(3)
+        shot(app, "choice-sheet")
+        app.terminate()
+
+        app.launchArguments = ["-UITest"]
+        app.launch()
+        let saved = app.tabBars.buttons["Saved"]
+        XCTAssertTrue(saved.waitForExistence(timeout: 60), "no Saved tab")
+        saved.tap()
+        XCTAssertTrue(app.buttons["importGPXButton"].waitForExistence(timeout: 10), "no Import GPX button")
+        sleep(1)
+        shot(app, "saved-import")
+    }
+}

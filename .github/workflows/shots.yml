@@ -5,7 +5,7 @@ on:
     inputs:
       tests:
         description: "UI test classes, space separated"
-        default: "AllTrailsBarShots"
+        default: "CardShots AllTrailsBarShots"
       runner:
         description: "macos-26 or macos-15"
         default: "macos-15"
@@ -36,7 +36,7 @@ jobs:
           T=$(xcrun simctl list devicetypes -j | python3 -c "import json,sys;print(next(d['identifier'] for d in json.load(sys.stdin)['devicetypes'] if d['name']=='iPhone 16'))")
           DEV=$(xcrun simctl create "CI iPhone 16" "$T" "$RT")
           xcrun simctl boot "$DEV"; xcrun simctl bootstatus "$DEV" -b
-          ONLY=""; for t in ${{ github.event.inputs.tests || 'AllTrailsBarShots' }}; do ONLY="$ONLY -only-testing:SwitchbackUITests/$t"; done
+          ONLY=""; for t in ${{ github.event.inputs.tests || 'CardShots AllTrailsBarShots' }}; do ONLY="$ONLY -only-testing:SwitchbackUITests/$t"; done
           set -o pipefail
           xcodebuild test -project Switchback.xcodeproj -scheme Switchback -derivedDataPath build-sim \
             -destination "id=$DEV" -resultBundlePath "$RUNNER_TEMP/shots.xcresult" CODE_SIGNING_ALLOWED=NO $ONLY 2>&1 \

@@ -1,0 +1,87 @@
+import SwiftUI
+import SwitchbackCore
+import UniformTypeIdentifiers
+
+/// GPX types the Files picker offers: .gpx, and XML for files saved without the extension.
+let gpxTypes: [UTType] = [UTType(filenameExtension: "gpx") ?? .xml, .xml]
+
+/// Reads a file the Files picker returned (it may sit outside the app's sandbox).
+func readPicked(_ r: Result<URL, Error>) -> Data? {
+    guard case .success(let u) = r else { return nil }
+    let scoped = u.startAccessingSecurityScopedResource()
+    defer { if scoped { u.stopAccessingSecurityScopedResource() } }
+    return try? Data(contentsOf: u)
+}
+
+/// On every trail page, beside the other actions: put a GPX file's route on this card, go back to our route,
+/// and rename the card. Labeled, one tap each.
+struct GPXActions: View {
+    @EnvironmentObject var store: DataStore
+    var trail: Trail
+    @State private var picking = false
+    @State private var renaming = false
+    @State private var newName = ""
+    @State private var problem: String?
+    @State private var done: String?
+    @State private var working = false
+
+    private var ownVersion: Bool { store.hasOwnVersion(trail) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                Button { picking = true } label: {
+                    Label(working ? "Adding…" : "Use GPX", systemImage: "doc.badge.plus").frame(maxWidth: .infinity)
+                }
+                .accessibilityIdentifier("useGPXButton")
+                .disabled(working)
+                if ownVersion {
+                    Button { store.backToOurRoute(trail); done = "Back to our route." } label: {
+                        Label("Our route", systemImage: "arrow.uturn.backward").frame(maxWidth: .infinity)
+                    }
+                    .accessibilityLabel("Back to our route")
+                    .accessibilityIdentifier("backToOurRouteButton")
+                }
+                Button { newName = trail.name; renaming = true } label: {
+                    Label("Rename", systemImage: "pencil").frame(maxWidth: .infinity)
+                }
+                .accessibilityIdentifier("renameTrailButton")
+            }
+            .buttonStyle(.bordered)
+            .lineLimit(1)
+            if let m = problem ?? done {
+                Text(m).font(.caption).foregroundStyle(problem != nil ? Color.red : Color.secondary)
+            }
+        }
+        .fileImporter(isPresented: $picking, allowedContentTypes: gpxTypes) { r in
+            guard let data = readPicked(r) else { problem = "Switchback couldn't open that file."; return }
+            working = true; problem = nil; done = nil
+            Task { @MainActor in
+                problem = await store.useGPX(data, for: trail)
+                if problem == nil { done = "Route from your file is on this card." }
+                working = false
+            }
+        }
+        .alert("Rename this trail", isPresented: $renaming) {
+            TextField("Name", text: $newName)
+            Button("Save") { store.rename(trail, to: newName) }
+            Button("Cancel", role: .cancel) {}
+        } message: { Text("Only on your phone.") }
+    }
+}
+
+/// Saved: build a full trail card from a GPX file (the same as opening a shared .gpx).
+struct ImportGPXButton: View {
+    @EnvironmentObject var store: DataStore
+    @EnvironmentObject var app: AppState
+    @State private var picking = false
+
+    var body: some View {
+        Button { picking = true } label: { Label("Import GPX", systemImage: "square.and.arrow.down").labelStyle(.titleAndIcon) }
+            .accessibilityIdentifier("importGPXButton")
+            .fileImporter(isPresented: $picking, allowedContentTypes: gpxTypes) { r in
+                guard let data = readPicked(r) else { app.importNote = "Switchback couldn't open that file."; return }
+                Task { @MainActor in await GPXOpener.open(data, store: store, app: app) }
+            }
+    }
+}

@@ -101,6 +101,19 @@ public enum TrailMatcher {
         public var lengthError: Double?
         public var gainError: Double?
         public var score: Double
+        /// AllTrails' name exactly (or one of our other names for it, or a loop's name without its connectors)
+        public var exact = false
+        /// share of the trails and landmarks the page's description names that this route has
+        public var hint = 0.0
+        /// the page names this route's park
+        public var inPark = false
+    }
+
+    /// What the page's visible text says beyond the figures, read on her tap and never kept: its description
+    /// (trails and landmarks it names) and the line under the title (the park).
+    public struct Hints: Sendable {
+        public var text: String
+        public init(text: String) { self.text = text }
     }
 
     private static let stop: Set<String> = ["trail", "trails", "tr", "loop", "the", "via", "to", "and", "of", "a", "trailhead",
@@ -181,8 +194,52 @@ public enum TrailMatcher {
     }
 
     /// Our trails ranked for the page, best first. Only trails with at least one word of the name in common.
-    public static func rank(_ page: AllTrailsPage, among trails: [Trail]) -> [Candidate] {
+    /// A loop's name without connector and access stretches: "White Connector 1 to Dogwood Loop" -> "Dogwood Loop".
+    public static func cleanName(_ t: Trail) -> String {
+        guard t.isCombo, let parts = t.combo?.parts, !parts.isEmpty else { return t.name }
+        let real = parts.filter { p in !connectorWords.contains { p.lowercased().range(of: "\\b\($0)\\b", options: .regularExpression) != nil } }
+        guard !real.isEmpty, real.count < parts.count else { return t.name }
+        let j = real.prefix(3).map { $0.replacingOccurrences(of: " Trail", with: "").replacingOccurrences(of: " trail", with: "") }
+            .joined(separator: " to ")
+        return j.lowercased().hasSuffix(" loop") ? j : j + " Loop"
+    }
+    static let connectorWords = ["access", "connector", "parking", "link", "spur", "cut-off", "cutoff", "tie"]
+
+    /// Names a route carries: its own, its trails', its landmarks', where a suggested route goes.
+    static func words(_ t: Trail) -> [String] {
+        var w = [t.name, cleanName(t)] + (t.aka ?? []) + (t.combo?.parts ?? [])
+        w += (t.landmarks ?? []).map(\.name).filter { !$0.isEmpty }
+        if let v = t.viaTo { w.append(v) }
+        return w
+    }
+
+    /// The trail and landmark names near here that the page's text names, other than the trail itself.
+    static func mentioned(_ page: AllTrailsPage, _ text: String, among trails: [Trail]) -> [String] {
+        let low = text.lowercased()
+        guard !low.isEmpty else { return [] }
+        let own = Set(tokens(page.name))
+        var seen = Set<String>(), out: [String] = []
+        for t in trails {
+            for n in words(t) {
+                let key = n.lowercased().replacingOccurrences(of: " trail", with: "").replacingOccurrences(of: " loop", with: "")
+                guard key.count >= 4, !seen.contains(key) else { continue }
+                seen.insert(key)
+                let nt = Set(tokens(key))
+                if nt.isEmpty || nt.isSubset(of: own) { continue }
+                if low.contains(key) { out.append(key) }
+            }
+        }
+        return out
+    }
+
+    static let genericParkWords: Set<String> = ["state", "park", "county", "memorial", "conservation", "area", "national",
+                                                "forest", "wilderness", "recreation", "natural", "city", "dr", "edmund"]
+
+    public static func rank(_ page: AllTrailsPage, among trails: [Trail], hints: Hints? = nil) -> [Candidate] {
         var out: [Candidate] = []
+        let text = hints?.text ?? ""
+        let named = mentioned(page, text, among: trails)
+        let pageWords = Set(tokens(text))
         for t in trails where !t.isReversed && t.noRoute != true {
             let n = nameScore(page.name, trail: t)
             guard n > 0 else { continue }
@@ -193,7 +250,18 @@ public enum TrailMatcher {
             s += 0.30 * (le.map { max(0, 1 - $0 / 0.4) } ?? 0.5)
             s += 0.10 * (ge.map { max(0, 1 - $0 / 0.6) } ?? 0.5)
             s -= typeFits(page.routeType, t) ? 0 : 0.15
-            out.append(Candidate(trail: t, nameScore: n, lengthError: le, gainError: ge, score: s))
+            var c = Candidate(trail: t, nameScore: n, lengthError: le, gainError: ge, score: s)
+            c.exact = ([t.name, cleanName(t)] + (t.aka ?? [])).contains { nameScore(page.name, $0) >= 0.99 }
+            if !named.isEmpty {
+                let w = words(t).joined(separator: " | ").lowercased()
+                c.hint = Double(named.filter { w.contains($0) }.count) / Double(named.count)
+                c.score += 0.1 * c.hint
+            }
+            if let pk = t.parkName {
+                let pw = Set(tokens(pk)).subtracting(genericParkWords)
+                c.inPark = !pw.isEmpty && common(pw, pageWords) == pw.count
+            }
+            out.append(c)
         }
         return out.sorted { $0.score > $1.score }
     }
@@ -223,24 +291,33 @@ public enum TrailMatcher {
     /// 15% and a climb that isn't far off. A wrong card shown as sure is the worst result, so two such routes
     /// become a choice. With AllTrails' name but not its distance, the name wins, said plainly; two of those
     /// about as near become a choice too.
-    public static func decide(_ page: AllTrailsPage, among trails: [Trail]) -> Decision {
-        let cs = rank(page, among: trails)
+    public static func decide(_ page: AllTrailsPage, among trails: [Trail], hints: Hints? = nil) -> Decision {
+        let cs = rank(page, among: trails, hints: hints)
         func lk(_ c: Candidate) -> Double { c.lengthError ?? 0 }
-        let strong = distinct(cs.filter { $0.nameScore >= 0.85 })
+        // when the page names a park and some of our routes are in it, only those count
+        func inPark(_ xs: [Candidate]) -> [Candidate] { xs.contains(where: \.inPark) ? xs.filter(\.inPark) : xs }
+        let strong = inPark(distinct(cs.filter { $0.nameScore >= 0.85 }))
         let close = strong.filter { typeFits(page.routeType, $0.trail) && lk($0) <= 0.15 && ($0.gainError ?? 0) <= 0.6 }
-        let exact = close.filter { $0.nameScore >= 0.99 }
+        let exact = close.filter(\.exact)
         if close.count == 1 || exact.count == 1 { return .sure((exact.first ?? close[0]).trail) }
-        if !close.isEmpty { return .choose(close.sorted { lk($0) < lk($1) }.prefix(3).map(\.trail)) }
-        let ex = strong.filter { $0.nameScore >= 0.99 }
+        if close.count > 1 {
+            // the description names trails or landmarks that only one of them passes
+            let byHint = close.sorted { $0.hint > $1.hint }
+            if byHint[0].hint > 0 && byHint[0].hint - byHint[1].hint >= 0.34 { return .sure(byHint[0].trail) }
+            return .choose(close.sorted { lk($0) < lk($1) }.prefix(3).map(\.trail))
+        }
+        let ex = strong.filter(\.exact)
         let exFit = ex.filter { typeFits(page.routeType, $0.trail) }
         let fitStrong = strong.filter { typeFits(page.routeType, $0.trail) }
         var pick = !exFit.isEmpty ? exFit : !ex.isEmpty ? ex : !fitStrong.isEmpty ? fitStrong : strong
         if !pick.isEmpty {
-            pick.sort { lk($0) < lk($1) }
-            if pick.count > 1 && lk(pick[1]) - lk(pick[0]) < 0.15 { return .choose(pick.prefix(3).map(\.trail)) }
+            pick.sort { lk($0) - 0.1 * $0.hint < lk($1) - 0.1 * $1.hint }
+            if pick.count > 1 && lk(pick[1]) - lk(pick[0]) < 0.15 && !(pick[0].hint - pick[1].hint >= 0.34) {
+                return .choose(pick.prefix(3).map(\.trail))
+            }
             return .lengthDiffers(pick[0].trail)
         }
-        let mid = distinct(cs.filter { $0.nameScore >= 0.7 })
+        let mid = inPark(distinct(cs.filter { $0.nameScore >= 0.7 }))
         if mid.count >= 2 { return .choose(mid.prefix(3).map(\.trail)) }
         return .none
     }

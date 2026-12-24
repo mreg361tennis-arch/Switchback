@@ -30,6 +30,13 @@ struct AllTrailsView: View {
         .onAppear {
             web.onFile = { data in Task { @MainActor in await GPXOpener.open(data, store: store, app: app) } }
             if let u = app.allTrailsURL { web.load(u); app.allTrailsURL = nil } else { web.loadHomeIfEmpty() }
+            // UI test pictures: the choice between two close routes
+            if Config.isUITest, ProcessInfo.processInfo.arguments.contains("-ChoiceDemo") {
+                let fay = store.trails.filter { $0.name.hasPrefix("Fay Canyon") || $0.name.hasPrefix("Boynton Canyon") }.prefix(2)
+                web.choicePage = AllTrailsPage(name: "Fay Canyon Trail", miles: 2.2, gainFeet: 150, routeType: "Out & back",
+                                               near: "Sedona, Arizona", region: "arizona", url: "https://www.alltrails.com/trail/us/arizona/demo")
+                web.choices = Array(fay)
+            }
         }
         .onChange(of: app.allTrailsURL) { _, u in if let u { web.load(u); app.allTrailsURL = nil } }
     }

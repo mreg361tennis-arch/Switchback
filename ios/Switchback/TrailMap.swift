@@ -50,6 +50,11 @@ struct TrailMap: UIViewRepresentable {
     var onTapMap: (() -> Void)? = nil
     /// Changing it fits the camera to `cameraBounds` again ("Fit trail").
     var fitToken = 0
+    /// explore: changing it moves the camera to `focus`, framed above the card (`focusInset` from the bottom).
+    var focusToken = 0
+    var focusInset: CGFloat = 0
+    /// explore: a tap that hits no trail, pin or place (closes the card).
+    var onTapEmpty: (() -> Void)? = nil
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -345,6 +350,7 @@ struct TrailMap: UIViewRepresentable {
         }
         private var shownWalkedCount = -1
         private var shownFocus: String?
+        private var shownFocusToken = 0
 
         init(_ p: TrailMap) { parent = p }
 
@@ -628,6 +634,21 @@ struct TrailMap: UIViewRepresentable {
                     src.shape = feats.isEmpty ? nil : MLNShapeCollectionFeature(shapes: feats)
                 }
             }
+            if parent.mode == .explore, parent.focusToken != shownFocusToken, let map, let t = parent.focus {
+                shownFocusToken = parent.focusToken
+                let b = t.bbox.count == 4 ? t.bbox : [t.start.lon, t.start.lat, t.start.lon, t.start.lat]
+                let pad = UIEdgeInsets(top: 70, left: 40, bottom: parent.focusInset + 30, right: 40)
+                if b[2] - b[0] < 0.0005 && b[3] - b[1] < 0.0005 {
+                    map.setCenter(CLLocationCoordinate2D(latitude: t.start.lat, longitude: t.start.lon), zoomLevel: 13, animated: false)
+                    let off = (parent.focusInset - 70) / 2   // keep the point above the card
+                    let c = map.convert(CGPoint(x: map.bounds.midX, y: map.bounds.midY + off), toCoordinateFrom: map)
+                    map.setCenter(c, animated: true)
+                } else {
+                    let bounds = MLNCoordinateBounds(sw: CLLocationCoordinate2D(latitude: b[1], longitude: b[0]),
+                                                     ne: CLLocationCoordinate2D(latitude: b[3], longitude: b[2]))
+                    map.setVisibleCoordinateBounds(bounds, edgePadding: pad, animated: true, completionHandler: nil)
+                }
+            }
             if parent.mode == .explore, parent.areaParts != shownParts, let src = style.source(withIdentifier: "sb-parts") as? MLNShapeSource {
                 shownParts = parent.areaParts
                 var feats: [MLNShape & MLNFeature] = []
@@ -696,7 +717,7 @@ struct TrailMap: UIViewRepresentable {
                     ?? (f.attribute(forKey: "id") as? String).map { [$0] } ?? []
                 for i in more where !ids.contains(i) { ids.append(i) }
             }
-            guard let first = ids.first else { return }
+            guard let first = ids.first else { parent.onTapEmpty?(); return }
             let c = map.convert(pt, toCoordinateFrom: map)
             if let many = parent.onSelectTrails { many(ids, LonLat(c.longitude, c.latitude)) } else { parent.onSelectTrail(first) }
         }
