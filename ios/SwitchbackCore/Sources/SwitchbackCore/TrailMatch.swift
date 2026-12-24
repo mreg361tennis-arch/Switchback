@@ -3,7 +3,7 @@ import Foundation
 /// What Switchback reads from an open AllTrails trail page when she taps Open in Switchback: the name, the
 /// figures AllTrails prints, the route type and the town it says the trail is near. Never the route line,
 /// waypoints or map data. Read with fixed rules, so each figure is either read as printed or left out.
-public struct AllTrailsPage: Hashable, Sendable {
+public struct AllTrailsPage: Codable, Hashable, Sendable {
     public var name: String
     public var miles: Double?
     public var gainFeet: Double?
@@ -104,8 +104,8 @@ public enum TrailMatcher {
     }
 
     private static let stop: Set<String> = ["trail", "trails", "tr", "loop", "the", "via", "to", "and", "of", "a", "trailhead",
-                                            "th", "path", "hike", "route", "park", "state", "area", "nature", "out", "back",
-                                            "from", "at", "in", "on", "with", "connector", "spur", "national", "forest"]
+                                            "th", "path", "hike", "route", "out", "back", "from", "at", "in", "on", "with",
+                                            "connector", "spur"]
     private static let swaps = ["mt": "mount", "mtn": "mountain", "st": "saint", "ck": "creek", "cyn": "canyon"]
 
     /// "Devil's Bridge Trail" -> ["devils", "bridge"]
@@ -121,11 +121,27 @@ public enum TrailMatcher {
         return out
     }
 
-    /// 0...1: the share of words the two names have in common (Dice).
+    /// Two words that are the same but for one slip: "kiln"/"klin", "soldiers"/"soldier", "scheurmann"/"schuerman".
+    static func near(_ a: String, _ b: String) -> Bool {
+        if a == b { return true }
+        let x = Array(a), y = Array(b)
+        guard min(x.count, y.count) >= 4, abs(x.count - y.count) <= 1 else { return false }
+        if a.hasSuffix("s") && String(x.dropLast()) == b || b.hasSuffix("s") && String(y.dropLast()) == a { return true }
+        if x.count == y.count {
+            let d = x.indices.filter { x[$0] != y[$0] }
+            return d.count == 1 || (d.count == 2 && d[1] == d[0] + 1 && x[d[0]] == y[d[1]] && x[d[1]] == y[d[0]])
+        }
+        let (s, l) = x.count < y.count ? (x, y) : (y, x)
+        return l.indices.contains { i in Array(l[..<i] + l[(i + 1)...]) == s }
+    }
+    /// How many words of `x` have a match in `y`.
+    static func common(_ x: Set<String>, _ y: Set<String>) -> Int { x.filter { a in y.contains { near(a, $0) } }.count }
+
+    /// 0...1: the share of words the two names have in common (Dice), allowing one-letter slips.
     public static func nameScore(_ a: String, _ b: String) -> Double {
         let x = Set(tokens(a)), y = Set(tokens(b))
         guard !x.isEmpty, !y.isEmpty else { return 0 }
-        return 2 * Double(x.intersection(y).count) / Double(x.count + y.count)
+        return min(1, 2 * Double(common(x, y)) / Double(x.count + y.count))
     }
 
     static let minor = ["connector", "spur", "cutoff", "cut off", "access"]
@@ -136,23 +152,22 @@ public enum TrailMatcher {
     /// True when most of a part's words are in the page's name.
     public static func covers(_ page: Set<String>, _ part: String) -> Bool {
         let q = Set(tokens(part))
-        return !q.isEmpty && Double(q.intersection(page).count) / Double(q.count) >= 0.66
+        return !q.isEmpty && Double(common(q, page)) / Double(q.count) >= 0.66
     }
-    /// For a route made of several trails: the share of its main trails the page names, times the share of
-    /// the page's words they account for.
-    static func partsScore(_ page: String, _ parts: [String]) -> Double {
-        let pt = Set(tokens(page))
-        guard !parts.isEmpty, !pt.isEmpty else { return 0 }
-        var cov = 0, all = Set<String>()
-        for q in parts { all.formUnion(tokens(q)); if covers(pt, q) { cov += 1 } }
-        return Double(cov) / Double(parts.count) * Double(pt.intersection(all).count) / Double(pt.count)
-    }
-
-    /// Best score over a trail's name, its other names, and for a route made of several trails, those trails.
+    /// Best name score for one of our routes. A loop made of several trails also scores by how much of the
+    /// page's name its trails and landmarks account for (three quarters) and how many of its trails the page
+    /// names (a quarter). A suggested route ("Shelter Bluff via Rock Quarry") scores by its whole name only,
+    /// so it never stands in for the plain trail.
     public static func nameScore(_ page: String, trail t: Trail) -> Double {
         var s = ([t.name] + (t.aka ?? [])).map { nameScore(page, $0) }.max() ?? 0
         let parts = mainParts(t)
-        if !parts.isEmpty { s = max(s, partsScore(page, parts)) }
+        let pt = Set(tokens(page))
+        if t.isCombo, !parts.isEmpty, !pt.isEmpty {
+            var words = Set<String>(), cov = 0
+            for q in parts { words.formUnion(tokens(q)); if covers(pt, q) { cov += 1 } }
+            for l in t.landmarks ?? [] where !l.name.isEmpty { words.formUnion(tokens(l.name)) }
+            s = max(s, 0.75 * Double(common(pt, words)) / Double(pt.count) + 0.25 * Double(cov) / Double(parts.count))
+        }
         return s
     }
 
@@ -172,26 +187,68 @@ public enum TrailMatcher {
             let n = nameScore(page.name, trail: t)
             guard n > 0 else { continue }
             let le = page.lengthM.map { abs(t.lengthM - $0) / max($0, 1) }
-            let ge = page.gainM.map { abs(t.gainM - $0) / max($0, 30) }
-            var s = 0.55 * n
+            // our climb reads low on steep hikes: up to a quarter under AllTrails' doesn't count against
+            let ge = page.gainM.map { g in t.gainM < g ? max(0, 0.75 * g - t.gainM) / max(g, 30) : (t.gainM - g) / max(g, 30) }
+            var s = 0.6 * n
             s += 0.30 * (le.map { max(0, 1 - $0 / 0.4) } ?? 0.5)
             s += 0.10 * (ge.map { max(0, 1 - $0 / 0.6) } ?? 0.5)
-            s += typeFits(page.routeType, t) ? 0.05 : 0
+            s -= typeFits(page.routeType, t) ? 0 : 0.15
             out.append(Candidate(trail: t, nameScore: n, lengthError: le, gainError: ge, score: s))
         }
         return out.sorted { $0.score > $1.score }
     }
 
-    /// A close match: most of the name, the same kind of route, and the distance within 15%.
-    public static func isClose(_ c: Candidate, _ page: AllTrailsPage) -> Bool {
-        guard c.nameScore >= 0.7, typeFits(page.routeType, c.trail) else { return false }
-        guard let le = c.lengthError else { return c.nameScore >= 0.99 }
-        return le <= 0.15
+    public enum Decision: Sendable {
+        /// one of our trails, as sure as names and figures allow
+        case sure(Trail)
+        /// one of our trails with AllTrails' name, but a different length: shown with that said plainly
+        case lengthDiffers(Trail)
+        /// two or three about as likely: she picks, on a map
+        case choose([Trail])
+        /// nothing of ours with that name nearby
+        case none
     }
 
-    /// The best close match, if any.
+    /// The same walk listed twice (a loop and its reverse, a copy from another start).
+    static func sameRoute(_ a: Trail, _ b: Trail) -> Bool {
+        Geo.distance(a.start, b.start) < 150 && abs(a.lengthM - b.lengthM) < 0.05 * max(a.lengthM, 1)
+    }
+    static func distinct(_ cs: [Candidate]) -> [Candidate] {
+        var out: [Candidate] = []
+        for c in cs where !out.contains(where: { sameRoute($0.trail, c.trail) }) { out.append(c) }
+        return out
+    }
+
+    /// Sure only when one route has AllTrails' name (or most of it), the same kind of route, the distance within
+    /// 15% and a climb that isn't far off. A wrong card shown as sure is the worst result, so two such routes
+    /// become a choice. With AllTrails' name but not its distance, the name wins, said plainly; two of those
+    /// about as near become a choice too.
+    public static func decide(_ page: AllTrailsPage, among trails: [Trail]) -> Decision {
+        let cs = rank(page, among: trails)
+        func lk(_ c: Candidate) -> Double { c.lengthError ?? 0 }
+        let strong = distinct(cs.filter { $0.nameScore >= 0.85 })
+        let close = strong.filter { typeFits(page.routeType, $0.trail) && lk($0) <= 0.15 && ($0.gainError ?? 0) <= 0.6 }
+        let exact = close.filter { $0.nameScore >= 0.99 }
+        if close.count == 1 || exact.count == 1 { return .sure((exact.first ?? close[0]).trail) }
+        if !close.isEmpty { return .choose(close.sorted { lk($0) < lk($1) }.prefix(3).map(\.trail)) }
+        let ex = strong.filter { $0.nameScore >= 0.99 }
+        let exFit = ex.filter { typeFits(page.routeType, $0.trail) }
+        let fitStrong = strong.filter { typeFits(page.routeType, $0.trail) }
+        var pick = !exFit.isEmpty ? exFit : !ex.isEmpty ? ex : !fitStrong.isEmpty ? fitStrong : strong
+        if !pick.isEmpty {
+            pick.sort { lk($0) < lk($1) }
+            if pick.count > 1 && lk(pick[1]) - lk(pick[0]) < 0.15 { return .choose(pick.prefix(3).map(\.trail)) }
+            return .lengthDiffers(pick[0].trail)
+        }
+        let mid = distinct(cs.filter { $0.nameScore >= 0.7 })
+        if mid.count >= 2 { return .choose(mid.prefix(3).map(\.trail)) }
+        return .none
+    }
+
+    /// The sure match, if any (kept for tests and simple callers).
     public static func best(_ page: AllTrailsPage, among trails: [Trail]) -> Candidate? {
-        rank(page, among: trails).first { isClose($0, page) }
+        if case .sure(let t) = decide(page, among: trails) { return rank(page, among: trails).first { $0.trail.id == t.id } }
+        return nil
     }
 }
 
@@ -379,6 +436,15 @@ public extension ProbableRoute {
         t.source = "alltrails"
         t.subtitle = "Route from a GPX file"
         t.matchNote = "Route from your GPX file (\(f.name)). " + String(format: "%.1f mi · %d ft.", t.lengthM / 1609.344, Int((t.gainM * 3.28084).rounded()))
+        return t
+    }
+}
+
+public extension ProbableRoute {
+    /// Our trail turned around (or cut) at AllTrails' distance, as a new card labeled as a probable route.
+    static func version(of src: Trail, page: AllTrailsPage, id: String) -> Trail? {
+        guard src.coords.count >= 2, var t = walk(src.coords, heights(src.coords, profile: src.profile), page: page, id: id) else { return nil }
+        label(&t, page: page, from: src, live: false)
         return t
     }
 }

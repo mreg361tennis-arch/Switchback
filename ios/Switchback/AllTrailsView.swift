@@ -19,6 +19,13 @@ struct AllTrailsView: View {
                 .safeAreaInset(edge: .bottom, spacing: 0) { bar }
                 .navigationBarHidden(true)
                 .animation(.snappy, value: web.message)
+                .sheet(isPresented: Binding(get: { !web.choices.isEmpty }, set: { if !$0 { web.choices = [] } })) {
+                    if let page = web.choicePage {
+                        MatchChoiceSheet(page: page, choices: web.choices,
+                                         pick: { web.pick($0, store: store, app: app) },
+                                         none: { Task { await web.noneOfThese(store: store, app: app) } })
+                    }
+                }
         }
         .onAppear {
             web.onFile = { data in Task { @MainActor in await GPXOpener.open(data, store: store, app: app) } }
@@ -140,6 +147,10 @@ final class AllTrailsBrowser: NSObject, ObservableObject, WKNavigationDelegate, 
     @Published var offerApp = false
     /// Open in Switchback is reading the page and finding our trail.
     @Published var matching = false
+    /// Two or three of our routes about as likely: she picks one on a map.
+    @Published var choices: [Trail] = []
+    var choicePage: AllTrailsPage?
+    var lastPlace: LonLat?
     @Published private(set) var desktop = UserDefaults.standard.bool(forKey: "allTrailsDesktop")
     var onFile: ((Data) -> Void)?
 

@@ -94,4 +94,21 @@ final class MatchTests: XCTestCase {
         XCTAssertEqual(t?.name, "Teacup Trail")
         XCTAssertNil(t?.noRoute)
     }
+
+    func testTwoCloseRoutesBecomeAChoiceAndLengthAloneIsSaidPlainly() {
+        let page = AllTrailsPage(name: "Fay Canyon Trail", miles: 2.2, gainFeet: nil, routeType: "Out & back", near: nil, region: nil, url: "x")
+        var a = trail("Fay Canyon Trail", oneWayM: 1770)
+        var b = trail("Fay Canyon", oneWayM: 1800)
+        b.start = Geo.offset(sedona, east: 0, north: 2000)
+        a.id = "a"; b.id = "b"
+        if case .choose(let ts) = TrailMatcher.decide(page, among: [a, b]) { XCTAssertEqual(ts.count, 2) } else { XCTFail("expected a choice") }
+        let long = AllTrailsPage(name: "Fay Canyon Trail", miles: 1.8, gainFeet: nil, routeType: "Out & back", near: nil, region: nil, url: "x")
+        if case .lengthDiffers(let t) = TrailMatcher.decide(long, among: [a]) { XCTAssertEqual(t.id, "a") } else { XCTFail("expected length differs") }
+        XCTAssertEqual(ProbableRoute.version(of: a, page: long, id: "at-3")?.lengthM ?? 0, 1.8 * 1609.344, accuracy: 60)
+    }
+
+    func testSlipsInNames() {
+        XCTAssertEqual(TrailMatcher.nameScore("Lime Kiln Loop Trail", "Lime Klin Loop Trail"), 1)
+        XCTAssertEqual(TrailMatcher.nameScore("Schuerman Mtn Trail", "Scheurman Mountain"), 1)
+    }
 }

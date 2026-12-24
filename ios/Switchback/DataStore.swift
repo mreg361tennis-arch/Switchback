@@ -839,6 +839,16 @@ extension DataStore {
     func matchNote(_ t: Trail) -> String? {
         t.matchNote ?? (UserDefaults.standard.dictionary(forKey: "allTrailsMatchNotes") as? [String: String])?[t.id]
     }
+    /// The AllTrails page one of our trails was opened from, when its distance differs (for "Make a 5.0 mi version").
+    func matchPage(_ t: Trail) -> AllTrailsPage? {
+        (UserDefaults.standard.dictionary(forKey: "allTrailsMatchPages") as? [String: Data])?[t.id]
+            .flatMap { try? JSONDecoder().decode(AllTrailsPage.self, from: $0) }
+    }
+    func setMatchPage(_ page: AllTrailsPage, for id: String) {
+        var d = UserDefaults.standard.dictionary(forKey: "allTrailsMatchPages") as? [String: Data] ?? [:]
+        d[id] = try? JSONEncoder().encode(page)
+        UserDefaults.standard.set(d, forKey: "allTrailsMatchPages")
+    }
     func setMatchNote(_ note: String, for id: String) {
         var d = UserDefaults.standard.dictionary(forKey: "allTrailsMatchNotes") as? [String: String] ?? [:]
         d[id] = note

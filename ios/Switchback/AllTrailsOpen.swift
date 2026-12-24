@@ -1,4 +1,5 @@
 import CoreLocation
+import MapKit
 import SwiftUI
 import SwitchbackCore
 import UIKit
@@ -36,8 +37,6 @@ extension AllTrailsBrowser {
             message = "Switchback couldn't read a trail name on this page. Open a trail's own page, then tap again."
             return
         }
-        let id = "at-" + Self.hashId(page.url)
-
         // where the trail is: the town the page names, else our trail of that name nearest the map she last used
         var place = await Self.geocode(page.near)
         if let p = place, let a = store.area(at: p) { await store.openArea(a.id) }
@@ -60,16 +59,47 @@ extension AllTrailsBrowser {
         }
         let pool = store.matchPool(near: place)
 
-        // 1. a close match: our own trail, as it is
-        if let c = TrailMatcher.best(page, among: pool) {
-            store.setMatchNote("Our route, matched to AllTrails' \(page.name) by name and distance. " + ProbableRoute.compare(page, c.trail), for: c.trail.id)
-            if let u = URL(string: page.url) { AllTrailsMatch.pin(u, for: c.trail) }
-            show(c.trail.id, app: app)
-            return
+        lastPlace = place
+        switch TrailMatcher.decide(page, among: pool) {
+        case .sure(let t):
+            store.setMatchNote("Our route, matched to AllTrails' \(page.name) by name and distance. " + ProbableRoute.compare(page, t), for: t.id)
+            if let u = URL(string: page.url) { AllTrailsMatch.pin(u, for: t) }
+            show(t.id, app: app)
+        case .lengthDiffers(let t):
+            store.setMatchNote("Our \(t.name) has AllTrails' name but not its distance, so AllTrails' route may start elsewhere or turn around sooner. "
+                               + ProbableRoute.compare(page, t), for: t.id)
+            store.setMatchPage(page, for: t.id)
+            if let u = URL(string: page.url) { AllTrailsMatch.pin(u, for: t) }
+            show(t.id, app: app)
+        case .choose(let ts):
+            choicePage = page
+            choices = ts
+        case .none:
+            await makeCard(page, place: place, pool: pool, store: store, app: app)
         }
-        // the same page opened before: its card
-        if let old = store.imports.first(where: { $0.id == id }), old.noRoute != true { show(old.id, app: app); return }
+    }
 
+    /// She picked one of the close choices.
+    func pick(_ t: Trail, store: DataStore, app: AppState) {
+        guard let page = choicePage else { return }
+        choices = []; choicePage = nil
+        store.setMatchNote("You picked this as AllTrails' \(page.name). " + ProbableRoute.compare(page, t), for: t.id)
+        store.setMatchPage(page, for: t.id)
+        if let u = URL(string: page.url) { AllTrailsMatch.pin(u, for: t) }
+        show(t.id, app: app)
+    }
+
+    /// None of the choices: a new card, as when nothing matched.
+    func noneOfThese(store: DataStore, app: AppState) async {
+        guard let page = choicePage else { return }
+        choices = []; choicePage = nil
+        await makeCard(page, place: lastPlace, pool: store.matchPool(near: lastPlace), store: store, app: app)
+    }
+
+    /// A new card: a probable route from our trails, else live from OpenStreetMap, else AllTrails' figures and Add route.
+    private func makeCard(_ page: AllTrailsPage, place: LonLat?, pool: [Trail], store: DataStore, app: AppState) async {
+        let id = "at-" + Self.hashId(page.url)
+        if let old = store.imports.first(where: { $0.id == id }), old.noRoute != true { show(old.id, app: app); return }
         // 2. a new card with a probable route: from our trails, else live from OpenStreetMap
         var card: Trail?
         if let made = ProbableRoute.fromOurTrails(page, among: pool, id: id) {
@@ -203,6 +233,7 @@ enum Terrain {
 /// GPX file's route on it. `compact` is the short form for the card at the bottom of the map.
 struct AllTrailsCardNote: View {
     @EnvironmentObject var store: DataStore
+    @EnvironmentObject var app: AppState
     var trail: Trail
     var compact = false
     @State private var picking = false
@@ -228,6 +259,21 @@ struct AllTrailsCardNote: View {
                     .buttonStyle(.plain)
                     .disabled(working)
                     .accessibilityIdentifier("addRoute")
+                } else if !trail.isImported, let page = store.matchPage(trail), let mi = page.miles,
+                          abs(trail.lengthM / 1609.344 - mi) >= 0.1 {
+                    // our trail at AllTrails' distance: a new card, labeled as a probable route
+                    Button {
+                        let id = "at-" + AllTrailsBrowser.hashId(page.url)
+                        if let t = ProbableRoute.version(of: trail, page: page, id: id) {
+                            store.putCard(t)
+                            if let u = URL(string: page.url) { AllTrailsMatch.pin(u, for: t) }
+                            app.openTrailId = t.id
+                        } else { problem = "Switchback couldn't make that version." }
+                    } label: {
+                        Label(String(format: "Make a %.1f mi version, as on AllTrails", mi), systemImage: "arrow.uturn.backward")
+                            .font(.subheadline.weight(.semibold))
+                    }
+                    .accessibilityIdentifier("makeAllTrailsVersion")
                 } else if madeFromPage && !compact {
                     Button { picking = true } label: {
                         Label("Use a GPX file for the route", systemImage: "doc.badge.plus").font(.subheadline.weight(.semibold))
@@ -249,5 +295,74 @@ struct AllTrailsCardNote: View {
                 }
             }
         }
+    }
+}
+
+
+/// Two or three of our routes about as likely to be AllTrails' trail: each on the map in its own color, with
+/// its figures beside AllTrails', so a doubtful match is never shown as sure.
+struct MatchChoiceSheet: View {
+    let page: AllTrailsPage
+    let choices: [Trail]
+    let pick: (Trail) -> Void
+    let none: () -> Void
+    @Environment(\.dismiss) private var dismiss
+    private let colors: [Color] = [.brand, .orange, .purple]
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                Map {
+                    ForEach(Array(choices.prefix(3).enumerated()), id: \.offset) { i, t in
+                        MapPolyline(coordinates: t.coords.map { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon) })
+                            .stroke(colors[i], lineWidth: 4)
+                        Annotation("", coordinate: CLLocationCoordinate2D(latitude: t.start.lat, longitude: t.start.lon)) {
+                            Text("\(i + 1)").font(.caption.weight(.bold)).foregroundStyle(.white)
+                                .frame(width: 22, height: 22).background(colors[i], in: Circle())
+                        }
+                    }
+                }
+                .mapStyle(.standard(elevation: .realistic))
+                .frame(height: 240)
+                List {
+                    Section {
+                        ForEach(Array(choices.prefix(3).enumerated()), id: \.offset) { i, t in
+                            Button { pick(t) } label: {
+                                HStack(spacing: 12) {
+                                    Text("\(i + 1)").font(.subheadline.weight(.bold)).foregroundStyle(.white)
+                                        .frame(width: 26, height: 26).background(colors[i], in: Circle())
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(t.name).font(.headline).foregroundStyle(.primary)
+                                        Text("\(t.lengthText) · \(Units.feet(t.gainM)) · \(t.routeLabel)")
+                                            .font(.subheadline).foregroundStyle(.secondary)
+                                        if let p = t.parking?.name, !p.isEmpty {
+                                            Text("Starts at \(p)").font(.caption).foregroundStyle(.secondary)
+                                        }
+                                    }
+                                    Spacer(minLength: 0)
+                                    Text("Open").font(.subheadline.weight(.semibold)).foregroundStyle(Color.brand)
+                                }
+                            }
+                            .accessibilityIdentifier("matchChoice\(i + 1)")
+                        }
+                    } header: {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Which one is AllTrails' \(page.name)?").font(.headline).foregroundStyle(.primary).textCase(nil)
+                            if !page.figuresLine.isEmpty {
+                                Text("AllTrails: \(page.figuresLine)").font(.subheadline).foregroundStyle(.secondary).textCase(nil)
+                            }
+                        }
+                        .padding(.vertical, 6)
+                    }
+                    Section {
+                        Button { none() } label: { Label("None of these: make a new card", systemImage: "plus.rectangle.on.rectangle") }
+                    }
+                }
+            }
+            .navigationTitle("Pick the route")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+        }
+        .presentationDetents([.large])
     }
 }
