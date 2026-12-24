@@ -55,6 +55,9 @@ struct TrailMap: UIViewRepresentable {
     var focusInset: CGFloat = 0
     /// explore: a tap that hits no trail, pin or place (closes the card).
     var onTapEmpty: (() -> Void)? = nil
+    /// navigate, off route: the way back (dotted) and a new way to the finish she can pick (dashed)
+    var guide: [LonLat] = []
+    var newWay: [LonLat] = []
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -352,6 +355,8 @@ struct TrailMap: UIViewRepresentable {
         private var shownFocus: String?
         private var shownFocusToken = 0
         private var shownDir: String?
+        private var shownGuide: [LonLat]?
+        private var shownNewWay: [LonLat]?
 
         init(_ p: TrailMap) { parent = p }
 
@@ -359,6 +364,7 @@ struct TrailMap: UIViewRepresentable {
             styleLoaded = true
             addLayers(style)
             shownTrailIds = []; shownWalkedCount = -1; shownFocus = nil; shownParts = []; shownLayers = nil; shownRoute = nil; shownDir = nil
+            shownGuide = nil; shownNewWay = nil
             shownTilt = nil
             shownPins = []; shownCue = nil; shownMarker = nil
             addOverlayLayers(style)
@@ -464,6 +470,19 @@ struct TrailMap: UIViewRepresentable {
             walkedLine.lineCap = NSExpression(forConstantValue: "round")
             walkedLine.lineJoin = NSExpression(forConstantValue: "round")
             style.addLayer(walkedLine)
+
+            if parent.mode == .navigate {
+                for (id, color, dash) in [("sb-newway", UIColor.systemPurple, [2.0, 1.5]), ("sb-guide", UIColor.systemOrange, [0.1, 1.8])] {
+                    let src = MLNShapeSource(identifier: id, shape: nil, options: nil)
+                    style.addSource(src)
+                    let l = MLNLineStyleLayer(identifier: id + "-line", source: src)
+                    l.lineColor = NSExpression(forConstantValue: color)
+                    l.lineWidth = zoomStops([11: 3, 14: 5, 17: 7])
+                    l.lineCap = NSExpression(forConstantValue: "round")
+                    l.lineDashPattern = NSExpression(forConstantValue: dash)
+                    style.addLayer(l)
+                }
+            }
 
             if parent.mode == .explore {
                 // one point per trailhead with how many hikes start there; zoom clusters add those counts up
@@ -697,6 +716,15 @@ struct TrailMap: UIViewRepresentable {
                 shownRoute = routeKey
                 if let t = parent.focus, t.coords.count > 1 {
                     var c = (parent.routeReversed ? Array(t.coords.reversed()) : t.coords).map { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon) }
+                    src.shape = MLNPolylineFeature(coordinates: &c, count: UInt(c.count))
+                } else { src.shape = nil }
+            }
+            for (id, pts) in [("sb-guide", parent.guide), ("sb-newway", parent.newWay)] {
+                let shown = id == "sb-guide" ? shownGuide : shownNewWay
+                guard shown != pts, let src = style.source(withIdentifier: id) as? MLNShapeSource else { continue }
+                if id == "sb-guide" { shownGuide = pts } else { shownNewWay = pts }
+                if pts.count > 1 {
+                    var c = pts.map { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon) }
                     src.shape = MLNPolylineFeature(coordinates: &c, count: UInt(c.count))
                 } else { src.shape = nil }
             }

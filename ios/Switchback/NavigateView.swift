@@ -132,7 +132,7 @@ struct NavigateView: View {
                 Text("mi").font(.headline)
             }
             Spacer()
-            Button { hike.start(trail: picked) } label: {
+            Button { hike.start(trail: picked, builder: store.routeBuilder(at: picked?.start)) } label: {
                 Label("Start", systemImage: "location.north.fill")
                     .font(.title3.weight(.semibold))
                     .lineLimit(1)
@@ -186,7 +186,9 @@ struct NavigateView: View {
                      bottomInset: panelHeight + 8, hillshade: hillshade, contours: contours,
                      northLock: northLock, routeReversed: returning, onFollowChange: { following = $0 },
                      pins: store.pins, cueMarker: hike.nextCueCoordinate,
-                     marker: navScrub.flatMap { d in hike.engine.map { $0.route.point(at: d) } }, buildings3D: buildings3D, satellite: satellite)
+                     marker: navScrub.flatMap { d in hike.engine.map { $0.route.point(at: d) } }, buildings3D: buildings3D, satellite: satellite,
+                     guide: hike.engine?.status == .offRoute ? (hike.reroute?.backLine ?? []) : [],
+                     newWay: hike.engine?.status == .offRoute ? (hike.reroute?.newWay?.line ?? []) : [])
                 .frame(width: geo.size.width, height: geo.size.height)
                 .ignoresSafeArea(edges: .top)
             VStack(spacing: 8) {
@@ -318,21 +320,46 @@ struct NavigateView: View {
 
     @State private var showOffMenu = false
     private var offTrailBanner: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "exclamationmark.triangle.fill").font(.title3)
-            VStack(alignment: .leading, spacing: 1) {
-                Text("Off trail").font(.headline)
-                Text("\(Units.feet(hike.engine?.distanceFromTrail ?? 0)) from \(hike.trail?.name ?? "the trail")").font(.subheadline)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: "exclamationmark.triangle.fill").font(.title3)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(hike.engine?.wrongTrail.map { "Wrong turn: you're on \($0)" } ?? "Off trail").font(.headline)
+                    Text(backLine).font(.subheadline)
+                        .accessibilityIdentifier("rerouteBack")
+                    TimelineView(.periodic(from: .now, by: 10)) { _ in
+                        if let note = signalNote { Text(note).font(.caption.weight(.semibold)) }
+                    }
+                }
+                Spacer(minLength: 4)
+                Menu {
+                    Button("This detour only") { hike.muteDetour() }
+                    Button("Turn off alerts", role: .destructive) { hike.setOffRouteAlerts(on: false) }
+                } label: {
+                    Image(systemName: "xmark").font(.headline).frame(width: 36, height: 36).background(.white.opacity(0.2), in: Circle())
+                }
+                .accessibilityIdentifier("offTrailClose")
+                .accessibilityLabel("Dismiss off-trail alert")
             }
-            Spacer()
-            Menu {
-                Button("This detour only") { hike.muteDetour() }
-                Button("Turn off alerts", role: .destructive) { hike.setOffRouteAlerts(on: false) }
-            } label: {
-                Image(systemName: "xmark").font(.headline).frame(width: 36, height: 36).background(.white.opacity(0.2), in: Circle())
+            if let n = hike.reroute?.newWay {
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("New way to the finish: \(Units.miles(n.meters)), \(Units.feet(n.gainM)) climb").font(.subheadline.weight(.semibold))
+                        Text(newWayDetail(n)).font(.caption)
+                    }
+                    Spacer(minLength: 4)
+                    Button { hike.takeNewWay() } label: {
+                        Text("Take it").font(.subheadline.weight(.semibold)).padding(.horizontal, 14).padding(.vertical, 8)
+                            .background(.white, in: Capsule()).foregroundStyle(Color.red)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("takeNewWay")
+                }
+                .padding(10)
+                .background(.white.opacity(0.16), in: RoundedRectangle(cornerRadius: 12))
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("newWayOffer")
             }
-            .accessibilityIdentifier("offTrailClose")
-            .accessibilityLabel("Dismiss off-trail alert")
         }
         .foregroundStyle(.white)
         .padding(12)
@@ -340,6 +367,39 @@ struct NavigateView: View {
         .shadow(radius: 4)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("offRouteBanner")
+    }
+
+    /// "Back along Middle Trail, 400 ft, to rejoin the route." or the straight line, said as one.
+    private var backLine: String {
+        guard let a = hike.reroute else {
+            return "\(Units.feet(hike.engine?.distanceFromTrail ?? 0)) from \(hike.trail?.name ?? "the trail")"
+        }
+        switch a.back {
+        case .trails(_, let m, let names):
+            var t = "Back along \(names.isEmpty ? "the path" : names.joined(separator: " then ")), \(Units.shortDistance(m)), to rejoin the route (orange dots)."
+            if a.straightM < 100, m > 3 * a.straightM + 150 { t += " It's \(Units.shortDistance(a.straightM)) away in a straight line." }
+            return t
+        case .straight(_, let m, let b):
+            return "No mapped trail here. The route is \(Units.shortDistance(m)) \(Reroute.compass(b)), in a straight line: check the ground before you cross."
+        }
+    }
+
+    private func newWayDetail(_ n: RerouteAdvice.NewWay) -> String {
+        var parts: [String] = []
+        if !n.names.isEmpty { parts.append("Via \(n.names.joined(separator: ", "))") }
+        if n.savesM >= 50 { parts.append("\(Units.miles(n.savesM)) shorter") }
+        if n.savesClimbM >= 15 { parts.append("\(Units.feet(n.savesClimbM)) less climb") }
+        if n.skipsM >= 100 { parts.append("leaves out \(Units.miles(n.skipsM)) of the plan") }
+        return parts.joined(separator: " · ") + ". Purple dashes on the map."
+    }
+
+    /// No good fix for a while: the advice is from where she last had one.
+    private var signalNote: String? {
+        guard let t = hike.lastGoodFix else { return nil }
+        let s = Date().timeIntervalSince(t)
+        guard s >= 30 else { return nil }
+        let m = Int(s / 60)
+        return m < 1 ? "No GPS for \(Int(s)) s: this is from where you last had it." : "No GPS for \(m) min: this is from where you last had it."
     }
 
     private func sunsetBanner(_ text: String) -> some View {

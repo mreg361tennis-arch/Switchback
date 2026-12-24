@@ -40,6 +40,13 @@ final class HikeSession: NSObject, ObservableObject, CLLocationManagerDelegate {
     @Published private(set) var liveReadingsOn = false
     /// Elevation along the distance walked, for the chart on a hike with no trail.
     @Published private(set) var walkedProfile: [ProfilePoint] = []
+    /// Off route: the way back, and a new way to the finish if there's a clearly better one. Never applied
+    /// by itself; takeNewWay() does that on her tap.
+    @Published private(set) var reroute: RerouteAdvice?
+    /// When the last fix good enough to navigate by came in (for "no signal" in the off-route panel).
+    @Published private(set) var lastGoodFix: Date?
+    private var builder: RouteBuilder?
+    private var rerouteAt: (LonLat, Date)?
     private var batteryStart: Float?
     private var simFeed: Timer?
     private var simReadings: [SimWalk.Reading] = []
@@ -147,7 +154,7 @@ final class HikeSession: NSObject, ObservableObject, CLLocationManagerDelegate {
     func flipDirection() {
         guard canFlip, let t = trail, let e = engine else { return }
         let r = t.reversed()
-        var n = NavigationEngine(trail: r)
+        var n = makeEngine(r)
         if e.status != .notStarted { n.place(along: e.route.length - e.along) }
         trail = r
         engine = n
@@ -155,9 +162,31 @@ final class HikeSession: NSObject, ObservableObject, CLLocationManagerDelegate {
         spokenCues = []
     }
 
-    func start(trail: Trail?) {
+    /// A navigation engine that knows the mapped trails around (for noticing a wrong turn early).
+    private func makeEngine(_ t: Trail) -> NavigationEngine {
+        var e = NavigationEngine(trail: t)
+        if let b = builder { e.nearbyTrail = { p in b.nearestTrail(p) } }
+        return e
+    }
+
+    /// Takes the new way to the finish she picked: navigation follows it from here; the recording, time and
+    /// distance walked carry on.
+    func takeNewWay() {
+        guard let n = reroute?.newWay else { return }
+        trail = n.trail
+        engine = makeEngine(n.trail)
+        if let f = lastFix { var e = engine!; e.update(f); engine = e }
+        cues = n.cues
+        spokenCues = []
+        reroute = nil; rerouteAt = nil
+        if voiceEnabled { say("New way to the finish. \(Units.miles(n.meters)) to go.") }
+    }
+
+    func start(trail: Trail?, builder: RouteBuilder? = nil) {
         self.trail = trail
-        engine = trail.map { NavigationEngine(trail: $0) }
+        self.builder = builder
+        reroute = nil; rerouteAt = nil
+        engine = trail.map { makeEngine($0) }
         recorder = TrackRecorder()
         elevation = ElevationTracker(threshold: 3)
         gpsElevation = ElevationTracker(threshold: 6)
@@ -346,7 +375,7 @@ final class HikeSession: NSObject, ObservableObject, CLLocationManagerDelegate {
         manager.allowsBackgroundLocationUpdates = false
         altimeter.stopRelativeAltitudeUpdates()
         live.end(); liveActivityOn = false
-        defer { state = .idle; trail = nil; engine = nil; startDate = nil; cues = [] }
+        defer { state = .idle; trail = nil; engine = nil; startDate = nil; cues = []; reroute = nil; rerouteAt = nil }
         guard let s = startDate, recorder.path.count > 1 else { return nil }
         let e = usingBarometer ? elevation : gpsElevation
         return RecordedHike(id: checkpointId, trailId: trail?.id, name: trail?.name ?? "Hike", start: s, end: Date(),
@@ -360,6 +389,8 @@ final class HikeSession: NSObject, ObservableObject, CLLocationManagerDelegate {
 
     // MARK: scripted walk for UI tests (launch argument -SimWalk): speeds up, slows, stops, joins partway
 
+    private var simWrongTurn: Bool { ProcessInfo.processInfo.arguments.contains("-SimWrongTurn") }
+
     private func startSimFeed() {
         if simReadings.isEmpty {
             let route: [LonLat]
@@ -367,11 +398,17 @@ final class HikeSession: NSObject, ObservableObject, CLLocationManagerDelegate {
                 let o = LonLat(-111.7735, 34.8700)
                 route = (0...300).map { Geo.offset(o, east: Double($0) * 5, north: sin(Double($0) / 20) * 30) }
             }
-            simReadings = SimWalk.readings(route: route, joinAlong: min(300, (engine?.route.length ?? 1500) / 3), start: Date())
+            var join = min(300, (engine?.route.length ?? 1500) / 3)
+            var walk = route
+            // -SimWrongTurn: the walk takes the first trail that leaves the route, four readings a second
+            if simWrongTurn, let e = engine, let b = builder, let w = Reroute.wrongTurnWalk(route: e.route, builder: b) {
+                walk = w.line; join = max(0, w.turnAt - 100)
+            }
+            simReadings = SimWalk.readings(route: walk, joinAlong: join, start: Date())
             simIndex = 0
         }
         simFeed?.invalidate()
-        simFeed = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+        simFeed = Timer.scheduledTimer(withTimeInterval: simWrongTurn ? 0.25 : 1, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.simTick() }
         }
     }
@@ -419,10 +456,12 @@ final class HikeSession: NSObject, ObservableObject, CLLocationManagerDelegate {
             if let a = alt ?? engine?.profileElevation { walkedProfile.append(ProfilePoint(distance: recorder.distance, elevation: a)) }
         }
         if let a = f.altitude, let va = f.verticalAccuracy, va > 0, va < 15 { gpsElevation.add(a) }
+        if f.horizontalAccuracy >= 0 && f.horizontalAccuracy <= 50 { lastGoodFix = f.timestamp }
         if var e = engine {
             let wentOff = e.update(f)
             engine = e
-            if e.status == .onRoute { detourMuted = false }   // back on the trail: the next detour alerts again
+            if e.status == .onRoute { detourMuted = false; reroute = nil; rerouteAt = nil }   // back on the trail: the next detour alerts again
+            if e.status == .offRoute { updateReroute(e, f, force: wentOff) }
             if wentOff, offRouteAlertsOn, !detourMuted { alertOffRoute(distance: e.distanceFromTrail) }
             announceCue()
         }
@@ -436,11 +475,37 @@ final class HikeSession: NSObject, ObservableObject, CLLocationManagerDelegate {
         }
     }
 
+    /// Works out the way back again every 10 seconds or 25 m while off route, from good fixes only.
+    private func updateReroute(_ e: NavigationEngine, _ f: Fix, force: Bool) {
+        guard f.horizontalAccuracy >= 0, f.horizontalAccuracy <= 50 else { return }
+        if !force, let r = rerouteAt, Geo.distance(r.0, f.coord) < 25, f.timestamp.timeIntervalSince(r.1) < 10 { return }
+        rerouteAt = (f.coord, f.timestamp)
+        let had = reroute?.newWay != nil
+        reroute = Reroute.advise(e, at: f.coord, builder: builder)
+        if !had, let n = reroute?.newWay, !force, voiceEnabled, offRouteAlertsOn, !detourMuted {
+            say("There's a new way to the finish, \(Units.miles(n.meters)). It's on the screen.")
+        }
+    }
+
+    /// The way back in words, for the alert and the voice.
+    static func backWords(_ a: RerouteAdvice?) -> String? {
+        guard let a else { return nil }
+        switch a.back {
+        case .trails(_, let m, let names):
+            let via = names.isEmpty ? "the path" : names.joined(separator: " then ")
+            return "Go back along \(via), \(Units.shortDistance(m)), to rejoin the route."
+        case .straight(_, let m, let b):
+            return "No mapped trail here. The route is \(Units.shortDistance(m)) \(Reroute.compass(b)), in a straight line."
+        }
+    }
+
     private func alertOffRoute(distance: Double) {
         offRouteAlerts += 1
         UINotificationFeedbackGenerator().notificationOccurred(.error)
         AudioServicesPlaySystemSound(kSystemSoundID_Vibrate)
-        let text = "You're off the trail, about \(Int(distance * Units.feetPerMeter)) feet away."
+        var text = "You're off the trail, about \(Int(distance * Units.feetPerMeter)) feet away."
+        if let w = engine?.wrongTrail { text = "Wrong turn: you're on \(w)." }
+        if let b = Self.backWords(reroute) { text += " " + b }
         if voiceEnabled { say(text) }
         let content = UNMutableNotificationContent()
         content.title = "Off route"

@@ -262,3 +262,54 @@ final class CardShots: XCTestCase {
         shot(app, "saved-import")
     }
 }
+
+/// A simulated walk that takes the wrong trail at the first junction of Soldier Pass Trail (launch arguments
+/// -SimWalk -SimWrongTurn, four readings a second): the alert, the way back and any new way, then taking it.
+final class RerouteShots: XCTestCase {
+    func shot(_ app: XCUIApplication, _ name: String) {
+        let a = XCTAttachment(screenshot: app.screenshot()); a.name = name; a.lifetime = .keepAlways; add(a)
+    }
+
+    func testWrongTurnPictures() {
+        continueAfterFailure = true
+        let app = XCUIApplication()
+        app.launchArguments = ["-UITest", "-SimWalk", "-SimWrongTurn"]
+        addUIInterruptionMonitor(withDescription: "permissions") { alert in
+            for label in ["Allow While Using App", "Allow", "Change to Always Allow", "OK"] where alert.buttons[label].exists {
+                alert.buttons[label].tap(); return true
+            }
+            return false
+        }
+        app.launch()
+        let search = app.textFields["searchField"]
+        XCTAssertTrue(search.waitForExistence(timeout: 30))
+        search.tap()
+        search.typeText("Soldier Pass")
+        let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Soldier Pass Trail'")).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 30))
+        row.tap()
+        XCTAssertTrue(app.buttons["navigateButton"].waitForExistence(timeout: 10))
+        app.buttons["navigateButton"].tap()
+        XCTAssertTrue(app.buttons["startNavigation"].waitForExistence(timeout: 10))
+        app.buttons["startNavigation"].tap()
+        sleep(2); app.tap(); sleep(1); app.tap()
+        let banner = app.descendants(matching: .any)["offRouteBanner"].firstMatch
+        XCTAssertTrue(banner.waitForExistence(timeout: 150), "no off-route alert after the wrong turn")
+        sleep(3)
+        let back = app.descendants(matching: .any)["rerouteBack"].firstMatch
+        print("SHOT reroute banner:", banner.label)
+        print("SHOT reroute back:", back.exists ? back.label : "missing")
+        shot(app, "reroute-banner")
+        let offer = app.descendants(matching: .any)["newWayOffer"].firstMatch
+        if offer.waitForExistence(timeout: 20) {
+            print("SHOT new way:", offer.label)
+            shot(app, "reroute-newway")
+            app.buttons["takeNewWay"].tap()
+            sleep(4)
+            print("SHOT after taking it, banner shown:", banner.exists)
+            shot(app, "reroute-taken")
+        } else {
+            print("SHOT no new way offered here")
+        }
+    }
+}

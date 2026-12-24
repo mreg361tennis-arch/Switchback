@@ -243,3 +243,30 @@ public extension RouteBuilder {
         return (name(of: network.edges[np.edge].line), np.point, Geo.distance(p, np.point))
     }
 }
+
+public extension Reroute {
+    /// For the simulated walk in the app's UI test: the route up to its first junction with a trail that
+    /// leaves it (from 150 m in), then 300 m down that trail. Returns the line and where the wrong turn is.
+    static func wrongTurnWalk(route: Polyline, builder b: RouteBuilder) -> (line: [LonLat], turnAt: Double)? {
+        let end = min(route.length * 0.6, 4000)
+        var s = 150.0
+        while s < end {
+            if let np = b.snap(route.point(at: s), within: 10), let node = b.node(at: np, slack: 15) {
+                for (_, k) in b.adj[node] {
+                    let p = b.piece(k, from: node)
+                    guard p.length >= 120, !b.name(of: p.line).isEmpty else { continue }
+                    let c = b.coords([p])
+                    let pl = Polyline(c)
+                    if route.project(pl.point(at: 100)).distanceFromLine > 40 {
+                        var head: [LonLat] = []
+                        for i in 0..<route.points.count where route.cumulative[i] < s { head.append(route.points[i]) }
+                        let wrong = stride(from: 0.0, through: min(300, pl.length), by: 10).map { pl.point(at: $0) }
+                        return (head + [route.point(at: s)] + wrong, s)
+                    }
+                }
+            }
+            s += 20
+        }
+        return nil
+    }
+}
