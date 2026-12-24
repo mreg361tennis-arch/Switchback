@@ -649,37 +649,47 @@ public extension ProbableRoute {
         let heads = places.filter { $0.kind == "trailhead" }
         var best: (t: Trail, place: String, err: Double)?
         for pl in named.prefix(3) {
-            guard let goal = b.snap(pl.coord, within: 150) else { continue }
-            let rest = pageWords.subtracting(TrailMatcher.tokens(pl.name)).filter { !num($0) }
-            // the way there: trails the rest of the name gives; with nothing left, trails that reach the place
-            let ways = trails.filter { t in
-                guard !t.isCombo, !t.isVia, !t.isCustom, t.coords.count > 1, Geo.distance(t.start, pl.coord) < 20_000 else { return false }
-                let tw = Set(TrailMatcher.tokens(t.name).filter { !num($0) })
-                if !rest.isEmpty { return TrailMatcher.common(tw, Set(rest)) >= 1 }
-                return Polyline(t.coords).project(pl.coord).distanceFromLine < 150
+            let pw = Set(TrailMatcher.tokens(pl.name).filter { !num($0) })
+            // where to turn around: the far end of a trail named for the place ("Plateau Point Trail"), else
+            // the nearest point of a trail to the place (a peak or a rock can stand a little off the trail)
+            var goal: NetPoint?
+            if let own = trails.first(where: { t in !t.isCombo && !t.isVia && t.coords.count > 1
+                    && TrailMatcher.common(pw, Set(TrailMatcher.tokens(t.name))) == pw.count
+                    && Polyline(t.coords).project(pl.coord).distanceFromLine < 1000 }) {
+                let end = [own.coords.first!, own.coords.last!].min { Geo.distance($0, pl.coord) < Geo.distance($1, pl.coord) }!
+                goal = b.snap(end, within: 60)
             }
-            for t in ways.prefix(12) {
-                // start from whichever end has a trailhead (both when neither does)
-                let ends = [t.coords.first!, t.coords.last!]
-                let atHead = ends.filter { e in heads.contains { Geo.distance($0.coord, e) < 300 } }
-                for s in (atHead.isEmpty ? ends : atHead) {
-                    guard let a = b.snap(s, within: 60), let path = b.path(from: a, to: goal), !path.isEmpty else { continue }
-                    let len = path.reduce(0) { $0 + $1.length }
-                    guard len > 100 else { continue }
-                    // most of the way on the trail the name gives
-                    if !rest.isEmpty {
-                        let onIt = path.filter { $0.line == t.id }.reduce(0) { $0 + $1.length }
-                        if onIt < 0.3 * len { continue }
-                    }
-                    let err = page.lengthM.map { abs(2 * len - $0) / max($0, 1) } ?? 0
-                    if err <= 0.25, err < (best?.err ?? .infinity),
-                       var r = b.makeTrail(path, name: page.name, id: id, outAndBack: true) {
-                        r.source = "alltrails"
-                        r.subtitle = "Our route to \(pl.name)"
-                        r.matchNote = "Our route to \(pl.name) on \(b.namesInOrder(path).joined(separator: " and ")), turned around there "
-                            + "as the page's name says. Not AllTrails' own line. " + compare(page, r)
-                        best = (r, pl.name, err)
-                    }
+            if goal == nil { goal = b.snap(pl.coord, within: ["peak", "rock", "arch", "cave"].contains(pl.kind) ? 400 : 150) }
+            guard let goal else { continue }
+            let rest = pageWords.subtracting(TrailMatcher.tokens(pl.name)).filter { !num($0) }
+            // where to start: the trailhead ends of trails the rest of the name gives; with nothing left,
+            // trailheads within 4 km
+            var starts: [(LonLat, String?)] = []
+            if rest.isEmpty {
+                starts = heads.filter { Geo.distance($0.coord, goal.point) < 4000 }.map { ($0.coord, nil) }
+            } else {
+                for t in trails where !t.isCombo && !t.isVia && !t.isCustom && t.coords.count > 1 && Geo.distance(t.start, pl.coord) < 20_000 {
+                    let tw = Set(TrailMatcher.tokens(t.name).filter { !num($0) })
+                    guard TrailMatcher.common(tw, Set(rest)) >= 1 else { continue }
+                    let ends = [t.coords.first!, t.coords.last!]
+                    let atHead = ends.filter { e in heads.contains { Geo.distance($0.coord, e) < 300 } }
+                    starts += (atHead.isEmpty ? ends : atHead).map { ($0, t.id) }
+                }
+            }
+            for (s, via) in starts.prefix(24) {
+                guard let a = b.snap(s, within: 60), let path = b.path(from: a, to: goal), !path.isEmpty else { continue }
+                let len = path.reduce(0) { $0 + $1.length }
+                guard len > 100 else { continue }
+                // a fair part of the way on the trail the name gives
+                if let v = via, path.filter({ $0.line == v }).reduce(0, { $0 + $1.length }) < 0.3 * len { continue }
+                let err = page.lengthM.map { abs(2 * len - $0) / max($0, 1) } ?? 0
+                if err <= 0.25, err < (best?.err ?? .infinity),
+                   var r = b.makeTrail(path, name: page.name, id: id, outAndBack: true) {
+                    r.source = "alltrails"
+                    r.subtitle = "Our route to \(pl.name)"
+                    r.matchNote = "Our route to \(pl.name) on \(b.namesInOrder(path).joined(separator: " and ")), turned around there "
+                        + "as the page's name says. Not AllTrails' own line. " + compare(page, r)
+                    best = (r, pl.name, err)
                 }
             }
         }
