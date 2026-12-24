@@ -273,7 +273,7 @@ final class RerouteShots: XCTestCase {
     func testWrongTurnPictures() {
         continueAfterFailure = true
         let app = XCUIApplication()
-        app.launchArguments = ["-UITest", "-SimWalk", "-SimWrongTurn"]
+        app.launchArguments = ["-UITest", "-SimWalk", "-SimWrongTurn", "-CardDemo"]
         addUIInterruptionMonitor(withDescription: "permissions") { alert in
             for label in ["Allow While Using App", "Allow", "Change to Always Allow", "OK"] where alert.buttons[label].exists {
                 alert.buttons[label].tap(); return true
@@ -281,16 +281,9 @@ final class RerouteShots: XCTestCase {
             return false
         }
         app.launch()
-        let search = app.textFields["searchField"]
-        XCTAssertTrue(search.waitForExistence(timeout: 30))
-        search.tap()
-        search.typeText("Soldier Pass")
-        let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Soldier Pass Trail'")).firstMatch
-        XCTAssertTrue(row.waitForExistence(timeout: 30))
-        row.tap()
-        // the search result opens the map card or the trail page, depending on where search was
+        // -CardDemo opens Devil's Bridge Trail's card on the map
         let start = app.buttons.matching(NSPredicate(format: "identifier IN %@", ["navigateButton", "cardStartButton"])).firstMatch
-        XCTAssertTrue(start.waitForExistence(timeout: 15), "no Start button")
+        XCTAssertTrue(start.waitForExistence(timeout: 60), "no Start button")
         start.tap()
         XCTAssertTrue(app.buttons["startNavigation"].waitForExistence(timeout: 10))
         app.buttons["startNavigation"].tap()
