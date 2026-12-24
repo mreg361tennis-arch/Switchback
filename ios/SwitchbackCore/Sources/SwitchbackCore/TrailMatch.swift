@@ -230,11 +230,11 @@ public enum TrailMatcher {
     /// The page's name with our trail's words taken out still names another of our trails: the page is about
     /// both ("Finger Rock Trail #42 to Pima Canyon Trail #62"), not about ours alone.
     static func restIsAnotherTrail(_ page: String, _ t: Trail, among trails: [Trail]) -> Bool {
-        let rest = Set(tokens(page)).filter { w in !tokens(t.name).contains { near(w, $0) } }
+        let rest = Set(tokens(page)).filter { w in !w.allSatisfy(\.isNumber) && !tokens(t.name).contains { near(w, $0) } }
         guard !rest.isEmpty else { return false }
         return trails.contains { o in
             guard o.id != t.id, !o.isCombo, !o.isVia else { return false }
-            let ow = Set(tokens(o.name))
+            let ow = Set(tokens(o.name).filter { !$0.allSatisfy(\.isNumber) })
             return !ow.isEmpty && common(ow, rest) == ow.count
         }
     }
