@@ -832,7 +832,7 @@ extension DataStore {
 
     /// Our own trails that can match a page: everything loaded except the cards made from pages.
     func matchPool(near p: LonLat?, within m: Double = 40_000) -> [Trail] {
-        trailById.values.filter { !$0.isImported && !$0.isCustom && (p.map { c in Geo.distance(c, $0.start) <= m } ?? true) }
+        trailById.values.filter { t in !t.isImported && !t.isCustom && (p.map { c in Geo.distance(c, t.start) <= m } ?? true) }
     }
 
     /// The note shown on one of our trails opened from an AllTrails page ("Matched to AllTrails' ...").
