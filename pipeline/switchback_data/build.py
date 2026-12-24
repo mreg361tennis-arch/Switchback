@@ -455,6 +455,18 @@ def main(argv=None):
         return "".join(w)
     # campgrounds, mesas and named localities ("Havasupai Gardens", "Horseshoe Mesa") too: hikes turn around there
     extra_places = list(getattr(od, "named_areas", [])) + [(c, n, "locality") for c, n, k in od.places if k == "locality"]
+    # and USGS names (public domain) within 500 m of one of our trails, for what OpenStreetMap doesn't name
+    from . import gnis
+    gn = [g for g in gnis.load(region.get("state", "")) if inside((g[2], g[3]))]
+    if gn and trails:
+        line_tree = shapely.STRtree([shapely.LineString(t["coords"]) for t in trails if len(t.get("coords", [])) > 1])
+        pts = shapely.points(np.array([(g[2], g[3]) for g in gn]))
+        hit = line_tree.query(pts, predicate="dwithin", distance=0.005)   # ~500 m in degrees
+        near = sorted(set(hit[0].tolist()))
+        known = {re.sub(r"[^a-z0-9]", "", n.lower()) for _, n, _ in list(od.landmarks) + extra_places if n}
+        added = [((gn[i][2], gn[i][3]), gn[i][0], "named") for i in near if re.sub(r"[^a-z0-9]", "", gn[i][0].lower()) not in known]
+        extra_places += added
+        log(f"GNIS names near trails: {len(added)} of {len(gn)} in the area")
     for c, n, kind in list(od.landmarks) + [(c, n, "trailhead") for c, n in od.trailheads] + extra_places:
         if not n or not inside(c):
             continue

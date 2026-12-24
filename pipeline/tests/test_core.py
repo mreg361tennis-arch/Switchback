@@ -332,3 +332,13 @@ def test_area_kind_campgrounds_and_mesas():
     assert area_kind({"name": "Horseshoe Mesa", "natural": "plateau"}) == "plateau"
     assert area_kind({"tourism": "camp_site"}) is None          # unnamed: not a place
     assert landmark_kind({"name": "Horseshoe Mesa", "natural": "plateau"}) is None   # never a trail landmark
+
+
+def test_gnis_parse_keeps_hike_places():
+    from switchback_data.gnis import parse
+    txt = ("\ufefffeature_id|feature_name|feature_class|prim_lat_dec|prim_long_dec\n"
+           "1|Havasupai Gardens|Flat|36.0789394|-112.126628\n"
+           "2|Horseshoe Mesa|Summit|36.0240409|-111.975769\n"
+           "3|Some Reservoir|Reservoir|36.0|-112.0\n"
+           "4|Nowhere|Summit||\n")
+    assert [p[0] for p in parse(txt)] == ["Havasupai Gardens", "Horseshoe Mesa"]
