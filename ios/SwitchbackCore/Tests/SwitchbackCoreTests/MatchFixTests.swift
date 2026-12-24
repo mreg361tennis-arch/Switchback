@@ -1,0 +1,101 @@
+import XCTest
+@testable import SwitchbackCore
+
+/// 0.7.3 matching fixes. Trail names as on public maps; every figure here is made up.
+final class MatchFixTests: XCTestCase {
+    let o = LonLat(-111.76, 33.4)
+
+    func trail(_ name: String, oneWayM: Double, kind: String = "osm", type: RouteType = .outAndBack, combo: [String]? = nil,
+               north: Double = 0) -> Trail {
+        let a = Geo.offset(o, east: 0, north: north), b = Geo.offset(a, east: oneWayM, north: 0)
+        let pts = type == .loop ? [a, b, Geo.offset(a, east: oneWayM / 2, north: 300), a] : [a, b]
+        let len = type == .outAndBack ? 2 * oneWayM : Geo.length(pts)
+        var t = Trail(id: name, name: name, subtitle: nil, source: "osm", parkId: nil, parkName: nil, areas: [], locality: nil,
+                      start: a, routeKind: kind, lengthM: len, oneWayM: oneWayM, gainM: 100, lossM: 100, difficulty: .easy,
+                      minutes: 30, routeType: type, maxEleM: 1400, minEleM: 1300, startEleM: 1300, coords: pts, display: [pts],
+                      profile: [ProfilePoint(distance: 0, elevation: 1300), ProfilePoint(distance: oneWayM, elevation: 1400)],
+                      bbox: [0, 0, 0, 0], downloadBytes: nil, combo: combo.map { Combo(parts: $0, stemM: 0, reverseJunctions: nil) })
+        if kind == "via" { t.viaTo = name.components(separatedBy: " via ").first }
+        return t
+    }
+    func page(_ name: String, _ miles: Double, _ type: String) -> AllTrailsPage {
+        AllTrailsPage(name: name, miles: miles, gainFeet: nil, routeType: type, near: nil, region: nil, url: "x")
+    }
+    func isSure(_ d: TrailMatcher.Decision, _ id: String, _ msg: String = "") {
+        if case .sure(let t) = d { XCTAssertEqual(t.id, id, msg) } else { XCTFail("\(msg): \(d)") }
+    }
+
+    func testTrailNumbersExtraWordsAndSpacing() {
+        let summit = trail("Summit Trail 300", oneWayM: 1610)
+        let other = trail("Picketpost Mountain Summit Trail", oneWayM: 1600, north: 3000)
+        isSure(TrailMatcher.decide(page("Piestewa Peak Summit Trail #300", 2.0, "Out & back"), among: [summit, other]), summit.id, "#300")
+        let glyph = trail("Hieroglyphics Trail #101", oneWayM: 2400)
+        isSure(TrailMatcher.decide(page("Hieroglyphic Trail to Petroglyphs", 3.0, "Out & back"), among: [glyph]), glyph.id, "to Petroglyphs")
+        let time = trail("Pickle Springs Natural Area Trail Through Time", oneWayM: 1300, kind: "lollipop", type: .loop)
+        isSure(TrailMatcher.decide(page("Trail Through Time", Geo.length(time.coords) / 1609.344, "Loop"), among: [time]), time.id, "Through Time")
+        let river = trail("Riverscene Trail", oneWayM: 2000)
+        isSure(TrailMatcher.decide(page("River Scene Trail", 2.5, "Out & back"), among: [river]), river.id, "River Scene")
+        // a loose name with a length that doesn't agree is not offered as this hike
+        if case .none = TrailMatcher.decide(page("Piestewa Peak Summit Trail #300", 4.0, "Out & back"), among: [summit]) {} else {
+            XCTFail("loose name, 4.0 vs 2.0 mi: none")
+        }
+    }
+
+    func testASuggestedRouteOnlyWhenThePageNamesWhereItGoes() {
+        let wall = trail("Gardeners Wall via Tom's Thumb", oneWayM: 3200, kind: "via")
+        if case .sure = TrailMatcher.decide(page("Tom's Thumb Trail", 4.0, "Out & back"), among: [wall]) {
+            XCTFail("Gardeners Wall isn't the hike the page is about")
+        }
+        let east = trail("East End via Tom's Thumb", oneWayM: 2750, kind: "via")
+        isSure(TrailMatcher.decide(page("East End via Tom's Thumb Trail", 3.4, "Out & back"), among: [wall, east]), east.id)
+    }
+
+    func testNeverOneOfOursFarOffThePagesLength() {
+        let point = trail("Bright Angel Point Trail", oneWayM: 400)
+        if case .none = TrailMatcher.decide(page("Plateau Point via Bright Angel", 12.0, "Out & back"), among: [point]) {} else {
+            XCTFail("a 0.5 mi trail isn't a 12 mi hike")
+        }
+        let lc = trail("Lewis & Clark Trail", oneWayM: 2600)
+        if case .lengthDiffers = TrailMatcher.decide(page("Lewis and Clark Trail", 8.0, "Out & back"), among: [lc]) {
+            XCTFail("3.2 against 8.0 mi: more than 35% off")
+        }
+        // within 35% it's still our trail, with the difference said
+        if case .lengthDiffers = TrailMatcher.decide(page("Lewis and Clark Trail", 4.2, "Out & back"), among: [lc]) {} else {
+            XCTFail("3.2 against 4.2 mi: our trail, distance differs")
+        }
+    }
+
+    func testExactNameAtAnotherLengthMakesAChoice() {
+        let combo = trail("Gateway Loop to Horseshoe Loop", oneWayM: 3400, kind: "combo", type: .loop, combo: ["Gateway Loop", "Horseshoe Loop"])
+        let own = trail("Gateway Loop Trail", oneWayM: 2500, type: .loop, north: 800)
+        let want = Geo.length(combo.coords) / 1609.344
+        if case .choose(let ts) = TrailMatcher.decide(page("Gateway Loop Trail", want, "Loop"), among: [combo, own]) {
+            XCTAssertEqual(Set(ts.map(\.id)), [combo.id, own.id])
+        } else { XCTFail("our Gateway Loop Trail has the page's exact name: a choice") }
+    }
+
+    /// A hike that is part of a longer trail, to a place the name gives.
+    func testTurnsAroundAtTheNamedPlace() throws {
+        let long = trail("Peralta Trail #102", oneWayM: 6000)
+        let other = trail("Bluff Spring Trail", oneWayM: 3000, north: 2000)
+        let saddle = Geo.offset(o, east: 2000, north: 10)
+        let places = [Place(name: "Fremont Saddle", kind: "saddle", coord: saddle),
+                      Place(name: "Peralta Trailhead", kind: "trailhead", coord: o)]
+        let net = TrailNetwork(nodes: [o, long.coords[1], other.coords[0], other.coords[1]], connectors: [], edges: [
+            NetEdge(line: long.id, a0: 0, a1: 6000, n0: 0, n1: 1, length: 6000),
+            NetEdge(line: other.id, a0: 0, a1: 3000, n0: 2, n1: 3, length: 3000),
+        ])
+        let b = RouteBuilder(network: net, trails: [long, other])
+        let p = page("Fremont Saddle via Peralta Trail", 2.5, "Out & back")
+        let r = try XCTUnwrap(ProbableRoute.toNamedPlace(p, places: places, trails: [long, other], builder: b, id: "at-1"))
+        XCTAssertEqual(r.place, "Fremont Saddle")
+        XCTAssertEqual(r.trail.lengthM, 4000, accuracy: 40)
+        XCTAssertEqual(r.trail.routeType, .outAndBack)
+        XCTAssertTrue(r.trail.matchNote?.contains("turned around there") == true)
+        // the page's distance far from the way there: no such route
+        XCTAssertNil(ProbableRoute.toNamedPlace(page("Fremont Saddle via Peralta Trail", 8.0, "Out & back"), places: places,
+                                                trails: [long, other], builder: b, id: "at-2"))
+        // and nothing named: nothing made here (the length cut, labeled as such, comes after)
+        XCTAssertNil(ProbableRoute.toNamedPlace(page("Peralta Trail", 2.5, "Out & back"), places: places, trails: [long, other], builder: b, id: "at-3"))
+    }
+}

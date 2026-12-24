@@ -113,7 +113,12 @@ extension AllTrailsBrowser {
         if let old = store.imports.first(where: { $0.id == id }), old.noRoute != true { show(old.id, app: app); return }
         // 2. a new card with a probable route: from our trails, else live from OpenStreetMap
         var card: Trail?
-        if let made = ProbableRoute.fromOurTrails(page, among: pool, id: id) {
+        let near = place ?? pool.first?.start
+        if let p = near, let made = ProbableRoute.toNamedPlace(page, places: store.places.filter { Geo.distance($0.coord, p) <= 25_000 },
+                                                               trails: pool, builder: store.routeBuilder(at: p), id: id) {
+            // part of a longer trail, to a place the name gives ("Fremont Saddle via Peralta")
+            card = made.trail
+        } else if let made = ProbableRoute.fromOurTrails(page, among: pool, id: id) {
             var t = made.0
             ProbableRoute.label(&t, page: page, from: made.1, live: false)
             card = t

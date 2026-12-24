@@ -111,6 +111,8 @@ public enum TrailMatcher {
         /// and whether it meets them in the order the page names them
         public var checks = 0
         public var inOrder = false
+        /// the name agrees only once numbers and extra words are set aside: counts only with agreeing figures
+        public var loose = false
     }
 
     /// What the page's visible text says beyond the figures, read on her tap and never kept: its description
@@ -199,6 +201,29 @@ public enum TrailMatcher {
         return min(1, 2 * Double(common(x, y)) / Double(x.count + y.count))
     }
 
+    /// Names that agree once trail numbers, extra words and spacing are set aside: every word of one is in the
+    /// other ("Summit Trail 300" in "Piestewa Peak Summit Trail #300", "Trail Through Time" in "Pickle Springs
+    /// Natural Area Trail Through Time"), or the same letters ("River Scene", "Riverscene"). Numbers count only
+    /// when both names have one in common ("Peak 5057" and "#101" are left out). The shorter name has to say
+    /// something: two words, or one of six letters or more. Only for agreeing figures: see `decide`.
+    public static func contained(_ page: String, _ ours: String, oursMayBeLonger: Bool = true) -> Bool {
+        var a = tokens(page), b = tokens(ours)
+        func num(_ w: String) -> Bool { w.allSatisfy(\.isNumber) }
+        if Set(a.filter(num)).isDisjoint(with: b.filter(num)) { a = a.filter { !num($0) }; b = b.filter { !num($0) } }
+        guard !a.isEmpty, !b.isEmpty else { return false }
+        if a.joined() == b.joined() { return true }
+        let x = Set(a), y = Set(b)
+        func says(_ z: Set<String>) -> Bool { z.count >= 2 || (z.first?.count ?? 0) >= 6 }
+        if says(y) && common(y, x) == y.count { return true }             // ours inside the page's name
+        if oursMayBeLonger && says(x) && common(x, y) == x.count { return true }   // the page's inside ours
+        return false
+    }
+    /// "Gardeners Wall" for "Gardeners Wall via Tom's Thumb".
+    static func viaDestination(_ t: Trail) -> String? {
+        guard t.isVia, let r = t.name.range(of: " via ") else { return nil }
+        return String(t.name[..<r.lowerBound])
+    }
+
     static let minor = ["connector", "spur", "cutoff", "cut off", "access"]
     /// A route's main trails: connectors and spurs left out.
     static func mainParts(_ t: Trail) -> [String] {
@@ -284,7 +309,13 @@ public enum TrailMatcher {
         let pageWords = Set(tokens(text))
         let cps = checkpoints(hints, page: page)
         for t in trails where !t.isReversed && t.noRoute != true {
-            let n = nameScore(page.name, trail: t)
+            var n = nameScore(page.name, trail: t)
+            // a suggested route to somewhere ("Gardeners Wall via Tom's Thumb") only if the page names where
+            var loose = false
+            let destNamed = viaDestination(t).map { covers(Set(tokens(page.name)), $0) } ?? true
+            if n < 0.85, destNamed, ([t.name, cleanName(t)] + (t.aka ?? [])).contains(where: { contained(page.name, $0, oursMayBeLonger: !t.isCombo && !t.isVia) }) {
+                n = 0.86; loose = true
+            }
             guard n > 0 else { continue }
             let le = page.lengthM.map { abs(t.lengthM - $0) / max($0, 1) }
             // our climb reads low on steep hikes: up to a quarter under AllTrails' doesn't count against
@@ -294,6 +325,7 @@ public enum TrailMatcher {
             s += 0.10 * (ge.map { max(0, 1 - $0 / 0.6) } ?? 0.5)
             s -= typeFits(page.routeType, t) ? 0 : 0.15
             var c = Candidate(trail: t, nameScore: n, lengthError: le, gainError: ge, score: s)
+            c.loose = loose
             c.exact = ([t.name, cleanName(t)] + (t.aka ?? [])).contains { nameScore(page.name, $0) >= 0.99 }
             if !named.isEmpty {
                 let w = words(t).joined(separator: " | ").lowercased()
@@ -336,6 +368,9 @@ public enum TrailMatcher {
     /// 15% and a climb that isn't far off. A wrong card shown as sure is the worst result, so two such routes
     /// become a choice. With AllTrails' name but not its distance, the name wins, said plainly; two of those
     /// about as near become a choice too.
+    /// Furthest off the page's length one of ours can be and still be offered as that hike.
+    public static let maxOff = 0.35
+
     public static func decide(_ page: AllTrailsPage, among trails: [Trail], hints: Hints? = nil) -> Decision {
         let cs = rank(page, among: trails, hints: hints)
         func lk(_ c: Candidate) -> Double { c.lengthError ?? 0 }
@@ -348,7 +383,13 @@ public enum TrailMatcher {
         func checked(_ pick: Candidate) -> Decision {
             let rivals = inPark(distinct(cs.filter { $0.nameScore >= 0.5 && typeFits(page.routeType, $0.trail) && lk($0) <= 0.25 }))
                 .filter { !sameRoute($0.trail, pick.trail) && $0.checks >= pick.checks + 2 }
-            return rivals.isEmpty ? .sure(pick.trail) : .choose([rivals[0].trail, pick.trail])
+            if let r = rivals.first { return .choose([r.trail, pick.trail]) }
+            // one of ours carries the page's exact name at another length: she should see both
+            if !pick.exact, let ex = strong.first(where: { $0.exact && typeFits(page.routeType, $0.trail) && lk($0) <= maxOff
+                                                            && !sameRoute($0.trail, pick.trail) }) {
+                return .choose([pick.trail, ex.trail])
+            }
+            return .sure(pick.trail)
         }
         func cpv(_ c: Candidate) -> Double { Double(c.checks) + (c.inOrder ? 0.5 : 0) }
         if close.count == 1 || exact.count == 1 { return checked(exact.first ?? close[0]) }
@@ -361,10 +402,14 @@ public enum TrailMatcher {
             if byCheck[0].checks >= 2 && cpv(byCheck[0]) - cpv(byCheck[1]) >= 1 { return .sure(byCheck[0].trail) }
             return .choose(close.sorted { lk($0) < lk($1) }.prefix(3).map(\.trail))
         }
-        let ex = strong.filter(\.exact)
+        // never one of ours as "this hike, another length" when it's more than 35% off: that's another hike
+        // (a short trail of the same name, or the whole trail a popular hike is part of); the page then gets
+        // a route made to its distance instead. A name that agrees only loosely needs agreeing figures.
+        let named = strong.filter { !$0.loose && ($0.lengthError ?? 0) <= maxOff }
+        let ex = named.filter(\.exact)
         let exFit = ex.filter { typeFits(page.routeType, $0.trail) }
-        let fitStrong = strong.filter { typeFits(page.routeType, $0.trail) }
-        var pick = !exFit.isEmpty ? exFit : !ex.isEmpty ? ex : !fitStrong.isEmpty ? fitStrong : strong
+        let fitStrong = named.filter { typeFits(page.routeType, $0.trail) }
+        var pick = !exFit.isEmpty ? exFit : !ex.isEmpty ? ex : !fitStrong.isEmpty ? fitStrong : named
         if !pick.isEmpty {
             pick.sort { lk($0) - 0.1 * $0.hint < lk($1) - 0.1 * $1.hint }
             if pick.count > 1 && lk(pick[1]) - lk(pick[0]) < 0.15 && !(pick[0].hint - pick[1].hint >= 0.34) {
@@ -372,7 +417,7 @@ public enum TrailMatcher {
             }
             return .lengthDiffers(pick[0].trail)
         }
-        let mid = inPark(distinct(cs.filter { $0.nameScore >= 0.7 }))
+        let mid = inPark(distinct(cs.filter { $0.nameScore >= 0.7 && !$0.loose && ($0.lengthError ?? 0) <= maxOff }))
         if mid.count >= 2 { return .choose(mid.prefix(3).map(\.trail)) }
         return .none
     }
@@ -578,5 +623,66 @@ public extension ProbableRoute {
         guard src.coords.count >= 2, var t = walk(src.coords, heights(src.coords, profile: src.profile), page: page, id: id) else { return nil }
         label(&t, page: page, from: src, live: false)
         return t
+    }
+}
+
+public extension ProbableRoute {
+    /// A popular hike that is part of a longer trail ("Fremont Saddle via Peralta", "Ooh Aah Point via
+    /// South Kaibab", "Tom's Thumb Trail"): when the page's name names a place on public maps (a saddle,
+    /// viewpoint, spring, peak...), our route goes along the trails from a trailhead to that place and back,
+    /// and is kept only if it comes within 25% of the page's distance. Trails the name gives ("via Peralta",
+    /// "from Bear Canyon") are the way there. Out-and-back pages only.
+    static func toNamedPlace(_ page: AllTrailsPage, places: [Place], trails: [Trail], builder b: RouteBuilder?, id: String)
+        -> (trail: Trail, place: String)? {
+        guard let b, page.routeType == nil || page.routeType == "Out & back" else { return nil }
+        let pageWords = Set(TrailMatcher.tokens(page.name))
+        func num(_ w: String) -> Bool { w.allSatisfy(\.isNumber) }
+        // places the name names, most specific first
+        var named: [Place] = []
+        for p in places where p.kind != "trailhead" {
+            let w = Set(TrailMatcher.tokens(p.name).filter { !num($0) })
+            guard !w.isEmpty, w.joined().count >= 5, TrailMatcher.common(w, pageWords) == w.count else { continue }
+            named.append(p)
+        }
+        named.sort { TrailMatcher.tokens($0.name).count > TrailMatcher.tokens($1.name).count }
+        guard !named.isEmpty else { return nil }
+        let heads = places.filter { $0.kind == "trailhead" }
+        var best: (t: Trail, place: String, err: Double)?
+        for pl in named.prefix(3) {
+            guard let goal = b.snap(pl.coord, within: 150) else { continue }
+            let rest = pageWords.subtracting(TrailMatcher.tokens(pl.name)).filter { !num($0) }
+            // the way there: trails the rest of the name gives; with nothing left, trails that reach the place
+            let ways = trails.filter { t in
+                guard !t.isCombo, !t.isVia, !t.isCustom, t.coords.count > 1, Geo.distance(t.start, pl.coord) < 20_000 else { return false }
+                let tw = Set(TrailMatcher.tokens(t.name).filter { !num($0) })
+                if !rest.isEmpty { return TrailMatcher.common(tw, Set(rest)) >= 1 }
+                return Polyline(t.coords).project(pl.coord).distanceFromLine < 150
+            }
+            for t in ways.prefix(12) {
+                // start from whichever end has a trailhead (both when neither does)
+                let ends = [t.coords.first!, t.coords.last!]
+                let atHead = ends.filter { e in heads.contains { Geo.distance($0.coord, e) < 300 } }
+                for s in (atHead.isEmpty ? ends : atHead) {
+                    guard let a = b.snap(s, within: 60), let path = b.path(from: a, to: goal), !path.isEmpty else { continue }
+                    let len = path.reduce(0) { $0 + $1.length }
+                    guard len > 100 else { continue }
+                    // most of the way on the trail the name gives
+                    if !rest.isEmpty {
+                        let onIt = path.filter { $0.line == t.id }.reduce(0) { $0 + $1.length }
+                        if onIt < 0.3 * len { continue }
+                    }
+                    let err = page.lengthM.map { abs(2 * len - $0) / max($0, 1) } ?? 0
+                    if err <= 0.25, err < (best?.err ?? .infinity),
+                       var r = b.makeTrail(path, name: page.name, id: id, outAndBack: true) {
+                        r.source = "alltrails"
+                        r.subtitle = "Our route to \(pl.name)"
+                        r.matchNote = "Our route to \(pl.name) on \(b.namesInOrder(path).joined(separator: " and ")), turned around there "
+                            + "as the page's name says. Not AllTrails' own line. " + compare(page, r)
+                        best = (r, pl.name, err)
+                    }
+                }
+            }
+        }
+        return best.map { ($0.t, $0.place) }
     }
 }
