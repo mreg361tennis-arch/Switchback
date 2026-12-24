@@ -701,30 +701,28 @@ public extension ProbableRoute {
                 }
             }
             for (s, via) in starts.prefix(24) {
-                // along the trail the name gives where it and a parallel mapped line both go
-                let prefer: ((Int) -> Double)? = via.map { v in { k in b.network.edges[k].line == v ? 1 : 2 } }
-                // and to the place on that trail itself when it passes by, not on a line drawn beside it
-                let to = via.flatMap { b.snap(pl.coord, onLine: $0, within: 150) } ?? goal
-                var path: [RoutePiece] = []
+                // two ways to measure it: the named trail alone when it reaches the place, and the shortest walk
+                // along all trails (a road or a line mapped beside it can be shorter); the page's distance decides
+                var paths: [[RoutePiece]] = []
                 if let v = via, let a = b.snap(s, onLine: v, within: 60), let z = b.snap(pl.coord, onLine: v, within: 150) {
-                    path = b.slice(v, from: a.along, to: z.along)      // the named trail alone reaches it
-                } else if let a = b.snap(s, within: 60), let p = b.path(from: a, to: to, extra: prefer) {
-                    path = p
+                    paths.append(b.slice(v, from: a.along, to: z.along))
                 }
-                guard !path.isEmpty else { continue }
-                let len = path.reduce(0) { $0 + $1.length }
-                guard len > 100 else { continue }
-                // a fair part of the way on the trail the name gives
-                if let v = via, path.filter({ $0.line == v }).reduce(0, { $0 + $1.length }) < 0.3 * len { continue }
-                let err = page.lengthM.map { abs(2 * len - $0) / max($0, 1) } ?? 0
-                if err <= 0.25, err < (best?.err ?? .infinity),
-                   var r = b.makeTrail(path, name: page.name, id: id, outAndBack: true) {
-                    r.source = "alltrails"
-                    r.subtitle = "Our route to \(pl.name)"
-                    r.matchNote = "Our route to \(pl.name) on \(b.namesInOrder(path).joined(separator: " and ")), turned around there "
-                        + "as the page's name says. Not AllTrails' own line. " + compare(page, r)
-                        + (err > 0.1 ? " The difference may be where the hike starts." : "")
-                    best = (r, pl.name, err)
+                if let a = b.snap(s, within: 60), let p = b.path(from: a, to: goal) { paths.append(p) }
+                for path in paths where !path.isEmpty {
+                    let len = path.reduce(0) { $0 + $1.length }
+                    guard len > 100 else { continue }
+                    // a fair part of the way on the trail the name gives
+                    if let v = via, path.filter({ $0.line == v }).reduce(0, { $0 + $1.length }) < 0.3 * len { continue }
+                    let err = page.lengthM.map { abs(2 * len - $0) / max($0, 1) } ?? 0
+                    if err <= 0.25, err < (best?.err ?? .infinity),
+                       var r = b.makeTrail(path, name: page.name, id: id, outAndBack: true) {
+                        r.source = "alltrails"
+                        r.subtitle = "Our route to \(pl.name)"
+                        r.matchNote = "Our route to \(pl.name) on \(b.namesInOrder(path).joined(separator: " and ")), turned around there "
+                            + "as the page's name says. Not AllTrails' own line. " + compare(page, r)
+                            + (err > 0.1 ? " The difference may be where the hike starts." : "")
+                        best = (r, pl.name, err)
+                    }
                 }
             }
         }
