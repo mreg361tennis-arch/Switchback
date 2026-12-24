@@ -247,9 +247,13 @@ struct TrailDetailView: View {
                 }
                 .accessibilityIdentifier("trailPageMap")
                 .fullScreenCover(isPresented: $fullMap) { FullTrailMap(trail: trail).environmentObject(store) }
-            NavElevationChart(profile: trail.profile, scrub: scrub, onScrub: { scrub = $0 }).frame(height: 160)
-                .accessibilityIdentifier("trailElevationChart")
-            ClimbLegend(profile: trail.profile)
+            VStack(alignment: .leading, spacing: 6) {
+                NavElevationChart(profile: trail.profile, scrub: scrub, onScrub: { scrub = $0 }).frame(height: 160)
+                    .accessibilityIdentifier("trailElevationChart")
+                ClimbLegend(profile: trail.profile)
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("trailChartBlock")
             Group {
                 if let d = scrub, let e = ProfileMath.elevation(trail.profile, at: d) {
                     let g = ProfileMath.grade(trail.profile, at: d) * 100
