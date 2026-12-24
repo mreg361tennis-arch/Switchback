@@ -288,8 +288,10 @@ final class RerouteShots: XCTestCase {
         let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Soldier Pass Trail'")).firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 30))
         row.tap()
-        XCTAssertTrue(app.buttons["navigateButton"].waitForExistence(timeout: 10))
-        app.buttons["navigateButton"].tap()
+        // the search result opens the map card or the trail page, depending on where search was
+        let start = app.buttons.matching(NSPredicate(format: "identifier IN %@", ["navigateButton", "cardStartButton"])).firstMatch
+        XCTAssertTrue(start.waitForExistence(timeout: 15), "no Start button")
+        start.tap()
         XCTAssertTrue(app.buttons["startNavigation"].waitForExistence(timeout: 10))
         app.buttons["startNavigation"].tap()
         sleep(2); app.tap(); sleep(1); app.tap()

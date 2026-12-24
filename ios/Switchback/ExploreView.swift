@@ -416,6 +416,7 @@ struct ExploreView: View {
                         .background(Color.brand, in: Capsule()).foregroundStyle(.white)
                 }
                 .buttonStyle(.plain)
+                .accessibilityIdentifier("cardStartButton")
             }
             }
         }
