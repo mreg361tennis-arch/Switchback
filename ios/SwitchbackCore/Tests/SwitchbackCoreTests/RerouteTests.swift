@@ -182,4 +182,29 @@ final class RerouteTests: XCTestCase {
         XCTAssertNil(e.wrongTrail)
         XCTAssertEqual(e.along, 600, accuracy: 30)
     }
+
+    /// Two paths 30 m apart (a trail beside a wash, say) for 350 m: walking the right one with GPS drifting
+    /// up to 20 m doesn't call a wrong turn; walking the other one does.
+    func testParallelTrailThirtyMetresAway() {
+        let wash = trail("wash", "Wash Trail", [P(600, -30), P(950, -30)]) { _ in 1000 }
+        let rl = Geo.length(ridge.coords), cl = Geo.length(canyon.coords)
+        let net = TrailNetwork(nodes: [P(0, 0), P(1000, 1000), P(600, -30), P(950, -30)], connectors: [], edges: [
+            NetEdge(line: "ridge", a0: 0, a1: rl, n0: 0, n1: 1, length: rl),
+            NetEdge(line: "canyon", a0: 0, a1: cl, n0: 1, n1: 0, length: cl),
+            NetEdge(line: "wash", a0: 0, a1: 350, n0: 2, n1: 3, length: 350),
+        ])
+        let b = RouteBuilder(network: net, trails: [ridge, canyon, wash])
+        var alarms = 0
+        for run in 0..<60 {
+            seed = UInt64(5000 + run)
+            var e = NavigationEngine(trail: loop)
+            e.nearbyTrail = { p in b.nearestTrail(p) }
+            if walk(&e, [P(0, 0), P(1000, 0)], step: 1.5, noise: 5, drift: 20).wentOff { alarms += 1 }
+        }
+        XCTAssertEqual(alarms, 0, "\(alarms) of 60 walks alarmed beside the parallel path")
+        var e = NavigationEngine(trail: loop)
+        e.nearbyTrail = { p in b.nearestTrail(p) }
+        walk(&e, [P(0, 0), P(580, 0)])
+        XCTAssertTrue(walk(&e, [P(580, 0), P(600, -30), P(950, -30)]).wentOff, "on the other path the whole way")
+    }
 }
