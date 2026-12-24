@@ -362,6 +362,8 @@ struct ExploreView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            AllTrailsCardNote(trail: t, compact: true)
+            if t.noRoute != true {
             HStack(spacing: 10) {
                 DownloadButton(kind: .trail, id: t.id, estimate: t.downloadBytes, bbox: t.bbox, compact: true) {
                     offline.download(.trail(t), layers: $0)
@@ -374,6 +376,7 @@ struct ExploreView: View {
                         .background(Color.brand, in: Capsule()).foregroundStyle(.white)
                 }
                 .buttonStyle(.plain)
+            }
             }
         }
         .padding(12)

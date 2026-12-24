@@ -417,7 +417,8 @@ struct ReviewsSection: View {
                 let text = await page.pageText()
                 // a suggested route's page has to be that same hike: both names in its address (checked when
                 // it was picked) and a length within a quarter of ours, or the section stays hidden
-                if trail.isVia, page.notFound == nil, page.shownPage.contains("/trail/") {
+                let pinned = AllTrailsMatch.isPinned(trail)
+                if trail.isVia, !pinned, page.notFound == nil, page.shownPage.contains("/trail/") {
                     let ours = trail.lengthM / 1609.344
                     guard let mi = AllTrailsMatch.pageMiles(text), abs(mi - ours) <= 0.25 * ours else {
                         page.notFound = "Not the same hike"
@@ -430,7 +431,7 @@ struct ReviewsSection: View {
                 // (within 40%), so they never come from another trail's page
                 if page.notFound == nil, let f = AllTrailsFigures.read(text) {
                     let ours = trail.lengthM / 1609.344
-                    if f.miles.map({ abs($0 - ours) <= 0.4 * ours }) ?? true {
+                    if pinned || (f.miles.map({ abs($0 - ours) <= 0.4 * ours }) ?? true) {
                         FiguresStore.save(f, trail); figures = f
                     }
                 }
@@ -918,8 +919,16 @@ enum AllTrailsMatch {
     static func save(_ u: URL, for t: Trail) { UserDefaults.standard.set(u.absoluteString, forKey: key(t)) }
     /// No AllTrails page was found: don't search again for two weeks.
     static func markMissing(_ t: Trail) { UserDefaults.standard.set(Date(), forKey: "alltrailsMissing-\(t.id)") }
+    /// The page she opened the card from (Open in Switchback): always this trail's page, so no checks hide it.
+    static func pin(_ u: URL, for t: Trail) {
+        save(u, for: t)
+        UserDefaults.standard.set(true, forKey: "alltrailsPinned-\(t.id)")
+        UserDefaults.standard.removeObject(forKey: "alltrailsMissing-\(t.id)")
+    }
+    static func isPinned(_ t: Trail) -> Bool { UserDefaults.standard.bool(forKey: "alltrailsPinned-\(t.id)") }
     static func knownMissing(_ t: Trail) -> Bool {
-        (UserDefaults.standard.object(forKey: "alltrailsMissing-\(t.id)") as? Date).map { Date().timeIntervalSince($0) < 14 * 86_400 } ?? false
+        if isPinned(t) { return false }
+        return (UserDefaults.standard.object(forKey: "alltrailsMissing-\(t.id)") as? Date).map { Date().timeIntervalSince($0) < 14 * 86_400 } ?? false
     }
 
     /// The hike's length on an AllTrails page ("Length 4.0 mi"), in miles.

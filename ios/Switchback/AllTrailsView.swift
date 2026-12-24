@@ -4,9 +4,9 @@ import UIKit
 import WebKit
 
 /// AllTrails' own website in a tab. She signs in there herself (the page keeps its sign-in in the web view's
-/// normal cookie storage; Switchback never reads it). "Export to Switchback" presses AllTrails' own export
-/// controls on the trail page she has open, once per tap, and opens the file it gives as a full card on
-/// Explore. Nothing else is read from the page: if the export gives no file, that's said plainly.
+/// normal cookie storage; Switchback never reads it). "Open in Switchback" reads the open trail page's name and
+/// figures (never its route line or map data) and opens our own matching card, or a new card with a probable
+/// route, labeled as ours. "Export GPX" in the menu presses AllTrails' own export controls once per tap.
 struct AllTrailsView: View {
     @EnvironmentObject var store: DataStore
     @EnvironmentObject var app: AppState
@@ -33,8 +33,12 @@ struct AllTrailsView: View {
             iconButton("chevron.backward", "Back", enabled: web.canGoBack) { web.view.goBack() }
             iconButton("chevron.forward", "Forward", enabled: web.canGoForward) { web.view.goForward() }
             Spacer(minLength: 8)
-            if web.trailURL != nil { exportButton }
+            if web.trailURL != nil { openButton }
             Menu {
+                if web.trailURL != nil {
+                    Button { web.export() } label: { Label("Export GPX (AllTrails Plus or Peak)", systemImage: "square.and.arrow.down") }
+                        .disabled(web.exporting || web.matching)
+                }
                 Button { web.view.reload() } label: { Label("Reload", systemImage: "arrow.clockwise") }
                 Toggle(isOn: Binding(get: { web.desktop }, set: { web.setDesktop($0) })) { Label("Desktop site", systemImage: "desktopcomputer") }
                 if let u = web.trailURL {
@@ -63,17 +67,17 @@ struct AllTrailsView: View {
         .accessibilityLabel(label)
     }
 
-    /// Always one line: the full label when it fits, "Export" at large text sizes, else just the icon.
-    private var exportButton: some View {
-        Button { web.export() } label: {
+    /// Always one line: the full label when it fits, "Open" at large text sizes, else just the icon.
+    private var openButton: some View {
+        Button { Task { await web.openInSwitchback(store: store, app: app) } } label: {
             Group {
-                if web.exporting {
+                if web.exporting || web.matching {
                     ProgressView().tint(.white).frame(width: 36)
                 } else {
                     ViewThatFits(in: .horizontal) {
-                        Label("Export to Switchback", systemImage: "square.and.arrow.down")
-                        Label("Export", systemImage: "square.and.arrow.down")
-                        Image(systemName: "square.and.arrow.down")
+                        Label("Open in Switchback", systemImage: "point.topleft.down.to.point.bottomright.curvepath")
+                        Label("Open", systemImage: "point.topleft.down.to.point.bottomright.curvepath")
+                        Image(systemName: "point.topleft.down.to.point.bottomright.curvepath")
                     }
                 }
             }
@@ -85,9 +89,9 @@ struct AllTrailsView: View {
             .background(Color.brand, in: Capsule())
         }
         .buttonStyle(.plain)
-        .disabled(web.exporting)
-        .accessibilityLabel("Export to Switchback")
-        .accessibilityIdentifier("exportToSwitchback")
+        .disabled(web.exporting || web.matching)
+        .accessibilityLabel("Open in Switchback")
+        .accessibilityIdentifier("openInSwitchback")
     }
 
     /// A small card over the bottom of the page: what happened, and the one thing to tap next.
@@ -96,14 +100,6 @@ struct AllTrailsView: View {
             Text(m).font(.footnote).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
             VStack(spacing: 6) {
-                if web.offerApp, let u = web.trailURL {
-                    Button { AllTrailsBrowser.openInApp(u); web.message = nil } label: {
-                        Text("Open app").font(.footnote.weight(.semibold)).lineLimit(1)
-                            .padding(.horizontal, 12).frame(height: 30).foregroundStyle(.white).background(Color.brand, in: Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("openAllTrailsApp")
-                }
                 if let d = web.details {
                     Button { UIPasteboard.general.string = d } label: {
                         Text("Copy details").font(.caption2).lineLimit(1).foregroundStyle(.secondary)
@@ -142,6 +138,8 @@ final class AllTrailsBrowser: NSObject, ObservableObject, WKNavigationDelegate, 
     @Published var exporting = false
     @Published var message: String?
     @Published var offerApp = false
+    /// Open in Switchback is reading the page and finding our trail.
+    @Published var matching = false
     @Published private(set) var desktop = UserDefaults.standard.bool(forKey: "allTrailsDesktop")
     var onFile: ((Data) -> Void)?
 
@@ -200,7 +198,7 @@ final class AllTrailsBrowser: NSObject, ObservableObject, WKNavigationDelegate, 
     // MARK: export: press AllTrails' own route export, once
 
     /// The steps to get the file from the AllTrails app, which is known to work.
-    static let appSteps = "In the AllTrails app: ⋯ › Export route file › GPX Track, then share it to Switchback."
+    static let appSteps = "Tap Open in Switchback for our matching route instead."
 
     func export() {
         guard !exporting else { return }

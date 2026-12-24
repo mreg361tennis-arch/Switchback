@@ -1,0 +1,384 @@
+import Foundation
+
+/// What Switchback reads from an open AllTrails trail page when she taps Open in Switchback: the name, the
+/// figures AllTrails prints, the route type and the town it says the trail is near. Never the route line,
+/// waypoints or map data. Read with fixed rules, so each figure is either read as printed or left out.
+public struct AllTrailsPage: Hashable, Sendable {
+    public var name: String
+    public var miles: Double?
+    public var gainFeet: Double?
+    /// "Loop", "Out & back" or "Point to point"
+    public var routeType: String?
+    /// "Sedona, Arizona", from "trail near Sedona, Arizona".
+    public var near: String?
+    /// "arizona", from the page's address (alltrails.com/trail/us/arizona/...).
+    public var region: String?
+    public var url: String
+
+    public init(name: String, miles: Double?, gainFeet: Double?, routeType: String?, near: String?, region: String?, url: String) {
+        self.name = name; self.miles = miles; self.gainFeet = gainFeet; self.routeType = routeType
+        self.near = near; self.region = region; self.url = url
+    }
+
+    public var lengthM: Double? { miles.map { $0 * 1609.344 } }
+    public var gainM: Double? { gainFeet.map { $0 / 3.28084 } }
+
+    /// "3.8 mi · 961 ft · Out & back"
+    public var figuresLine: String {
+        var p: [String] = []
+        if let m = miles { p.append(String(format: "%.1f mi", m)) }
+        if let g = gainFeet { p.append("\(Int(g.rounded())) ft") }
+        if let r = routeType { p.append(r) }
+        return p.joined(separator: " · ")
+    }
+
+    private static let states = ["alabama", "alaska", "arizona", "arkansas", "california", "colorado", "connecticut", "delaware",
+        "florida", "georgia", "hawaii", "idaho", "illinois", "indiana", "iowa", "kansas", "kentucky", "louisiana", "maine",
+        "maryland", "massachusetts", "michigan", "minnesota", "mississippi", "missouri", "montana", "nebraska", "nevada",
+        "new hampshire", "new jersey", "new mexico", "new york", "north carolina", "north dakota", "ohio", "oklahoma", "oregon",
+        "pennsylvania", "rhode island", "south carolina", "south dakota", "tennessee", "texas", "utah", "vermont", "virginia",
+        "washington", "west virginia", "wisconsin", "wyoming"]
+
+    /// Reads a trail page. `h1` is the page's main heading, `text` its visible text, `description` the page's
+    /// own summary line (meta description). Returns nil when no trail name can be read.
+    public static func read(url: String, h1: String, title: String, description: String, text: String) -> AllTrailsPage? {
+        var name = h1.trimmingCharacters(in: .whitespacesAndNewlines)
+        if name.isEmpty {
+            name = title.components(separatedBy: " | ").first ?? ""
+            name = name.components(separatedBy: " - ").first ?? name
+        }
+        // "Devil's Bridge Trail, Arizona" -> "Devil's Bridge Trail"
+        if let r = name.range(of: ", ", options: .backwards), states.contains(String(name[r.upperBound...]).lowercased()) {
+            name = String(name[..<r.lowerBound])
+        }
+        name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, name.lowercased() != "alltrails" else { return nil }
+
+        // the address says the country and state: /trail/us/arizona/devils-bridge-trail
+        var region: String?
+        if let r = url.range(of: "/trail/") {
+            let parts = url[r.upperBound...].split(separator: "/").map(String.init)
+            if parts.count >= 3 { region = parts[1].replacingOccurrences(of: "-", with: " ") }
+        }
+
+        // labeled figures first ("Length 3.8 mi", "Elevation gain 961 ft"), which can't belong to another trail
+        let figures = AllTrailsFigures.read(text)
+        var miles = figures?.miles, gain = figures?.gainFeet, type = figures?.routeType
+        // the page's own summary: "Get to know this 3.8-mile out-and-back trail near Sedona, Arizona."
+        let summary = description + "\n" + text.prefix(4000)
+        if let g = first(#"([0-9]+(?:\.[0-9]+)?)-(mile|kilometer|km)\s+(loop|out-and-back|point-to-point)"#, in: summary) {
+            if miles == nil, let v = Double(g[0]) { miles = g[1].lowercased().hasPrefix("mile") ? v : v / 1.609344 }
+            if type == nil { type = g[2].lowercased() == "loop" ? "Loop" : g[2].lowercased() == "out-and-back" ? "Out & back" : "Point to point" }
+        }
+        // the stats right under the name: only the first figures after the heading, so never a nearby trail's
+        if miles == nil || gain == nil, let r = text.range(of: name) {
+            let block = String(text[r.upperBound...].prefix(400))
+            if miles == nil, let g = first(#"\b([0-9]+(?:\.[0-9]+)?)\s*(mi|km)\b"#, in: block), let v = Double(g[0]) {
+                miles = g[1].lowercased() == "km" ? v / 1.609344 : v
+            }
+            if gain == nil, let g = first(#"\b([0-9][0-9,]*)\s*(ft|m)\b"#, in: block), let v = Double(g[0].replacingOccurrences(of: ",", with: "")) {
+                gain = g[1].lowercased() == "m" ? v * 3.28084 : v
+            }
+        }
+        var near: String?
+        if let g = first(#"trail near ([A-Z][^.\n]{1,60}?)(?:\.|\n|$)"#, in: summary) { near = g[0].trimmingCharacters(in: .whitespaces) }
+        return AllTrailsPage(name: name, miles: miles, gainFeet: gain, routeType: type, near: near, region: region, url: url)
+    }
+
+    static func first(_ pattern: String, in t: String) -> [String]? {
+        guard let re = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]),
+              let m = re.firstMatch(in: t, range: NSRange(t.startIndex..., in: t)) else { return nil }
+        return (1..<m.numberOfRanges).map { i in Range(m.range(at: i), in: t).map { String(t[$0]) } ?? "" }
+    }
+}
+
+/// Finds our trail for an AllTrails page: name first, then distance, with climb weighted less.
+public enum TrailMatcher {
+    public struct Candidate: Sendable {
+        public var trail: Trail
+        public var nameScore: Double
+        /// |ours - theirs| / theirs, nil when the page gives no distance
+        public var lengthError: Double?
+        public var gainError: Double?
+        public var score: Double
+    }
+
+    private static let stop: Set<String> = ["trail", "trails", "tr", "loop", "the", "via", "to", "and", "of", "a", "trailhead",
+                                            "th", "path", "hike", "route", "park", "state", "area", "nature", "out", "back",
+                                            "from", "at", "in", "on", "with", "connector", "spur", "national", "forest"]
+    private static let swaps = ["mt": "mount", "mtn": "mountain", "st": "saint", "ck": "creek", "cyn": "canyon"]
+
+    /// "Devil's Bridge Trail" -> ["devils", "bridge"]
+    public static func tokens(_ s: String) -> [String] {
+        let low = s.lowercased().replacingOccurrences(of: "&", with: " and ").replacingOccurrences(of: "'", with: "")
+            .replacingOccurrences(of: "\u{2019}", with: "")
+        let words = low.split { !($0.isLetter || $0.isNumber) }.map(String.init)
+        var out: [String] = []
+        for w in words {
+            let t = swaps[w] ?? w
+            if !stop.contains(t) && !out.contains(t) { out.append(t) }
+        }
+        return out
+    }
+
+    /// 0...1: the share of words the two names have in common (Dice).
+    public static func nameScore(_ a: String, _ b: String) -> Double {
+        let x = Set(tokens(a)), y = Set(tokens(b))
+        guard !x.isEmpty, !y.isEmpty else { return 0 }
+        return 2 * Double(x.intersection(y).count) / Double(x.count + y.count)
+    }
+
+    static let minor = ["connector", "spur", "cutoff", "cut off", "access"]
+    /// A route's main trails: connectors and spurs left out.
+    static func mainParts(_ t: Trail) -> [String] {
+        (t.combo?.parts ?? []).filter { p in !minor.contains { p.lowercased().contains($0) } }
+    }
+    /// True when most of a part's words are in the page's name.
+    public static func covers(_ page: Set<String>, _ part: String) -> Bool {
+        let q = Set(tokens(part))
+        return !q.isEmpty && Double(q.intersection(page).count) / Double(q.count) >= 0.66
+    }
+    /// For a route made of several trails: the share of its main trails the page names, times the share of
+    /// the page's words they account for.
+    static func partsScore(_ page: String, _ parts: [String]) -> Double {
+        let pt = Set(tokens(page))
+        guard !parts.isEmpty, !pt.isEmpty else { return 0 }
+        var cov = 0, all = Set<String>()
+        for q in parts { all.formUnion(tokens(q)); if covers(pt, q) { cov += 1 } }
+        return Double(cov) / Double(parts.count) * Double(pt.intersection(all).count) / Double(pt.count)
+    }
+
+    /// Best score over a trail's name, its other names, and for a route made of several trails, those trails.
+    public static func nameScore(_ page: String, trail t: Trail) -> Double {
+        var s = ([t.name] + (t.aka ?? [])).map { nameScore(page, $0) }.max() ?? 0
+        let parts = mainParts(t)
+        if !parts.isEmpty { s = max(s, partsScore(page, parts)) }
+        return s
+    }
+
+    static func typeFits(_ page: String?, _ t: Trail) -> Bool {
+        guard let p = page else { return true }
+        switch p {
+        case "Loop": return t.routeType == .loop && !t.isPointToPoint
+        case "Out & back": return t.routeType == .outAndBack
+        default: return true
+        }
+    }
+
+    /// Our trails ranked for the page, best first. Only trails with at least one word of the name in common.
+    public static func rank(_ page: AllTrailsPage, among trails: [Trail]) -> [Candidate] {
+        var out: [Candidate] = []
+        for t in trails where !t.isReversed && t.noRoute != true {
+            let n = nameScore(page.name, trail: t)
+            guard n > 0 else { continue }
+            let le = page.lengthM.map { abs(t.lengthM - $0) / max($0, 1) }
+            let ge = page.gainM.map { abs(t.gainM - $0) / max($0, 30) }
+            var s = 0.55 * n
+            s += 0.30 * (le.map { max(0, 1 - $0 / 0.4) } ?? 0.5)
+            s += 0.10 * (ge.map { max(0, 1 - $0 / 0.6) } ?? 0.5)
+            s += typeFits(page.routeType, t) ? 0.05 : 0
+            out.append(Candidate(trail: t, nameScore: n, lengthError: le, gainError: ge, score: s))
+        }
+        return out.sorted { $0.score > $1.score }
+    }
+
+    /// A close match: most of the name, the same kind of route, and the distance within 15%.
+    public static func isClose(_ c: Candidate, _ page: AllTrailsPage) -> Bool {
+        guard c.nameScore >= 0.7, typeFits(page.routeType, c.trail) else { return false }
+        guard let le = c.lengthError else { return c.nameScore >= 0.99 }
+        return le <= 0.15
+    }
+
+    /// The best close match, if any.
+    public static func best(_ page: AllTrailsPage, among trails: [Trail]) -> Candidate? {
+        rank(page, among: trails).first { isClose($0, page) }
+    }
+}
+
+/// A probable route for an AllTrails page we have no close match for, built from OpenStreetMap lines that carry
+/// the page's trail name, at the page's distance. Always labeled as a probable route, never as AllTrails' own.
+public enum ProbableRoute {
+    /// The walked line and its heights for an out-and-back that turns around after `oneWayM`.
+    static func cut(_ line: [LonLat], _ eles: [Double?], oneWayM: Double) -> ([LonLat], [Double?]) {
+        var pts = [line[0]], es = [eles.first ?? nil]
+        var d = 0.0
+        for i in 1..<line.count {
+            let step = Geo.distance(line[i - 1], line[i])
+            if d + step >= oneWayM {
+                let f = step > 0 ? (oneWayM - d) / step : 0
+                pts.append(LonLat(line[i - 1].lon + (line[i].lon - line[i - 1].lon) * f, line[i - 1].lat + (line[i].lat - line[i - 1].lat) * f))
+                let a = eles[i - 1], b = eles[i]
+                es.append(a.flatMap { a in b.map { a + ($0 - a) * f } } ?? a)
+                return (pts, es)
+            }
+            d += step
+            pts.append(line[i]); es.append(eles[i])
+        }
+        return (pts, es)
+    }
+
+    /// Heights along a line from a trail's profile.
+    static func heights(_ line: [LonLat], profile: [ProfilePoint]) -> [Double?] {
+        guard profile.count > 1 else { return line.map { _ in nil } }
+        var out: [Double?] = [], d = 0.0, j = 0
+        for (i, p) in line.enumerated() {
+            if i > 0 { d += Geo.distance(line[i - 1], p) }
+            while j < profile.count - 2 && profile[j + 1].distance < d { j += 1 }
+            let a = profile[j], b = profile[j + 1]
+            let f = b.distance > a.distance ? min(1, max(0, (d - a.distance) / (b.distance - a.distance))) : 0
+            out.append(a.elevation + (b.elevation - a.elevation) * f)
+        }
+        return out
+    }
+
+    /// Makes the walk: a loop when the line closes and the page says loop, otherwise out and back, turned
+    /// around where the page's distance runs out (or at the line's end).
+    /// Points at most 20 m apart, heights filled between, so the turnaround and the climb read well.
+    static func densify(_ line: [LonLat], _ eles: [Double?]) -> ([LonLat], [Double?]) {
+        var pts = [line[0]], es = [eles.first ?? nil]
+        for i in 1..<line.count {
+            let a = line[i - 1], b = line[i], d = Geo.distance(a, b)
+            let n = max(1, Int((d / 20).rounded(.up)))
+            for k in 1...n {
+                let f = Double(k) / Double(n)
+                pts.append(LonLat(a.lon + (b.lon - a.lon) * f, a.lat + (b.lat - a.lat) * f))
+                let ea = eles[i - 1], eb = eles[i]
+                es.append(ea.flatMap { x in eb.map { x + ($0 - x) * f } } ?? (k == n ? eb : ea))
+            }
+        }
+        return (pts, es)
+    }
+
+    public static func walk(_ line: [LonLat], _ eles: [Double?], page: AllTrailsPage, id: String) -> Trail? {
+        guard line.count >= 2, eles.count == line.count else { return nil }
+        let (line, eles) = densify(line, eles)
+        let length = Geo.length(line)
+        let closes = Geo.distance(line[0], line[line.count - 1]) <= max(60, 0.02 * length)
+        var pts = line, es = eles
+        if !(closes && page.routeType != "Out & back") {
+            let target = page.lengthM.map { $0 / 2 } ?? length
+            (pts, es) = cut(line, eles, oneWayM: min(target, length))
+            pts += pts.dropLast().reversed()
+            es += es.dropLast().reversed()
+        }
+        let f = GPXFile(name: page.name, creator: "Switchback", points: pts, elevations: es, isRouteOnly: false)
+        return GPXImport.makeTrail(f, id: id)
+    }
+
+    /// For a loop page naming several trails ("Seven Sacred Pools, Soldier Pass and Brins Mesa Loop"): our loop
+    /// that takes at least two of them and accounts for most of the name (its landmarks count), nearest in length.
+    static func loopPick(_ page: AllTrailsPage, among trails: [Trail]) -> Trail? {
+        let pt = Set(TrailMatcher.tokens(page.name))
+        guard !pt.isEmpty else { return nil }
+        var found: [(Double, Trail)] = []
+        for t in trails where t.routeType == .loop && !t.isPointToPoint && !t.isReversed {
+            let parts = TrailMatcher.mainParts(t)
+            guard parts.count >= 2 else { continue }
+            let cov = parts.filter { TrailMatcher.covers(pt, $0) }.count
+            var words = Set<String>()
+            for q in parts { words.formUnion(TrailMatcher.tokens(q)) }
+            for l in t.landmarks ?? [] where !l.name.isEmpty { words.formUnion(TrailMatcher.tokens(l.name)) }
+            let f = Double(pt.intersection(words).count) / Double(pt.count)
+            if cov >= 2 && f >= 0.5 { found.append((f, t)) }
+        }
+        guard let top = found.map({ $0.0 }).max() else { return nil }
+        let best = found.filter { $0.0 >= top - 0.01 }.map { $0.1 }
+        guard let w = page.lengthM else { return best.first }
+        return best.min { abs($0.lengthM - w) < abs($1.lengthM - w) }
+    }
+
+    /// From our own trails near the page: for a loop page our loop through the trails it names; otherwise the
+    /// trail whose name fits best, at the page's distance. Returns the new card and the trail it came from.
+    public static func fromOurTrails(_ page: AllTrailsPage, among trails: [Trail], id: String) -> (Trail, Trail)? {
+        if page.routeType == nil || page.routeType == "Loop", let src = loopPick(page, among: trails), src.coords.count >= 2,
+           let t = walk(src.coords, heights(src.coords, profile: src.profile), page: page, id: id) {
+            return (t, src)
+        }
+        let ranked = TrailMatcher.rank(page, among: trails).filter { $0.nameScore >= 0.5 && !$0.trail.isCombo }
+        guard let top = ranked.first?.nameScore else { return nil }
+        // the best-named trails; among them the one that can make the page's distance
+        let named = ranked.filter { $0.nameScore >= top - 0.01 }
+        let want = page.lengthM
+        let pick = named.min { a, b in
+            guard let w = want else { return a.score > b.score }
+            func reach(_ t: Trail) -> Double { abs(min(t.routeType == .outAndBack ? 2 * t.oneWayM : t.lengthM, w * 1.0) - w) }
+            return reach(a.trail) < reach(b.trail)
+        }
+        guard let src = pick?.trail, src.coords.count >= 2 else { return nil }
+        let line = src.coords
+        let eles = heights(line, profile: src.profile)
+        guard let t = walk(line, eles, page: page, id: id) else { return nil }
+        return (t, src)
+    }
+
+    /// Joins OpenStreetMap ways (each a list of points) whose ends meet into the longest connected line,
+    /// started at the end nearest `near`.
+    public static func join(_ ways: [[LonLat]], near: LonLat?) -> [LonLat] {
+        var pool = ways.filter { $0.count >= 2 }
+        guard !pool.isEmpty else { return [] }
+        func ends(_ w: [LonLat]) -> (LonLat, LonLat) { (w[0], w[w.count - 1]) }
+        // grow a chain from each way; keep the longest
+        var best: [LonLat] = []
+        for seed in pool.indices {
+            var chain = pool[seed]
+            var used: Set<Int> = [seed]
+            var grew = true
+            while grew {
+                grew = false
+                for i in pool.indices where !used.contains(i) {
+                    let (a, b) = ends(pool[i]), (s, e) = ends(chain)
+                    if Geo.distance(e, a) < 25 { chain += pool[i].dropFirst(); used.insert(i); grew = true }
+                    else if Geo.distance(e, b) < 25 { chain += pool[i].reversed().dropFirst(); used.insert(i); grew = true }
+                    else if Geo.distance(s, b) < 25 { chain = pool[i] + chain.dropFirst(); used.insert(i); grew = true }
+                    else if Geo.distance(s, a) < 25 { chain = pool[i].reversed() + chain.dropFirst(); used.insert(i); grew = true }
+                }
+            }
+            if Geo.length(chain) > Geo.length(best) { best = chain }
+        }
+        pool = []
+        if let p = near, best.count >= 2, Geo.distance(p, best[best.count - 1]) < Geo.distance(p, best[0]) { best.reverse() }
+        return best
+    }
+}
+
+public extension ProbableRoute {
+    /// "AllTrails 3.8 mi · 961 ft. Ours 3.7 mi · 826 ft."
+    static func compare(_ page: AllTrailsPage, _ t: Trail) -> String {
+        let theirs = [page.miles.map { String(format: "%.1f mi", $0) }, page.gainFeet.map { "\(Int($0.rounded())) ft" }].compactMap { $0 }
+        let ours = String(format: "%.1f mi", t.lengthM / 1609.344) + " · \(Int((t.gainM * 3.28084).rounded())) ft"
+        return (theirs.isEmpty ? "" : "AllTrails \(theirs.joined(separator: " · ")). ") + "Ours \(ours)."
+    }
+
+    /// The card for a close match, a probable route, or a page with no route found: always says which.
+    static func label(_ t: inout Trail, page: AllTrailsPage, from src: Trail?, live: Bool) {
+        t.name = page.name
+        t.source = "alltrails"
+        t.subtitle = "Probable route"
+        let how = src.map { "built from our \($0.name) at AllTrails' distance" } ?? (live ? "built from OpenStreetMap trails with this name" : "")
+        t.matchNote = "Probable route, \(how). Not AllTrails' own line. " + compare(page, t)
+    }
+
+    /// A card with AllTrails' figures and no route yet, at the town the page names. Add route fills it.
+    static func noRouteCard(_ page: AllTrailsPage, at p: LonLat, id: String) -> Trail {
+        let len = page.lengthM ?? 0, gain = page.gainM ?? 0
+        let type: RouteType = page.routeType == "Out & back" ? .outAndBack : .loop
+        var t = Trail(id: id, name: page.name, subtitle: "No route yet", source: "alltrails", parkId: nil, parkName: nil, areas: [],
+                      locality: page.near, start: p, routeKind: "import", lengthM: len, oneWayM: type == .outAndBack ? len / 2 : len,
+                      gainM: gain, lossM: gain, difficulty: TrailStats.difficulty(gainM: gain, lengthM: len, dists: [], eles: []),
+                      minutes: HikingPace.minutes(lengthM: len, gainM: gain), routeType: type, maxEleM: 0, minEleM: 0, startEleM: 0,
+                      coords: [p], display: [], profile: [], bbox: [p.lon, p.lat, p.lon, p.lat], downloadBytes: nil)
+        t.noRoute = true
+        t.matchNote = "No route found for this trail yet. The distance and climb are AllTrails' figures. Add a GPX file to put the route on this card."
+        return t
+    }
+
+    /// A GPX file's line on a card made from an AllTrails page: same card, same name, now with a route.
+    static func attach(_ f: GPXFile, to card: Trail, builder: RouteBuilder? = nil) -> Trail? {
+        guard var t = GPXImport.makeTrail(f, id: card.id, builder: builder) else { return nil }
+        t.name = card.name
+        t.source = "alltrails"
+        t.subtitle = "Route from a GPX file"
+        t.matchNote = "Route from your GPX file (\(f.name)). " + String(format: "%.1f mi · %d ft.", t.lengthM / 1609.344, Int((t.gainM * 3.28084).rounded()))
+        return t
+    }
+}

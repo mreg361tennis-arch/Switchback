@@ -1,0 +1,97 @@
+import XCTest
+@testable import SwitchbackCore
+
+/// Open in Switchback: reading a trail page's figures, matching our trail, and making a probable route.
+/// Pages and trails here are made up.
+final class MatchTests: XCTestCase {
+    let sedona = LonLat(-111.76, 34.87)
+
+    func trail(_ name: String, oneWayM: Double, kind: String = "osm", type: RouteType = .outAndBack, combo: [String]? = nil) -> Trail {
+        let a = sedona, b = Geo.offset(sedona, east: oneWayM, north: 0)
+        let pts = type == .loop ? [a, b, Geo.offset(sedona, east: oneWayM / 2, north: 300), a] : [a, b]
+        let len = type == .outAndBack ? 2 * oneWayM : Geo.length(pts)
+        return Trail(id: name, name: name, subtitle: nil, source: "osm", parkId: nil, parkName: nil, areas: [], locality: nil,
+                     start: a, routeKind: kind, lengthM: len, oneWayM: oneWayM, gainM: 100, lossM: 100, difficulty: .easy,
+                     minutes: 30, routeType: type, maxEleM: 1400, minEleM: 1300, startEleM: 1300, coords: pts, display: [pts],
+                     profile: [ProfilePoint(distance: 0, elevation: 1300), ProfilePoint(distance: oneWayM, elevation: 1400)],
+                     bbox: [0, 0, 0, 0], downloadBytes: nil, combo: combo.map { Combo(parts: $0, stemM: 0, reverseJunctions: nil) })
+    }
+
+    func testReadsLabeledFiguresAndPlace() {
+        let text = "Devil's Bridge Trail\nModerate · 4.6(9,000)\nLength\n1.6 mi\nElevation gain\n350 ft\nRoute type\nOut & back\nNearby: Long Canyon Trail 5.8 mi"
+        let p = AllTrailsPage.read(url: "https://www.alltrails.com/trail/us/arizona/devils-bridge-trail", h1: "Devil's Bridge Trail",
+                                   title: "", description: "Get to know this 1.6-mile out-and-back trail near Sedona, Arizona.", text: text)
+        XCTAssertEqual(p?.name, "Devil's Bridge Trail")
+        XCTAssertEqual(p?.miles, 1.6)
+        XCTAssertEqual(p?.gainFeet, 350)
+        XCTAssertEqual(p?.routeType, "Out & back")
+        XCTAssertEqual(p?.near, "Sedona, Arizona")
+        XCTAssertEqual(p?.region, "arizona")
+    }
+
+    func testTitleWithoutHeadingAndStatsUnderName() {
+        let p = AllTrailsPage.read(url: "https://www.alltrails.com/trail/us/missouri/dogwood-trail", h1: "",
+                                   title: "Dogwood Trail, Missouri - 120 Reviews, Map | AllTrails", description: "",
+                                   text: "Dogwood Trail\n2.0 mi · 279 ft · Est. 1h 2m\nReviews\nA 9.1 mi hike")
+        XCTAssertEqual(p?.name, "Dogwood Trail")
+        XCTAssertEqual(p?.miles, 2.0)
+        XCTAssertEqual(p?.gainFeet, 279)
+    }
+
+    func testNameWords() {
+        XCTAssertEqual(TrailMatcher.tokens("Devil's Bridge Trail"), ["devils", "bridge"])
+        XCTAssertEqual(TrailMatcher.nameScore("Mt. Wilson Trail", "Mount Wilson"), 1)
+    }
+
+    func testPicksSameNameAtDistanceNotAViaRoute() {
+        let page = AllTrailsPage(name: "Wilson Canyon Trail", miles: 3.0, gainFeet: 500, routeType: "Out & back", near: nil, region: nil, url: "x")
+        let plain = trail("Wilson Canyon Trail", oneWayM: 2400)
+        let via = trail("Steamboat Rock via Wilson Canyon", oneWayM: 2400, kind: "via")
+        XCTAssertEqual(TrailMatcher.best(page, among: [via, plain])?.trail.id, plain.id)
+        // too far off in distance: no close match
+        let far = AllTrailsPage(name: "Wilson Canyon Trail", miles: 6.0, gainFeet: nil, routeType: "Out & back", near: nil, region: nil, url: "x")
+        XCTAssertNil(TrailMatcher.best(far, among: [via, plain]))
+    }
+
+    func testLoopOfNamedTrailsIgnoresConnectors() {
+        let page = AllTrailsPage(name: "Dogwood Trail", miles: 2.0, gainFeet: nil, routeType: "Loop", near: nil, region: nil, url: "x")
+        let loop = trail("White Connector 1 to Dogwood Loop", oneWayM: 1000, kind: "combo", type: .loop, combo: ["White Connector 1", "Dogwood Trail"])
+        let other = trail("Dogwood Ridge Trail", oneWayM: 1000, type: .loop)
+        let len = loop.lengthM / 1609.344
+        let p2 = AllTrailsPage(name: page.name, miles: len, gainFeet: nil, routeType: "Loop", near: nil, region: nil, url: "x")
+        XCTAssertEqual(TrailMatcher.best(p2, among: [other, loop])?.trail.id, loop.id)
+    }
+
+    func testProbableRouteTurnsAroundAtThePagesDistance() {
+        let page = AllTrailsPage(name: "Boynton Canyon Trail", miles: 5.0, gainFeet: 450, routeType: "Out & back", near: nil, region: nil, url: "x")
+        let ours = trail("Boynton Canyon Trail", oneWayM: 4900)   // 6.1 mi there and back: too long for a close match
+        XCTAssertNil(TrailMatcher.best(page, among: [ours]))
+        guard let made = ProbableRoute.fromOurTrails(page, among: [ours], id: "at-1") else { return XCTFail() }
+        XCTAssertEqual(made.0.lengthM / 1609.344, 5.0, accuracy: 0.05)
+        XCTAssertEqual(made.0.routeType, .outAndBack)
+        var t = made.0
+        ProbableRoute.label(&t, page: page, from: made.1, live: false)
+        XCTAssertEqual(t.name, "Boynton Canyon Trail")
+        XCTAssertTrue(t.matchNote?.hasPrefix("Probable route") ?? false)
+    }
+
+    func testJoinsWaysThatMeet() {
+        let a = sedona, b = Geo.offset(a, east: 500, north: 0), c = Geo.offset(a, east: 1000, north: 0)
+        let line = ProbableRoute.join([[c, b], [a, b]], near: a)
+        XCTAssertEqual(line.first, a)
+        XCTAssertEqual(Geo.length(line), 1000, accuracy: 5)
+    }
+
+    func testNoRouteCardKeepsFiguresAndTakesAGPX() {
+        let page = AllTrailsPage(name: "Teacup Trail", miles: 4.0, gainFeet: 200, routeType: "Out & back", near: "Sedona, Arizona", region: "arizona", url: "x")
+        let card = ProbableRoute.noRouteCard(page, at: sedona, id: "at-2")
+        XCTAssertEqual(card.noRoute, true)
+        XCTAssertEqual(card.lengthM / 1609.344, 4.0, accuracy: 0.01)
+        let out = [sedona, Geo.offset(sedona, east: 800, north: 0)]
+        let f = GPXFile(name: "Teacup", creator: "x", points: out + out.reversed().dropFirst(), elevations: [1300, 1350, 1300], isRouteOnly: false)
+        let t = ProbableRoute.attach(f, to: card)
+        XCTAssertEqual(t?.id, "at-2")
+        XCTAssertEqual(t?.name, "Teacup Trail")
+        XCTAssertNil(t?.noRoute)
+    }
+}

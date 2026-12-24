@@ -804,3 +804,44 @@ extension DataStore {
         return "import-" + String(h, radix: 36)
     }
 }
+
+// MARK: cards made from an AllTrails page (Open in Switchback)
+
+extension DataStore {
+    /// Adds or replaces a card made from an AllTrails page. Kept with the imports (Saved > Imported from AllTrails).
+    func putCard(_ t: Trail) {
+        imports.removeAll { $0.id == t.id }
+        imports.insert(t, at: 0)
+        savedIds.insert(t.id)
+        saveImports()
+    }
+
+    /// A GPX file's route on a card that came from an AllTrails page. Returns a message when the file can't be used.
+    func attachRoute(_ data: Data, to card: Trail) async -> String? {
+        guard let f = GPXFile.parse(data) else { return "Switchback couldn't find a route in this file." }
+        if f.isRouteOnly && f.points.count < 100 {
+            return "This file has only \(f.points.count) route points, not the walked line. Export it again as a GPX track."
+        }
+        if let a = area(at: f.points[0]) { await openArea(a.id) }
+        guard let t = ProbableRoute.attach(f, to: card, builder: routeBuilder(at: f.points[0])) else {
+            return "Switchback couldn't read a route in this file."
+        }
+        putCard(t)
+        return nil
+    }
+
+    /// Our own trails that can match a page: everything loaded except the cards made from pages.
+    func matchPool(near p: LonLat?, within m: Double = 40_000) -> [Trail] {
+        trailById.values.filter { !$0.isImported && !$0.isCustom && (p.map { c in Geo.distance(c, $0.start) <= m } ?? true) }
+    }
+
+    /// The note shown on one of our trails opened from an AllTrails page ("Matched to AllTrails' ...").
+    func matchNote(_ t: Trail) -> String? {
+        t.matchNote ?? (UserDefaults.standard.dictionary(forKey: "allTrailsMatchNotes") as? [String: String])?[t.id]
+    }
+    func setMatchNote(_ note: String, for id: String) {
+        var d = UserDefaults.standard.dictionary(forKey: "allTrailsMatchNotes") as? [String: String] ?? [:]
+        d[id] = note
+        UserDefaults.standard.set(d, forKey: "allTrailsMatchNotes")
+    }
+}

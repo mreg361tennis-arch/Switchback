@@ -194,7 +194,7 @@ final class AllTrailsBarShots: XCTestCase {
             let tab = app.tabBars.buttons["AllTrails"]
             XCTAssertTrue(tab.waitForExistence(timeout: 30), "no AllTrails tab")
             tab.tap()
-            let export = app.buttons["exportToSwitchback"]
+            let export = app.buttons["openInSwitchback"]
             XCTAssertTrue(export.waitForExistence(timeout: 10), "no export button")
             XCTAssertLessThan(export.frame.height, 50, "export button is \(export.frame.height) pt tall: it wraps")
             print("SHOT \(name): export button \(export.frame)")

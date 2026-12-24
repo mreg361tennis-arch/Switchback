@@ -35,13 +35,16 @@ struct TrailDetailView: View {
                     VStack(alignment: .leading, spacing: 16) {
                         Group {
                             header(trail)
+                            AllTrailsCardNote(trail: self.trail)
                             statRow(trail)
                             description(trail)
                             details(trail)
                         }
                         Group {
-                            mapSection(trail).id("trailMap")
-                            actions(trail)
+                            if trail.noRoute != true {
+                                mapSection(trail).id("trailMap")
+                                actions(trail)
+                            }
                         }
                         Group {
                             RecommendedRow(trail: trail)
@@ -56,7 +59,7 @@ struct TrailDetailView: View {
                             SomethingWrongButton(trail: trail)
                         }
                         Group {
-                            if !trail.isCustom && !trail.isCombo {   // a suggested route gets reviews only if AllTrails has that same hike
+                            if !trail.isCustom && (!trail.isCombo || AllTrailsMatch.isPinned(trail)) {   // a suggested route gets reviews only if AllTrails has that same hike
                                 ReviewsSection(trail: trail, onRated: { ratingTick += 1 })
                             } else { loopReviews(trail) }
                             if trail.isCustom {

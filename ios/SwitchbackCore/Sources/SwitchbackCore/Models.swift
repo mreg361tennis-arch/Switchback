@@ -225,6 +225,10 @@ public struct Trail: Codable, Identifiable, Hashable, Sendable {
     public var sideTo: String? = nil
     /// A suggested route to a peak that ends where the mapped trail stops, below the top: said plainly.
     public var endNote: String? = nil
+    /// A card made from an AllTrails page: how ours compares ("Our route, matched by name and distance...").
+    public var matchNote: String? = nil
+    /// A card made from an AllTrails page with no route found yet: figures only, until a GPX file adds one.
+    public var noRoute: Bool? = nil
     /// "0.3 mi side trail to Soldier Pass Cave"
     public var sideLine: String? {
         sideTo.map { "\(Units.miles(routeType == .outAndBack ? oneWayM : lengthM)) side trail to \($0)" }
@@ -235,7 +239,7 @@ public struct Trail: Codable, Identifiable, Hashable, Sendable {
         case parkId = "park_id", parkName = "park_name", routeKind = "route_kind"
         case lengthM = "length_m", oneWayM = "one_way_m", gainM = "gain_m", lossM = "loss_m"
         case routeType = "route_type", maxEleM = "max_ele_m", minEleM = "min_ele_m", startEleM = "start_ele_m"
-        case downloadBytes = "download_bytes", junctions, aka, city, state, combo, pieces, landmarks, parking, external, scenic, viaTo = "via_to", info, wetCrossing = "wet_crossing", sideTo = "side_to", endNote = "end_note"
+        case downloadBytes = "download_bytes", junctions, aka, city, state, combo, pieces, landmarks, parking, external, scenic, viaTo = "via_to", info, wetCrossing = "wet_crossing", sideTo = "side_to", endNote = "end_note", matchNote = "match_note", noRoute = "no_route"
     }
 
     /// "Good to know" rows in reading order: (label, value).
