@@ -107,6 +107,8 @@ enum GPXOpener {
     static func open(_ data: Data, store: DataStore, app: AppState) async {
         switch await store.importGPX(data) {
         case .opened(let t, _):
+            // imported with an AllTrails trail page open in Switchback: that page brings up this route from now on
+            if let u = AllTrailsBrowser.shared.view.url?.absoluteString, DataStore.pageKey(u) != nil { store.linkExport(u, to: t.id) }
             app.tab = .explore
             app.openTrailId = t.id
         case .routeOnly(let n):

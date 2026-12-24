@@ -782,3 +782,35 @@ extension RouteBuilder {
         return NetPoint(edge: k, along: min(max(pr.along, e.a0), e.a1), point: pr.point)
     }
 }
+
+/// The strict check behind the "Matched" label: AllTrails' name, distance, climb and route type all agree with
+/// our route, and the official line too where the trail has one. Anything else is "not verified".
+public enum MatchCheck {
+    /// What disagrees, in words; empty when everything agrees.
+    public static func differences(_ page: AllTrailsPage, _ t: Trail) -> [String] {
+        var out: [String] = []
+        let words = { (s: String) in Set(TrailMatcher.tokens(s).filter { !$0.allSatisfy(\.isNumber) }) }
+        let sameName = TrailMatcher.nameScore(page.name, trail: t) >= 0.85
+            || ([t.name] + (t.aka ?? [])).contains { words($0) == words(page.name) && !words($0).isEmpty }
+        if !sameName { out.append("name") }
+        if let L = page.lengthM { if abs(t.lengthM - L) / max(L, 1) > 0.10 { out.append("distance") } } else { out.append("distance unknown") }
+        // our climb reads low on steep hikes (Cathedral Rock via Baldwin: 826 against about 960 ft), so down to
+        // 70% of AllTrails' counts as agreeing
+        if let g = page.gainM { if t.gainM < 0.7 * g - 10 || t.gainM > 1.25 * g + 10 { out.append("climb") } } else { out.append("climb unknown") }
+        if !TrailMatcher.sameType(page.routeType, t) { out.append("route type") }
+        return out
+    }
+    public static func verified(_ page: AllTrailsPage, _ t: Trail) -> Bool { differences(page, t).isEmpty }
+
+    /// The note on the card.
+    public static func note(_ page: AllTrailsPage, _ t: Trail, how: String) -> String {
+        let d = differences(page, t)
+        if d.isEmpty {
+            let off = t.official?.source.map { $0 == "nps" ? " and the Park Service's line" : " and the Forest Service's line" } ?? ""
+            return "Matched: AllTrails' \(page.name) agrees with our route on name, distance, climb and route type\(off). "
+                + ProbableRoute.compare(page, t)
+        }
+        return "Not verified: \(how), but the \(d.joined(separator: ", ")) \(d.count == 1 ? "differs" : "differ"). "
+            + ProbableRoute.compare(page, t) + " Use GPX puts AllTrails' exact route on this card."
+    }
+}

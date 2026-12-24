@@ -901,7 +901,46 @@ extension DataStore {
         n.matchNote = "Route from your GPX file (\(f.name)). Back to our route puts ours back."
         overrides[t.id] = n
         saveOverrides()
+        if let page = matchPage(t) { linkExport(page.url, to: t.id) }
         return nil
+    }
+
+    // MARK: her AllTrails exports, remembered (on this phone only)
+
+    /// An AllTrails page address without its query or fragment, so the same page always reads the same.
+    static func pageKey(_ url: String) -> String? {
+        guard var c = URLComponents(string: url), c.host?.hasSuffix("alltrails.com") == true, c.path.contains("/trail/") else { return nil }
+        c.query = nil; c.fragment = nil
+        return c.string.map { $0.hasSuffix("/") ? String($0.dropLast()) : $0 }
+    }
+    private var exportLinks: [String: String] {
+        get { UserDefaults.standard.dictionary(forKey: "allTrailsExportLinks") as? [String: String] ?? [:] }
+        set { UserDefaults.standard.set(newValue, forKey: "allTrailsExportLinks"); objectWillChange.send() }
+    }
+    /// Links her imported route (or a card she put her GPX on) to an AllTrails page: opening that page later
+    /// brings up this route. One route per page; a new import for the page replaces the old link.
+    func linkExport(_ url: String, to trailId: String) {
+        guard let k = Self.pageKey(url) else { return }
+        var d = exportLinks
+        d[k] = trailId
+        exportLinks = d
+    }
+    func exportRoute(for url: String) -> Trail? {
+        guard let k = Self.pageKey(url), let id = exportLinks[k] else { return nil }
+        return trail(id)
+    }
+    func linkedPage(of t: Trail) -> String? { exportLinks.first { $0.value == t.id }?.key }
+    func unlinkExport(_ t: Trail) { exportLinks = exportLinks.filter { $0.value != t.id } }
+    /// Her imports that fit a page by name and distance (for imports made before linking existed, or shared
+    /// files with no page known).
+    func importsFitting(_ page: AllTrailsPage, near p: LonLat?) -> [Trail] {
+        imports.filter { t in
+            guard t.noRoute != true, t.coords.count > 1 else { return false }
+            if let p, Geo.distance(p, t.start) > 60_000 { return false }
+            let named = TrailMatcher.nameScore(page.name, t.name) >= 0.85 || TrailMatcher.contained(page.name, t.name)
+            let lenOK = page.lengthM.map { abs(t.lengthM - $0) / max($0, 1) <= 0.1 } ?? true
+            return named && lenOK
+        }
     }
 
     /// Her name for a trail.

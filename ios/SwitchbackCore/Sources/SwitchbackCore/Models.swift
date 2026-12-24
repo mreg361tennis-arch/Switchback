@@ -235,6 +235,8 @@ public struct Trail: Codable, Identifiable, Hashable, Sendable {
     public var matchNote: String? = nil
     /// A card made from an AllTrails page with no route found yet: figures only, until a GPX file adds one.
     public var noRoute: Bool? = nil
+    /// The Forest Service or Park Service line this trail was checked against when the data was built.
+    public var official: OfficialLine? = nil
     /// "0.3 mi side trail to Soldier Pass Cave"
     public var sideLine: String? {
         sideTo.map { "\(Units.miles(routeType == .outAndBack ? oneWayM : lengthM)) side trail to \($0)" }
@@ -245,7 +247,7 @@ public struct Trail: Codable, Identifiable, Hashable, Sendable {
         case parkId = "park_id", parkName = "park_name", routeKind = "route_kind"
         case lengthM = "length_m", oneWayM = "one_way_m", gainM = "gain_m", lossM = "loss_m"
         case routeType = "route_type", maxEleM = "max_ele_m", minEleM = "min_ele_m", startEleM = "start_ele_m"
-        case downloadBytes = "download_bytes", junctions, aka, city, state, combo, pieces, landmarks, parking, external, scenic, viaTo = "via_to", info, wetCrossing = "wet_crossing", sideTo = "side_to", endNote = "end_note", matchNote = "match_note", noRoute = "no_route"
+        case downloadBytes = "download_bytes", junctions, aka, city, state, combo, pieces, landmarks, parking, external, scenic, viaTo = "via_to", info, wetCrossing = "wet_crossing", sideTo = "side_to", endNote = "end_note", matchNote = "match_note", noRoute = "no_route", official
     }
 
     /// "Good to know" rows in reading order: (label, value).
@@ -388,4 +390,12 @@ public struct RegionBundle: Codable, Sendable {
         for i in b.trails.indices { b.trails[i].minutes = HikingPace.minutes(lengthM: b.trails[i].lengthM, gainM: b.trails[i].gainM) }
         return b
     }
+}
+
+/// The official line a trail was checked against in the data build (our line covers at least 70% of it).
+public struct OfficialLine: Codable, Hashable, Sendable {
+    public var source: String?
+    public var trailNo: String?
+    enum CodingKeys: String, CodingKey { case source = "official_source", trailNo = "trail_no" }
+    public init(source: String?, trailNo: String? = nil) { self.source = source; self.trailNo = trailNo }
 }

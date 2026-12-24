@@ -45,6 +45,12 @@ extension AllTrailsBrowser {
         }
         let (page, h0) = read
         var hints = h0
+        // her own export of this hike, imported before: that's AllTrails' route itself
+        if let mine = store.exportRoute(for: page.url) {
+            store.setMatchNote("Your route from AllTrails' GPX export of \(page.name).", for: mine.id)
+            show(mine.id, app: app)
+            return
+        }
         // where the trail is: the town the page names, else our trail of that name nearest the map she last used
         var place = await Self.geocode(page.near)
         if let p = place, let a = store.area(at: p) { await store.openArea(a.id) }
@@ -66,13 +72,26 @@ extension AllTrailsBrowser {
             for a in ids { await store.openArea(a) }
         }
         let pool = store.matchPool(near: place)
+        // an import of hers that fits by name and distance (imported before, or shared with no page known):
+        // one fits, it's linked and opened; several, she picks once
+        let mine = store.importsFitting(page, near: place)
+        if mine.count == 1 {
+            store.linkExport(page.url, to: mine[0].id)
+            store.setMatchNote("Your route from a GPX file, linked to AllTrails' \(page.name) by name and distance. Unlink it on its page.", for: mine[0].id)
+            show(mine[0].id, app: app)
+            return
+        }
+        if mine.count > 1 {
+            choicePage = page; choices = Array(mine.prefix(3))
+            return
+        }
 
         lastPlace = place
         // checkpoints: public map points (trailheads, springs, summits, caves) the page names, near the hike
         if let p = place { hints.places = store.places.filter { Geo.distance($0.coord, p) <= 25_000 } }
         switch TrailMatcher.decide(page, among: pool, hints: hints) {
         case .sure(let t):
-            store.setMatchNote("Our route, matched to AllTrails' \(page.name) by name and distance. " + ProbableRoute.compare(page, t), for: t.id)
+            store.setMatchNote(MatchCheck.note(page, t, how: "our route has AllTrails' name and about its distance"), for: t.id)
             store.setMatchPage(page, for: t.id)
             if let u = URL(string: page.url) { AllTrailsMatch.pin(u, for: t) }
             show(t.id, app: app)
@@ -94,6 +113,7 @@ extension AllTrailsBrowser {
     func pick(_ t: Trail, store: DataStore, app: AppState) {
         guard let page = choicePage else { return }
         choices = []; choicePage = nil
+        if t.isImported { store.linkExport(page.url, to: t.id) }   // her own route: remembered for this page
         store.setMatchNote("You picked this as AllTrails' \(page.name). " + ProbableRoute.compare(page, t), for: t.id)
         store.setMatchPage(page, for: t.id)
         if let u = URL(string: page.url) { AllTrailsMatch.pin(u, for: t) }
@@ -258,12 +278,16 @@ struct AllTrailsCardNote: View {
     @State private var working = false
 
     private var icon: String {
-        trail.noRoute == true ? "exclamationmark.circle" : trail.isImported ? "questionmark.circle" : "checkmark.circle"
+        let note = store.matchNote(trail) ?? ""
+        if trail.noRoute == true { return "exclamationmark.circle" }
+        // the tick only for a strict match, or her own GPX route
+        return note.hasPrefix("Matched") || note.hasPrefix("Your route") ? "checkmark.circle" : "questionmark.circle"
     }
     /// "Our route · AllTrails says 2.3 mi, 314 ft"
     private func shortLine(_ note: String) -> String {
         let kind = trail.noRoute == true ? "No route yet" : trail.subtitle == "Probable route" ? "Probable route"
-            : note.hasPrefix("You picked") ? "Your pick" : note.contains("not its distance") ? "Our route, other length" : "Our route"
+            : note.hasPrefix("Matched") ? "Matched" : note.hasPrefix("Your route") ? "Your GPX route"
+            : note.hasPrefix("You picked") ? "Your pick, not verified" : "Our route, not verified"
         guard let p = store.matchPage(trail), !p.figuresLine.isEmpty else { return kind }
         let f = [p.miles.map { String(format: "%.1f mi", $0) }, p.gainFeet.map { "\(Int($0.rounded())) ft" }].compactMap { $0 }
         return kind + " · AllTrails says " + f.joined(separator: ", ")

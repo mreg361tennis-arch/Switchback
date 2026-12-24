@@ -49,6 +49,18 @@ struct GPXActions: View {
             }
             .buttonStyle(.bordered)
             .lineLimit(1)
+            if store.linkedPage(of: trail) != nil {
+                // her GPX route opens whenever this hike's AllTrails page is opened in Switchback
+                HStack(spacing: 6) {
+                    Image(systemName: "link").font(.caption)
+                    Text("Opens from this hike's AllTrails page").font(.caption)
+                    Spacer()
+                    Button("Unlink") { store.unlinkExport(trail); done = "Unlinked. The AllTrails page will be matched again." }
+                        .font(.caption.weight(.semibold))
+                        .accessibilityIdentifier("unlinkExportButton")
+                }
+                .foregroundStyle(.secondary)
+            }
             if let m = problem ?? done {
                 Text(m).font(.caption).foregroundStyle(problem != nil ? Color.red : Color.secondary)
             }

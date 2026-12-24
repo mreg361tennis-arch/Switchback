@@ -159,4 +159,22 @@ final class MatchFixTests: XCTestCase {
                                                          places: places, trails: [long], builder: b, id: "at-9"))
         XCTAssertEqual(r.trail.lengthM, 4000, accuracy: 40)
     }
+
+    func testStrictMatchedLabel() {
+        var t = trail("Devil's Bridge Trail", oneWayM: 1290)   // 2,580 m round trip = 1.6 mi
+        t.gainM = 100
+        var p = AllTrailsPage(name: "Devil's Bridge Trail", miles: 1.6, gainFeet: 371, routeType: "Out & back", near: nil, region: nil, url: "x")
+        XCTAssertTrue(MatchCheck.verified(p, t), "\(MatchCheck.differences(p, t))")   // 100 m = 328 ft, within our low climb readings
+        XCTAssertTrue(MatchCheck.note(p, t, how: "x").hasPrefix("Matched"))
+        p.miles = 2.0
+        XCTAssertEqual(MatchCheck.differences(p, t), ["distance"])
+        XCTAssertTrue(MatchCheck.note(p, t, how: "our route has its name").hasPrefix("Not verified"))
+        p.miles = 1.6; p.gainFeet = 700
+        XCTAssertEqual(MatchCheck.differences(p, t), ["climb"])
+        p.gainFeet = 371; p.routeType = "Loop"
+        XCTAssertEqual(MatchCheck.differences(p, t), ["route type"])
+        let numbered = trail("Pima Canyon Trail #62", oneWayM: 3000)
+        let q = AllTrailsPage(name: "Pima Canyon Trail", miles: 3.73, gainFeet: 328, routeType: "Out & back", near: nil, region: nil, url: "x")
+        XCTAssertTrue(MatchCheck.verified(q, numbered), "a trail number alone isn't a name difference")
+    }
 }
