@@ -6,6 +6,9 @@ on:
       tests:
         description: "UI test classes, space separated"
         default: "AllTrailsBarShots"
+      runner:
+        description: "macos-26 or macos-15"
+        default: "macos-15"
   push:
     branches: [next]
     paths: [".github/workflows/shots.yml", "ios/Switchback/AllTrailsView.swift"]
@@ -15,7 +18,7 @@ permissions:
 
 jobs:
   shots:
-    runs-on: macos-26
+    runs-on: ${{ github.event.inputs.runner || 'macos-15' }}
     timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
