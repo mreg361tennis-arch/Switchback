@@ -144,6 +144,7 @@ final class MatchTests: XCTestCase {
         }
         let page = AllTrailsPage(name: "Soldier Pass Trail", miles: 4.0, gainFeet: nil, routeType: "Out & back", near: nil, region: nil, url: "x")
         var a = trail("Soldier Pass Trail", oneWayM: 3200); a.id = "a"
+        a.start = Geo.offset(sedona, east: 0, north: -400); a.coords = [a.start, Geo.offset(a.start, east: 3200, north: 0)]
         var b = north(trail("Soldier Pass Trail", oneWayM: 3250), 3250); b.id = "b"
         let places = [Place(name: "Jordan Trailhead", kind: "trailhead", coord: Geo.offset(sedona, east: 0, north: 200)),
                       Place(name: "Red Tank Spring", kind: "spring", coord: Geo.offset(sedona, east: 20, north: 1500)),
