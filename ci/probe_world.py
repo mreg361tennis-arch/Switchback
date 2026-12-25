@@ -13,6 +13,50 @@ def get(url, data=None, timeout=90):
     return body, time.time() - t
 
 
+if "npspoi" in sys.argv[1:]:
+    # NPS points of interest, two services; Grand Canyon and Chiricahua by map area only
+    BASE = "https://mapservices.nps.gov/arcgis/rest/services/NationalDatasets/"
+    SVC = {"geo": BASE + "NPS_Public_POIs_Geographic/FeatureServer/0", "pois": BASE + "NPS_Public_POIs/FeatureServer/0"}
+    AREAS = {"GRCA": "-112.35,35.95,-111.85,36.3", "CHIR": "-109.45,31.8,-109.2,32.05"}
+    def tryget(url, tries=5):
+        for i in range(tries):
+            try:
+                b, t = get(url, timeout=120)
+                return b, t
+            except Exception as e:
+                print(f"   try {i+1} FAILED {str(e)[:160]} <- {url[:140]}")
+                time.sleep(20)
+        return None, 0
+    for key in ("NPS Public POIs", "NPS_Public_POIs_Geographic"):
+        b, _ = tryget("https://www.arcgis.com/sharing/rest/search?" + urllib.parse.urlencode({"q": f'"{key}" owner:NPS*', "num": "8", "f": "json"}), 2)
+        for r in (json.loads(b).get("results", []) if b else []):
+            print("ITEM|" + json.dumps({k: r.get(k) for k in ("id", "title", "owner", "type", "url", "licenseInfo", "accessInformation", "snippet", "modified")}))
+    for name, u in SVC.items():
+        print(f"== {name} {u}")
+        for root in (u.rsplit("/", 1)[0] + "?f=json", u + "?f=json"):
+            b, t = tryget(root)
+            if not b: print("   UNREACHABLE", root); continue
+            d = json.loads(b)
+            print(f"META|{name}|{root[-30:]}|{t:.1f}s|" + json.dumps({k: d.get(k) for k in ("name", "serviceDescription", "description", "copyrightText", "maxRecordCount", "capabilities", "supportedQueryFormats", "error")}))
+            if "fields" in d: print(f"FIELDS|{name}|" + ",".join(f["name"] for f in d["fields"]))
+        for area, bb in AREAS.items():
+            common = {"where": "1=1", "geometry": bb, "geometryType": "esriGeometryEnvelope", "inSR": "4326", "spatialRel": "esriSpatialRelIntersects"}
+            b, _ = tryget(u + "/query?" + urllib.parse.urlencode({**common, "returnCountOnly": "true", "f": "json"}))
+            print(f"COUNT|{name}|{area}|" + (b.decode()[:200] if b else "FAILED"))
+            b, t = tryget(u + "/query?" + urllib.parse.urlencode({**common, "outFields": "*", "outSR": "4326", "resultRecordCount": "2000", "f": "geojson"}))
+            if not b: print(f"GEOJSON|{name}|{area}|FAILED"); continue
+            try:
+                g = json.loads(b)
+            except Exception as e:
+                print(f"GEOJSON|{name}|{area}|not json {b[:200]!r}"); continue
+            fs = g.get("features") or []
+            print(f"GEOJSON|{name}|{area}|{t:.1f}s|type={g.get('type')}|{len(fs)} features|exceeded={g.get('exceededTransferLimit') or g.get('properties')}")
+            for f in fs:
+                c = (f.get("geometry") or {}).get("coordinates")
+                print(f"POI|{name}|{area}|" + json.dumps({"c": c, "p": f.get("properties")}, separators=(",", ":")))
+            time.sleep(1)
+    sys.exit(0)
+
 if "ntd" in sys.argv[1:]:
     u = "https://carto.nationalmap.gov/arcgis/rest/services/transportation/MapServer/37"
     d = json.loads(get(u + "?f=json")[0])
