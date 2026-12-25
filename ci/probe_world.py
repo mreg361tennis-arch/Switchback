@@ -81,14 +81,15 @@ if "npspoi" in sys.argv[1:]:
     BASE = "https://mapservices.nps.gov/arcgis/rest/services/NationalDatasets/"
     SVC = {"geo": BASE + "NPS_Public_POIs_Geographic/FeatureServer/0", "pois": BASE + "NPS_Public_POIs/FeatureServer/0"}
     AREAS = {"GRCA": "-112.35,35.95,-111.85,36.3", "CHIR": "-109.45,31.8,-109.2,32.05"}
-    def tryget(url, tries=5):
+    sys.stdout.reconfigure(line_buffering=True)
+    def tryget(url, tries=2):
         for i in range(tries):
             try:
-                b, t = get(url, timeout=120)
+                b, t = get(url, timeout=40)
                 return b, t
             except Exception as e:
                 print(f"   try {i+1} FAILED {str(e)[:160]} <- {url[:140]}")
-                time.sleep(20)
+                time.sleep(5)
         return None, 0
     for key in ("NPS Public POIs", "NPS_Public_POIs_Geographic"):
         b, _ = tryget("https://www.arcgis.com/sharing/rest/search?" + urllib.parse.urlencode({"q": f'"{key}" owner:NPS*', "num": "8", "f": "json"}), 2)
