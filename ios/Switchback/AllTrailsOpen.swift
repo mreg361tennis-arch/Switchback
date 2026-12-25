@@ -153,11 +153,14 @@ extension AllTrailsBrowser {
             let land = store.landAreas
             let plain = store.routeBuilder(at: p)
             let built = await Task.detached(priority: .userInitiated) {
-                HikeBuilder.build(page, at: p, places: ps, builder: b, land: land, id: id).map { r in
+                let cut = HikeBuilder.build(page, at: p, places: ps, builder: b, land: land, id: id).map { r in
                     var r = r
                     if let pl = plain, let pcs = r.trail.pieces { r.trail.pieces = pl.renumber(pcs) }   // the data's own edge numbers
                     return r
                 }
+                // and on the data's own network, so no hike that fit before is lost
+                guard let pl = plain, pl !== b else { return cut }
+                return HikeBuilder.merge(cut, HikeBuilder.build(page, at: p, places: ps, builder: pl, land: land, id: id))
             }.value
             let fits = built.filter(\.fits)
             if fits.count == 1 { card = fits[0].trail }

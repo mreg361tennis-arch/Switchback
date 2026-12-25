@@ -263,3 +263,15 @@ extension HikeBuilderTests {
         XCTAssertTrue(NearestParking.walkLine(pk!, to: "Summit Trailhead").contains("Not counted in the hike"))
     }
 }
+
+extension HikeBuilderTests {
+    func testTheSameHikeFromBothNetworksComesOnceFittingCopyKept() {
+        let pg = page("Eagle Point via Middle Trail", 3000, "Out & back")
+        let a = HikeBuilder.build(pg, at: P(0, 0), places: places, builder: builder(cutAt: places), id: "b")
+        let b = HikeBuilder.build(pg, at: P(0, 0), places: places, builder: builder(), id: "b")
+        let m = HikeBuilder.merge(a, b)
+        XCTAssertEqual(m.filter(\.fits).count, 1)
+        var unfit = a; for i in unfit.indices { unfit[i].fits = false }
+        XCTAssertEqual(HikeBuilder.merge(unfit, b).filter(\.fits).count, 1)
+    }
+}

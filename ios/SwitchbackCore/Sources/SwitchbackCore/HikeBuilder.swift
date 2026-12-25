@@ -65,7 +65,9 @@ public enum HikeBuilder {
         let w = TrailMatcher.tokens(name).filter { !$0.allSatisfy(\.isNumber) }
         guard !w.isEmpty else { return nil }
         // a number in the name has to be the page's too: "3 Mile Resthouse" is not "1.5 Mile Resthouse"
-        guard pageWords(name).intersection(Set(numberWords.values).union(["half"])).isSubset(of: page) else { return nil }
+        // (a trail number, "#8" or "No. 8", isn't such a number)
+        let bare = name.replacingOccurrences(of: #"#\s*\d+|\b[Nn]o\.?\s*\d+"#, with: "", options: .regularExpression)
+        guard pageWords(bare).intersection(Set(numberWords.values).union(["half"])).isSubset(of: page) else { return nil }
         let joined = w.joined()
         if page.contains(joined), joined.count >= 5 { return [joined] }
         let ws = Set(w), hit = TrailMatcher.common(ws, page)
@@ -89,6 +91,20 @@ public enum HikeBuilder {
             if pair.contains(where: got.contains) { n += 1; prev = true }
         }
         return n
+    }
+
+    /// Hikes built on two networks (the data's own, and one cut at named places) as one list: the same hike
+    /// (start within 100 m, length within 3%) once, the fitting copy kept.
+    public static func merge(_ a: [Built], _ b: [Built]) -> [Built] {
+        var out = a
+        for o in b {
+            let same = out.indices.filter { i in Geo.distance(out[i].trail.start, o.trail.start) <= 100
+                && abs(out[i].trail.lengthM - o.trail.lengthM) <= 0.03 * out[i].trail.lengthM }
+            if !same.isEmpty, !o.fits || same.contains(where: { out[$0].fits }) { continue }
+            for i in same.reversed() { out.remove(at: i) }
+            out.append(o)
+        }
+        return out.sorted { $0.score > $1.score }
     }
 
     public static func build(_ page: AllTrailsPage, at here: LonLat, places: [Place], builder b: RouteBuilder,
@@ -329,7 +345,10 @@ public enum HikeBuilder {
             }
             guard var t = b.makeTrail(pieces, name: page.name, id: id, outAndBack: c.turn != nil) else { continue }
             let le = abs(t.lengthM - L) / L
-            let climbOK = G <= 0 || (t.gainM >= 0.7 * G - 10 && t.gainM <= 1.25 * G + 10)
+            let climbs = { (g: Double) in G <= 0 || (g >= 0.7 * G - 10 && g <= 1.25 * G + 10) }
+            var climbOK = climbs(t.gainM)
+            // a loop can be walked either way: the page's climb may be the other direction's
+            if !climbOK, c.turn == nil, !c.oneWay, climbs(t.lossM) { t = t.reversed(); climbOK = true }
             let score = cov + 0.4 * share - 2 * le - (climbOK ? 0 : 0.35) + (place != nil ? 0.3 : 0)
             // the whole name on the route and the place it names reached: more room for distance (15%) and for
             // stretches the name doesn't give (half named); the card still says not verified and shows both distances
