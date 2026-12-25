@@ -160,7 +160,20 @@ public enum HikeBuilder {
         starts = Array(starts.prefix(30))
 
         struct Cand { var start: String; var edges: [(k: Int, fwd: Bool)]; var turn: Int?; var cheap: Double; var oneWay = false }
-        let ends = Set(starts.map(\.node))
+        // where a one-way hike can end: any trailhead with a road or car park, or a named trail's car park
+        var ends = Set(starts.map(\.node))
+        if oneWay {
+            for p in places where p.kind == "trailhead" && p.drivable != false && Geo.distance(p.coord, here) <= area {
+                guard let sp = b.snap(p.coord, within: 150) else { continue }
+                let e = net.edges[sp.edge]
+                ends.insert(abs(sp.along - e.a0) <= abs(sp.along - e.a1) ? e.n0 : e.n1)
+            }
+            for lid in named.keys {
+                guard let pk = b.trailInfo[lid]?.parking, let sp = b.snap(pk.coord, within: 300) else { continue }
+                let e = net.edges[sp.edge]
+                ends.insert(abs(sp.along - e.a0) <= abs(sp.along - e.a1) ? e.n0 : e.n1)
+            }
+        }
         var cands: [Cand] = []
         func stats(_ es: [(k: Int, fwd: Bool)]) -> (len: Double, namedM: Double, lead: Double, trail: Double, words: Set<String>, nodes: [Int]) {
             var len = 0.0, nm = 0.0, lead = 0.0, trail = 0.0, seenNamed = false
