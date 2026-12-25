@@ -58,6 +58,11 @@ class OsmData:
     fords: List[Coord] = field(default_factory=list)
     # named creeks and rivers, for "Along Oak Creek"
     streams: List[Tuple[str, List[Coord]]] = field(default_factory=list)
+    # each hiking route relation as its own record, its ways in member order (nested routes flattened):
+    # {id, name, ref, aka, from, to, via, roundtrip, network, osmc, lines}
+    route_relations: List[dict] = field(default_factory=list)
+    # other names of a trail's ways (alt_name, loc_name, old_name, official_name, ref), by the way's name
+    way_aka: Dict[str, set] = field(default_factory=lambda: defaultdict(set))
 
 
 WATER_KINDS = {"pond", "pool", "lake", "reservoir", "basin", "lagoon", "stream_pool", "rock_pool", "tinaja"}
@@ -165,26 +170,78 @@ def _seg_m(a, b) -> float:
     return math.hypot((b[0] - a[0]) * k, (b[1] - a[1]) * 110_540)
 
 
+ROUTE_KINDS = ("hiking", "foot")
+OTHER_NAME_KEYS = ("alt_name", "loc_name", "old_name", "official_name", "short_name")
+
+
+def other_names(t) -> List[str]:
+    """alt_name and the like, split on ';'."""
+    out = []
+    for k in OTHER_NAME_KEYS:
+        for v in (t.get(k) or "").split(";"):
+            v = v.strip()
+            if len(v) >= 3 and v not in out:
+                out.append(v)
+    return out
+
+
 class _Relations(osmium.SimpleHandler):
-    """Pass 1: hiking route relations -> member way ids."""
+    """Pass 1: hiking route relations (and the superroutes holding them), kept whole."""
 
     def __init__(self):
         super().__init__()
-        self.way_routes: Dict[int, List[str]] = defaultdict(list)
+        self.rels: Dict[int, dict] = {}
 
     def relation(self, r):
         t = r.tags
-        if t.get("type") == "route" and t.get("route") in ("hiking", "foot") and t.get("name"):
-            name = t.get("name")
-            for m in r.members:
-                if m.type == "w":
-                    self.way_routes[m.ref].append(name)
+        kind = t.get("type")
+        if kind not in ("route", "superroute", "route_master"):
+            return
+        if t.get("route") not in ROUTE_KINDS and t.get("route_master") not in ROUTE_KINDS:
+            return
+        self.rels[r.id] = {
+            "id": r.id, "type": kind, "name": t.get("name") or "", "ref": t.get("ref") or "",
+            "aka": other_names(t), "from": t.get("from") or "", "to": t.get("to") or "", "via": t.get("via") or "",
+            "roundtrip": t.get("roundtrip") or "", "network": t.get("network") or "", "osmc": t.get("osmc:symbol") or "",
+            "members": [(m.type, m.ref, m.role or "") for m in r.members],
+        }
+
+    def flatten(self) -> Dict[int, List[int]]:
+        """Each named route's ways in member order, nested routes opened in place (a loop stops recursion)."""
+        out: Dict[int, List[int]] = {}
+
+        def ways(rid, seen):
+            res = []
+            for typ, ref, role in self.rels[rid]["members"]:
+                if typ == "w" and role not in ("alternative", "excursion", "approach", "connection", "platform"):
+                    res.append(ref)
+                elif typ == "r" and ref in self.rels and ref not in seen \
+                        and (self.rels[rid]["type"] != "route" or self.rels[ref]["type"] == "route"):
+                    # a stage can't hold the whole superroute it belongs to
+                    res += ways(ref, seen | {ref})
+            return res
+        for rid in self.rels:
+            out[rid] = ways(rid, {rid})
+        return out
+
+    @property
+    def way_routes(self) -> Dict[int, List[str]]:
+        wr: Dict[int, List[str]] = defaultdict(list)
+        for rid, ws in self.flatten().items():
+            name = self.rels[rid]["name"]
+            if name and self.rels[rid]["type"] == "route":
+                for w in ws:
+                    wr[w].append(name)
+        return wr
 
 
 class _Main(osmium.SimpleHandler):
-    def __init__(self, way_routes):
+    def __init__(self, way_routes, wanted=None):
         super().__init__()
         self.way_routes = way_routes
+        self.wanted = wanted or set()          # ways some route relation holds: keep their lines
+        self.way_lines: Dict[int, List[Coord]] = {}
+        self.way_names: Dict[int, str] = {}
         self.data = OsmData()
         self.wkb = osmium.geom.WKBFactory()
 
@@ -228,6 +285,10 @@ class _Main(osmium.SimpleHandler):
         if len(coords) < 2:
             return
         routes = self.way_routes.get(w.id, [])
+        if w.id in self.wanted:
+            self.way_lines[w.id] = coords
+            if t.get("name"):
+                self.way_names[w.id] = t.get("name")
         if t.get("highway") in ROADS_FOR_SCENERY:
             self.data.streets.append(coords[::2] + ([coords[-1]] if len(coords) % 2 == 0 else []))
         if t.get("waterway") in ("river", "stream") and t.get("name") and t.get("intermittent") != "yes":
@@ -277,8 +338,11 @@ class _Main(osmium.SimpleHandler):
                 # a stretch two trails share is often named for both ("Dogwood Trail / White Connector 1"):
                 # it belongs to each, so neither trail comes out in pieces
                 parts = [p for p in re.split(r"\s*(?:\s/\s|;)\s*", name) if len(p) >= 3]
+                ref = (t.get("ref") or "").strip()
+                alts = other_names(t) + ([f"{name} {ref}"] if ref and ref.lower() not in name.lower() else [])
                 for n in (parts if len(parts) > 1 else [name]):
                     self.data.named_ways[n].append(coords)
+                    self.data.way_aka[n].update(alts)
                     info = {k: t[k] for k in ("surface", "dog", "wheelchair", "fee") if t.get(k)}
                     self.data.way_info[n].append((info, sum(_seg_m(a, b) for a, b in zip(coords, coords[1:]))))
             for rn in routes:
@@ -335,6 +399,31 @@ class _Main(osmium.SimpleHandler):
 def read_osm(path: str) -> OsmData:
     rel = _Relations()
     rel.apply_file(path)
-    main = _Main(rel.way_routes)
+    flat = rel.flatten()
+    main = _Main(rel.way_routes, {w for ws in flat.values() for w in ws})
     main.apply_file(path, locations=True, idx="flex_mem")
+    main.data.route_relations = relation_records(rel.rels, flat, main.way_lines, main.way_names)
     return main.data
+
+
+def relation_records(rels: Dict[int, dict], flat: Dict[int, List[int]], lines: Dict[int, List[Coord]],
+                     way_names: Optional[Dict[int, str]] = None) -> List[dict]:
+    """Named or numbered hiking routes with their ways' lines; a superroute keeps its own name over its stages."""
+    out = []
+    for rid, r in rels.items():
+        if not (r["name"] or r["ref"]) or r["type"] == "route_master":
+            continue
+        ls = [lines[w] for w in flat.get(rid, []) if w in lines]
+        if not ls:
+            continue
+        rec = {k: r[k] for k in ("id", "name", "ref", "aka", "from", "to", "via", "roundtrip", "network", "osmc")}
+        rec["superroute"] = r["type"] == "superroute"
+        rec["lines"] = ls
+        names = []
+        for w in flat.get(rid, []):
+            n = (way_names or {}).get(w)
+            if n and n not in names:
+                names.append(n)
+        rec["members"] = names
+        out.append(rec)
+    return out

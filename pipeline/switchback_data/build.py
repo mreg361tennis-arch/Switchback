@@ -455,6 +455,12 @@ def main(argv=None):
         return "".join(w)
     # campgrounds, mesas and named localities ("Havasupai Gardens", "Horseshoe Mesa") too: hikes turn around there
     extra_places = list(getattr(od, "named_areas", [])) + [(c, n, "locality") for c, n, k in od.places if k == "locality"]
+    # hiking route relations as their own records, their from and to as places
+    from . import relations
+    route_recs = relations.records(getattr(od, "route_relations", []), inside)
+    extra_places += relations.end_places(route_recs)
+    log(f"route relations: {len(route_recs)} kept, {sum(1 for r in route_recs if 'line' in r)} with a line; "
+        f"trail names from ways' other names: {relations.add_way_names(trails, getattr(od, 'way_aka', {}))}")
     # and USGS names (public domain) within 500 m of one of our trails, for what OpenStreetMap doesn't name
     from . import gnis
     gn = [g for g in gnis.load(region.get("state", "")) if inside((g[2], g[3]))]
@@ -548,6 +554,7 @@ def main(argv=None):
         "places": places_out,
         "aliases": aliases,
         "network": network_out,
+        "routes": route_recs,
         "tiles": tile_meta,
     }
     raw = json.dumps(bundle, separators=(",", ":")).encode()

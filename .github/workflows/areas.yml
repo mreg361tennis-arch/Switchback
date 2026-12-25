@@ -9,6 +9,9 @@ on:
       only:
         description: "Build only squares whose id contains this (blank: all)"
         default: ""
+      publish:
+        description: "yes = put the squares in the live release; no = keep them as run artifacts only (a test build)"
+        default: "yes"
   schedule:
     - cron: "47 9 * * 1"   # Mondays, after the Sedona data run
   push:
@@ -100,7 +103,12 @@ jobs:
           R="${{ matrix.cell }}"; ID=$(basename "$R" .json)
           python -m switchback_data.build --region "$R" --out ../site --cache .cache --skip-tiles
           python -m switchback_data.area_publish pack ../site "$ID" "$BASE" ../out
+      - name: Keep it with the run (test build)
+        if: github.event.inputs.publish == 'no'
+        uses: actions/upload-artifact@v4
+        with: {name: "square-${{ strategy.job-index }}", path: out, retention-days: 5}
       - name: Put it in the release
+        if: github.event.inputs.publish != 'no'
         run: |
           gh release view "$RELEASE" >/dev/null 2>&1 || gh release create "$RELEASE" --target main --title "Trail data by area" \
             --notes "Trail data for Switchback, one file per square, built from OpenStreetMap (ODbL), NPS and USDA Forest Service data. The app loads the squares it needs." || true
@@ -108,7 +116,7 @@ jobs:
 
   index:
     needs: build
-    if: always()
+    if: always() && github.event.inputs.publish != 'no'
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ github.token }}
