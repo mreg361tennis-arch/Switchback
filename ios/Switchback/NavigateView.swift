@@ -338,6 +338,7 @@ struct NavigateView: View {
     private func unverifiedBadge(_ text: String) -> some View {
         Label(text, systemImage: "questionmark.circle")
             .font(.caption.weight(.semibold)).foregroundStyle(.white)
+            .fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, 10).padding(.vertical, 6)
             .background(Color.orange, in: Capsule())
             .accessibilityIdentifier("unverifiedRoute")
@@ -351,6 +352,7 @@ struct NavigateView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(hike.engine?.wrongTrail.map { "Wrong turn: you're on \($0)" } ?? "Off trail").font(.headline)
                     Text(backLine).font(.subheadline)
+                        .fixedSize(horizontal: false, vertical: true)   // the whole way back, never cut short
                         .accessibilityIdentifier("rerouteBack")
                     TimelineView(.periodic(from: .now, by: 10)) { _ in
                         if let note = signalNote { Text(note).font(.caption.weight(.semibold)) }
@@ -370,7 +372,7 @@ struct NavigateView: View {
                 HStack(spacing: 10) {
                     VStack(alignment: .leading, spacing: 1) {
                         Text("New way to the finish: \(Units.miles(n.meters)), \(Units.feet(n.gainM)) climb").font(.subheadline.weight(.semibold))
-                        Text(newWayDetail(n)).font(.caption)
+                        Text(newWayDetail(n)).font(.caption).fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer(minLength: 4)
                     Button { hike.takeNewWay() } label: {
