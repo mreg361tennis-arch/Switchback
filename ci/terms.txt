@@ -1,0 +1,38 @@
+ID|5a08280a853b41b69115a3fc0abbd2bc|third-party|paywall|cache|download|redistribut
+MN|https://gisdata.mn.gov/dataset/trans-state-park-trails-roads|license|constraint
+MN|https://www.dnr.state.mn.us/sitetools/data_software_license.html|redistribut|commercial|copy|license
+WI|https://dnr.wi.gov/legal/|redistribut|copyright|data|GIS
+AZ|https://azgeo-open-data-agic.hub.arcgis.com/pages/terms-of-use|use
+MT|125c4ea6dcf34c23b08656825d68f730|use
+WA|a8e9bf1b77644e9bbff6996a27030f5a|public|use|openstreetmap|commercial
+WA|https://geo.wa.gov/pages/terms-of-use|use
+TX|876c319bff684aa4ac92e9e3e7fc3b8c|not intended to be used|navig|commerc|redistribut
+HI|cf7b203f7f1a4d00ac1e126665ba8ac1|public domain
+HI|https://planning.hawaii.gov/gis/termsofuse/|use
+DE|0cab614eaace4002afa97b0120e244ed|redistribut|own risk|copyright|commercial
+DE|https://firstmap.delaware.gov/terms-of-use/|use
+RI|3a0cf65fc66e4c008a55c0e041670f44|acknowledge|constraint
+RI|https://www.rigis.org/pages/data-license|use
+WV|https://www.mapwv.gov/trails/|copyright|terms|disclaimer|download
+WV|https://wvgis.wvu.edu/data/data.php|terms|public domain|disclaimer
+MA|4d94879ecb244cacae7bc35db903104f|openstreetmap|public resource
+MA|f2893f83656144468c5e0aa9344d1cb0|massgis|public
+VT|63b8e53ad79645d0b419ea77a8c1f92c|openstreetmap|not |use
+VT|https://geodata.vermont.gov/pages/terms-of-use|use|public
+NH|7274322793b74f33a36fb3c2419886be|openstreetmap|source|use
+NH|https://granit.unh.edu/pages/terms|use
+IA|8a3e2d8e0c4b47438f4344ebc9a1e956|terms
+IA|https://geodata.iowa.gov/pages/terms-of-use|use
+OR|https://geohub.oregon.gov/pages/terms-of-use|use
+OR|https://www.oregon.gov/oprd/PRP/Pages/PLA-statewide-trails.aspx|gis|data|geo
+ND|bad3b2e14e5841f4a20ed22157bfee94|redistribut|use|source
+NC|https://www.nconemap.gov/pages/terms|use|public
+TN|49ef503e293348f68a91f077ca253946|source|use
+SC|https://www.sctrails.net/|terms|copyright
+PA|7820f9cade8e4961b937916d81628ab9|use
+PA|https://www.pasda.psu.edu/about.html|terms|disclaimer|free
+FL|https://geodata.dep.state.fl.us/pages/terms-of-use|use
+CO|https://trails.colorado.gov/terms|augment|repost|distribute
+CO|https://geodata.colorado.gov/|terms|public
+IN|https://www.indianamap.org/pages/terms|use
+VA|https://vgin.vdem.virginia.gov/pages/terms-of-use|use
