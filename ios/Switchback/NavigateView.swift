@@ -191,27 +191,8 @@ struct NavigateView: View {
                      newWay: hike.engine?.status == .offRoute ? (hike.reroute?.newWay?.line ?? []) : [])
                 .frame(width: geo.size.width, height: geo.size.height)
                 .ignoresSafeArea(edges: .top)
-            VStack(spacing: 8) {
-                if let cue = hike.nextCue, let d = hike.distanceToCue { turnPanel(cue, distance: d) }
-                if hike.offRouteBannerVisible { offTrailBanner }
-                if let why = unverifiedRoute { unverifiedBadge(why) }
-                if hike.engine?.walkingAgainst == true, hike.canFlip { againstBanner }
-                if let warn = hike.sunsetWarning { sunsetBanner(warn) }
-                HStack(alignment: .top) {
-                    gpsBadge
-                    if !hike.offRouteAlertsOn, hike.engine != nil {
-                        Button { hike.setOffRouteAlerts(on: true) } label: {
-                            Image(systemName: "bell.slash.fill").font(.subheadline).foregroundStyle(.white)
-                                .padding(7).background(Color.gray, in: Circle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("alertsOffBell")
-                        .accessibilityLabel("Off-trail alerts are off. Tap to turn them on")
-                    }
-                    Spacer()
-                    liveSpeedReadout
-                }
-                Spacer()
+            // Buttons sit just above the stats panel.
+            VStack { Spacer(minLength: 0)
                 HStack(alignment: .bottom) {
                     compassButton
                     Spacer()
@@ -248,9 +229,35 @@ struct NavigateView: View {
                     }
                 }
             }
-            .padding(.horizontal, 12).padding(.top, 6)
+            .padding(.horizontal, 12)
             .padding(.bottom, panelHeight + 10)
             .frame(width: geo.size.width, height: geo.size.height, alignment: .bottom)   // never grows the map
+            // Alerts hang from the top and are drawn last, so a tall stats panel can never push them off screen.
+            VStack(spacing: 8) {
+                if let cue = hike.nextCue, let d = hike.distanceToCue { turnPanel(cue, distance: d) }
+                if hike.offRouteBannerVisible { offTrailBanner }
+                if let why = unverifiedRoute { unverifiedBadge(why) }
+                if hike.engine?.walkingAgainst == true, hike.canFlip { againstBanner }
+                if !hike.offRouteBannerVisible, let warn = hike.sunsetWarning { sunsetBanner(warn) }
+                HStack(alignment: .top) {
+                    gpsBadge
+                    if !hike.offRouteAlertsOn, hike.engine != nil {
+                        Button { hike.setOffRouteAlerts(on: true) } label: {
+                            Image(systemName: "bell.slash.fill").font(.subheadline).foregroundStyle(.white)
+                                .padding(7).background(Color.gray, in: Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("alertsOffBell")
+                        .accessibilityLabel("Off-trail alerts are off. Tap to turn them on")
+                    }
+                    Spacer()
+                    liveSpeedReadout
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 12).padding(.top, 6)
+            .frame(width: geo.size.width, height: max(0, geo.size.height - panelHeight - 10), alignment: .top)
+            .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
             statsSheet.measureHeight($panelHeight)
         }
         .confirmationDialog("Finish this hike?", isPresented: $confirmFinish, titleVisibility: .visible) {

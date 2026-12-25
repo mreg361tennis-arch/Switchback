@@ -291,6 +291,9 @@ final class RerouteShots: XCTestCase {
         let banner = app.descendants(matching: .any)["offRouteBanner"].firstMatch
         XCTAssertTrue(banner.waitForExistence(timeout: 150), "no off-route alert after the wrong turn")
         sleep(3)
+        let screen = app.windows.firstMatch.frame
+        print("SHOT banner frame", banner.frame, "screen", screen)
+        XCTAssertTrue(banner.frame.minY >= screen.minY && banner.frame.minY < screen.midY, "off-route alert is not on screen")
         let back = app.descendants(matching: .any)["rerouteBack"].firstMatch
         print("SHOT reroute banner:", banner.label)
         print("SHOT reroute back:", back.exists ? back.label : "missing")
