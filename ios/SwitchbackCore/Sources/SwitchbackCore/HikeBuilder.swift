@@ -65,11 +65,14 @@ public enum HikeBuilder {
 
     /// How many of the page's words a set of words accounts for (joined pairs count as both words).
     static func covered(_ got: Set<String>, page: [String]) -> Int {
-        var n = 0
+        var n = 0, prev = false
         for (i, w) in page.enumerated() {
-            if got.contains(where: { TrailMatcher.near($0, w) }) { n += 1; continue }
+            if got.contains(where: { TrailMatcher.near($0, w) }) { n += 1; prev = true; continue }
+            // "Peralta Canyon Trail" for our "Peralta Trail": a land word after a word we have
+            if landWords.contains(w) && prev { n += 1; continue }
+            prev = false
             let pair = (i > 0 ? [page[i - 1] + w] : []) + (i + 1 < page.count ? [w + page[i + 1]] : [])
-            if pair.contains(where: got.contains) { n += 1 }
+            if pair.contains(where: got.contains) { n += 1; prev = true }
         }
         return n
     }
@@ -95,7 +98,9 @@ public enum HikeBuilder {
             }
         }
         let sets = Array(named.values)
-        named = named.filter { _, w in !sets.contains { w.isStrictSubset(of: $0) } }
+        // a trail whose words sit inside another's is left out ("Mesa Trail" beside "Brins Mesa Trail"), unless the
+        // other only adds land words: the same trail by another name ("Romero Trail", "Romero Canyon Trail")
+        named = named.filter { _, w in !sets.contains { w.isStrictSubset(of: $0) && !$0.subtracting(w).isSubset(of: landWords) } }
         // routes the name gives: their stretches count as named, their members too
         var relEdges: [Int: Set<String>] = [:]
         for r in routes where Geo.distance(r.start, here) <= reach || Geo.distance(r.end, here) <= reach {
@@ -226,7 +231,8 @@ public enum HikeBuilder {
             // an unnamed approach to the named trails counts as theirs when the whole name is reached
             var approach = 0.0
             if cov >= 0.99 { approach = st.lead + (c.turn == nil ? st.trail : 0) }
-            if approach > 0.35 * st.len { approach = 0 }
+            // other trails on the way to a place the name gives count as its approach, up to two thirds of the way
+            if approach > (place != nil ? 0.65 : 0.35) * st.len { approach = 0 }
             let share = st.namedM / max(1, st.len - approach)
             let pieces = c.edges.map { e -> RoutePiece in
                 let ed = net.edges[e.k]

@@ -127,3 +127,10 @@ extension BeforeYouGoTests {
         XCTAssertFalse(BeforeYouGo.lines(t, fees: [], parks: []).contains { $0.detail.lowercased().contains("private") })
     }
 }
+
+extension HikeBuilderTests {
+    func testCanyonInThePageForOurTrailWithoutIt() {
+        XCTAssertEqual(HikeBuilder.covered(["peralta"], page: TrailMatcher.tokens("Peralta Canyon Trail")), 2)
+        XCTAssertEqual(HikeBuilder.covered(["fremont"], page: TrailMatcher.tokens("Canyon to Fremont")), 1)
+    }
+}
