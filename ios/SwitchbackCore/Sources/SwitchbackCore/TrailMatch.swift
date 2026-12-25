@@ -787,8 +787,9 @@ extension RouteBuilder {
 /// our route, and the official line too where the trail has one. Anything else is "not verified".
 public enum MatchCheck {
     /// What disagrees, in words; empty when everything agrees.
-    public static func differences(_ page: AllTrailsPage, _ t: Trail) -> [String] {
+    public static func differences(_ page: AllTrailsPage, _ t: Trail, others: [Trail] = []) -> [String] {
         var out: [String] = []
+        if let m = missingTrail(page, t, others: others) { out.append("route (it doesn't include \(m))") }
         let words = { (s: String) in Set(TrailMatcher.tokens(s).filter { !$0.allSatisfy(\.isNumber) }) }
         let sameName = TrailMatcher.nameScore(page.name, trail: t) >= 0.85
             || ([t.name] + (t.aka ?? [])).contains { words($0) == words(page.name) && !words($0).isEmpty }
@@ -800,11 +801,33 @@ public enum MatchCheck {
         if !TrailMatcher.sameType(page.routeType, t) { out.append("route type") }
         return out
     }
-    public static func verified(_ page: AllTrailsPage, _ t: Trail) -> Bool { differences(page, t).isEmpty }
+    public static func verified(_ page: AllTrailsPage, _ t: Trail, others: [Trail] = []) -> Bool {
+        differences(page, t, others: others).isEmpty
+    }
+
+    /// Another of our trails the page's name holds in full that our route doesn't: "Brins Mesa, Soldier Pass,
+    /// Jordan Trail, and Cibola Pass Loop" against our loop without Jordan Trail. A trail number both names
+    /// carry settles it.
+    static func missingTrail(_ page: AllTrailsPage, _ t: Trail, others: [Trail]) -> String? {
+        let num = { (w: String) in w.allSatisfy(\.isNumber) }
+        let pn = Set(TrailMatcher.tokens(page.name).filter(num))
+        if !pn.isDisjoint(with: TrailMatcher.tokens(t.name).filter(num)) { return nil }
+        var ours = Set<String>()
+        for n in [t.name] + (t.aka ?? []) + (t.combo?.parts ?? []) + (t.landmarks ?? []).map(\.name) + [t.viaTo].compactMap({ $0 }) {
+            ours.formUnion(TrailMatcher.tokens(n))
+        }
+        let rest = Set(TrailMatcher.tokens(page.name).filter { w in !num(w) && !ours.contains { TrailMatcher.near(w, $0) } })
+        guard !rest.isEmpty else { return nil }
+        return others.first { o in
+            guard o.id != t.id, !o.isCombo, !o.isVia, !o.isCustom, Geo.distance(o.start, t.start) < 15_000 else { return false }
+            let ow = Set(TrailMatcher.tokens(o.name).filter { !num($0) })
+            return !ow.isEmpty && TrailMatcher.common(ow, rest) == ow.count
+        }?.name
+    }
 
     /// The note on the card.
-    public static func note(_ page: AllTrailsPage, _ t: Trail, how: String) -> String {
-        let d = differences(page, t)
+    public static func note(_ page: AllTrailsPage, _ t: Trail, how: String, others: [Trail] = []) -> String {
+        let d = differences(page, t, others: others)
         if d.isEmpty {
             let off = t.official?.source.map { $0 == "nps" ? " and the Park Service's line" : " and the Forest Service's line" } ?? ""
             return "Matched: AllTrails' \(page.name) agrees with our route on name, distance, climb and route type\(off). "

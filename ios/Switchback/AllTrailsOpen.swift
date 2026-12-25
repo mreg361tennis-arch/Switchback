@@ -91,7 +91,7 @@ extension AllTrailsBrowser {
         if let p = place { hints.places = store.places.filter { Geo.distance($0.coord, p) <= 25_000 } }
         switch TrailMatcher.decide(page, among: pool, hints: hints) {
         case .sure(let t):
-            store.setMatchNote(MatchCheck.note(page, t, how: "our route has AllTrails' name and about its distance"), for: t.id)
+            store.setMatchNote(MatchCheck.note(page, t, how: "our route has AllTrails' name and about its distance", others: pool), for: t.id)
             store.setMatchPage(page, for: t.id)
             if let u = URL(string: page.url) { AllTrailsMatch.pin(u, for: t) }
             show(t.id, app: app)

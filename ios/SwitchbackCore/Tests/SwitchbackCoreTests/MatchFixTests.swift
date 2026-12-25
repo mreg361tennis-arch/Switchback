@@ -177,4 +177,17 @@ final class MatchFixTests: XCTestCase {
         let q = AllTrailsPage(name: "Pima Canyon Trail", miles: 3.73, gainFeet: 328, routeType: "Out & back", near: nil, region: nil, url: "x")
         XCTAssertTrue(MatchCheck.verified(q, numbered), "a trail number alone isn't a name difference")
     }
+
+    func testAPageNamingAnotherOfOurTrailsIsNotVerified() {
+        let loop = trail("Soldier Pass to Cibola Pass to Brins Mesa Loop", oneWayM: 3400, kind: "combo", type: .loop,
+                         combo: ["Soldier Pass Trail", "Cibola Pass Trail", "Brins Mesa Trail"])
+        let jordan = trail("Jordan Trail", oneWayM: 1500, north: 600)
+        let miles = Geo.length(loop.coords) / 1609.344
+        var p = AllTrailsPage(name: "Brins Mesa, Soldier Pass, Jordan Trail, and Cibola Pass Loop", miles: miles, gainFeet: 328,
+                              routeType: "Loop", near: nil, region: nil, url: "x")
+        XCTAssertEqual(MatchCheck.differences(p, loop, others: [loop, jordan]), ["route (it doesn't include Jordan Trail)"])
+        XCTAssertTrue(MatchCheck.note(p, loop, how: "x", others: [loop, jordan]).hasPrefix("Not verified"))
+        p.name = "Brins Mesa, Soldier Pass and Cibola Pass Loop"
+        XCTAssertTrue(MatchCheck.verified(p, loop, others: [loop, jordan]))
+    }
 }
