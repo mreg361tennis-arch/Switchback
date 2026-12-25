@@ -114,6 +114,15 @@ extension AllTrailsBrowser {
         guard let page = choicePage else { return }
         choices = []; choicePage = nil
         if t.isImported { store.linkExport(page.url, to: t.id) }   // her own route: remembered for this page
+        if t.subtitle == "Built to match" {
+            // one of the routes built for this page: it becomes the page's card
+            var t = t; t.id = "at-" + Self.hashId(page.url)
+            store.putCard(t)
+            store.setMatchPage(page, for: t.id)
+            if let u = URL(string: page.url) { AllTrailsMatch.pin(u, for: t) }
+            show(t.id, app: app)
+            return
+        }
         store.setMatchNote("You picked this as AllTrails' \(page.name). " + ProbableRoute.compare(page, t), for: t.id)
         store.setMatchPage(page, for: t.id)
         if let u = URL(string: page.url) { AllTrailsMatch.pin(u, for: t) }
@@ -124,17 +133,36 @@ extension AllTrailsBrowser {
     func noneOfThese(store: DataStore, app: AppState) async {
         guard let page = choicePage else { return }
         choices = []; choicePage = nil
-        await makeCard(page, place: lastPlace, pool: store.matchPool(near: lastPlace), store: store, app: app)
+        await makeCard(page, place: lastPlace, pool: store.matchPool(near: lastPlace), store: store, app: app, offerBuilt: false)
     }
 
     /// A new card: a probable route from our trails, else live from OpenStreetMap, else AllTrails' figures and Add route.
-    private func makeCard(_ page: AllTrailsPage, place: LonLat?, pool: [Trail], store: DataStore, app: AppState) async {
+    private func makeCard(_ page: AllTrailsPage, place: LonLat?, pool: [Trail], store: DataStore, app: AppState,
+                          offerBuilt: Bool = true) async {
         let id = "at-" + Self.hashId(page.url)
         if let old = store.imports.first(where: { $0.id == id }), old.noRoute != true { show(old.id, app: app); return }
-        // 2. a new card with a probable route: from our trails, else live from OpenStreetMap
         var card: Trail?
+        var liveDown = false
         let near = place ?? pool.first?.start
-        if let p = near, let made = ProbableRoute.toNamedPlace(page, places: store.places.filter { Geo.distance($0.coord, p) <= 25_000 },
+        // 2. a hike built on our trails to the page's name and figures: one that fits everything is the card,
+        // several are a choice, a partial one is only a probable route
+        var partial: HikeBuilder.Built?
+        if offerBuilt, let p = near, let b = store.routeBuilder(at: p) {
+            message = "Building \(page.name) from our trails…"
+            let ps = store.places.filter { Geo.distance($0.coord, p) <= 40_000 }
+            let built = await Task.detached(priority: .userInitiated) { HikeBuilder.build(page, at: p, places: ps, builder: b, id: id) }.value
+            let fits = built.filter(\.fits)
+            if fits.count == 1 { card = fits[0].trail }
+            if fits.count > 1 {
+                message = nil
+                choicePage = page; choices = fits.prefix(3).enumerated().map { i, f in var t = f.trail; t.id = id + "-\(i)"; return t }
+                return
+            }
+            partial = built.first { $0.coverage >= 0.5 }
+        }
+        // 3. a probable route: to a place the name gives, from our trails, a partly fitting built one, else live
+        if card != nil {
+        } else if let p = near, let made = ProbableRoute.toNamedPlace(page, places: store.places.filter { Geo.distance($0.coord, p) <= 25_000 },
                                                                trails: pool, builder: store.routeBuilder(at: p), id: id) {
             // part of a longer trail, to a place the name gives ("Fremont Saddle via Peralta")
             card = made.trail
@@ -142,15 +170,30 @@ extension AllTrailsBrowser {
             var t = made.0
             ProbableRoute.label(&t, page: page, from: made.1, live: false)
             card = t
+        } else if var t = partial?.trail {
+            t.subtitle = "Probable route"
+            t.matchNote = (t.matchNote ?? "").replacingOccurrences(of: "Built to match, not verified", with: "Probable route, not verified")
+                + " It doesn't fit the page in every way."
+            card = t
         } else if let p = place {
             message = "Looking for \(page.name) on OpenStreetMap…"
-            if var t = await LiveOSM.probable(page, near: p, id: id) {
+            switch await LiveOSM.probable(page, near: p, id: id) {
+            case .trail(var t):
                 ProbableRoute.label(&t, page: page, from: nil, live: true)
                 card = t
+            case .unavailable: liveDown = true
+            case .none: break
             }
         }
         // 3. no route found: AllTrails' figures, and Add route
-        if card == nil, let p = place { card = ProbableRoute.noRouteCard(page, at: p, id: id) }
+        if card == nil, let p = place {
+            var t = ProbableRoute.noRouteCard(page, at: p, id: id)
+            if liveDown {
+                t.matchNote = "OpenStreetMap's live lookup isn't available right now, so this card has no route yet. "
+                    + "Open the page again later, or use Add route."
+            }
+            card = t
+        }
         guard let t = card else {
             message = "Switchback couldn't tell where \(page.name) is, so it made no card."
             return
@@ -183,43 +226,54 @@ extension AllTrailsBrowser {
 
 /// Trails with a given name near a place, straight from OpenStreetMap, where we have no area built.
 enum LiveOSM {
-    static let endpoints = ["https://maps.mail.ru/osm/tools/overpass/api/interpreter", "https://overpass-api.de/api/interpreter"]
+    /// overpass-api.de is run for the OpenStreetMap community: one small query per card, one retry after a pause.
+    static let endpoints = ["https://overpass-api.de/api/interpreter"]
 
-    static func probable(_ page: AllTrailsPage, near p: LonLat, id: String) async -> Trail? {
+    enum Answer { case trail(Trail), none, unavailable }
+
+    static func probable(_ page: AllTrailsPage, near p: LonLat, id: String) async -> Answer {
         let words = TrailMatcher.tokens(page.name).filter { $0.count >= 4 }.prefix(4)
-        guard !words.isEmpty else { return nil }
+        guard !words.isEmpty else { return .none }
         let re = words.map { NSRegularExpression.escapedPattern(for: $0) }.joined(separator: "|")
         let q = "[out:json][timeout:25];way[\"highway\"~\"^(path|footway|track|bridleway|steps)$\"][\"name\"~\"\(re)\",i]"
             + "(around:15000,\(p.lat),\(p.lon));out geom;"
-        guard let ways = await fetch(q) else { return nil }
+        guard let ways = await fetch(q) else { return .unavailable }
         // only ways whose name is mostly words of the page's name ("Dogwood Trail" for "Dogwood Trail", not "Dogwood Ridge")
         let pt = Set(TrailMatcher.tokens(page.name))
         let named = ways.filter { TrailMatcher.covers(pt, $0.name) }.map(\.line)
         let line = ProbableRoute.join(named, near: p)
-        guard line.count >= 2, Geo.length(line) > 100 else { return nil }
+        guard line.count >= 2, Geo.length(line) > 100 else { return .none }
         let eles = await Terrain.heights(line)
-        return ProbableRoute.walk(line, eles, page: page, id: id)
+        return ProbableRoute.walk(line, eles, page: page, id: id).map { .trail($0) } ?? .none
     }
 
+    /// nil when no server gave a real answer (busy, down, offline): never read as "no trail there".
     private static func fetch(_ q: String) async -> [(name: String, line: [LonLat])]? {
+        var allowed = CharacterSet.alphanumerics; allowed.insert(charactersIn: "-._~")
+        let body = ("data=" + (q.addingPercentEncoding(withAllowedCharacters: allowed) ?? "")).data(using: .utf8)
         for e in endpoints {
             guard let u = URL(string: e) else { continue }
-            var req = URLRequest(url: u, timeoutInterval: 30)
-            req.httpMethod = "POST"
-            req.setValue(Config.userAgent, forHTTPHeaderField: "User-Agent")
-            req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
-            var allowed = CharacterSet.alphanumerics; allowed.insert(charactersIn: "-._~")
-            req.httpBody = ("data=" + (q.addingPercentEncoding(withAllowedCharacters: allowed) ?? "")).data(using: .utf8)
-            guard let (d, r) = try? await URLSession.shared.data(for: req), (r as? HTTPURLResponse)?.statusCode == 200,
-                  let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
-                  let els = o["elements"] as? [[String: Any]] else { continue }
-            return els.compactMap { el in
-                guard let name = (el["tags"] as? [String: Any])?["name"] as? String, let g = el["geometry"] as? [[String: Any]] else { return nil }
-                let line = g.compactMap { pt -> LonLat? in
-                    guard let lat = (pt["lat"] as? NSNumber)?.doubleValue, let lon = (pt["lon"] as? NSNumber)?.doubleValue else { return nil }
-                    return LonLat(lon, lat)
+            for attempt in 0..<2 {
+                if attempt > 0 { try? await Task.sleep(nanoseconds: 4_000_000_000) }
+                var req = URLRequest(url: u, timeoutInterval: 30)
+                req.httpMethod = "POST"
+                req.setValue(Config.userAgent, forHTTPHeaderField: "User-Agent")
+                req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+                req.httpBody = body
+                guard let (d, r) = try? await URLSession.shared.data(for: req) else { continue }
+                let code = (r as? HTTPURLResponse)?.statusCode ?? 0
+                guard code == 200 else { if code == 429 || code >= 500 { continue } else { break } }
+                // a timed-out or overloaded query comes back 200 with a "remark" and no elements
+                guard let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+                      let els = o["elements"] as? [[String: Any]], o["remark"] == nil else { continue }
+                return els.compactMap { el in
+                    guard let name = (el["tags"] as? [String: Any])?["name"] as? String, let g = el["geometry"] as? [[String: Any]] else { return nil }
+                    let line = g.compactMap { pt -> LonLat? in
+                        guard let lat = (pt["lat"] as? NSNumber)?.doubleValue, let lon = (pt["lon"] as? NSNumber)?.doubleValue else { return nil }
+                        return LonLat(lon, lat)
+                    }
+                    return line.count >= 2 ? (name, line) : nil
                 }
-                return line.count >= 2 ? (name, line) : nil
             }
         }
         return nil
@@ -286,6 +340,7 @@ struct AllTrailsCardNote: View {
     /// "Our route · AllTrails says 2.3 mi, 314 ft"
     private func shortLine(_ note: String) -> String {
         let kind = trail.noRoute == true ? "No route yet" : trail.subtitle == "Probable route" ? "Probable route, not verified"
+            : trail.subtitle == "Built to match" ? "Built to match, not verified"
             : trail.subtitle?.hasPrefix("Our route to") == true ? "Route to a named place, not verified"
             : note.hasPrefix("Matched") ? "Matched" : note.hasPrefix("Your route") ? "Your GPX route"
             : note.hasPrefix("You picked") ? "Your pick, not verified" : "Our route, not verified"

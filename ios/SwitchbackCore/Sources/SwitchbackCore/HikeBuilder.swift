@@ -1,0 +1,254 @@
+import Foundation
+
+/// A hiking route relation from OpenStreetMap, kept whole by the data build: its name, its member trails in
+/// order, its ends, and its line when it's hike-sized.
+public struct OsmRoute: Codable, Hashable, Sendable {
+    public var id: String
+    public var name: String?
+    public var ref: String?
+    public var aka: [String]?
+    public var from: String?
+    public var to: String?
+    public var via: String?
+    public var roundtrip: String?
+    public var network: String?
+    public var members: [String]?
+    public var lengthM: Double
+    public var gapM: Double?
+    public var start: LonLat
+    public var end: LonLat
+    public var line: [LonLat]?
+
+    public init(id: String, name: String?, members: [String]? = nil, lengthM: Double, start: LonLat, end: LonLat, line: [LonLat]?) {
+        self.id = id; self.name = name; self.members = members; self.lengthM = lengthM
+        self.start = start; self.end = end; self.line = line
+    }
+    public var names: [String] { ([name] + (aka ?? []).map { Optional($0) }).compactMap { $0 }.filter { !$0.isEmpty } }
+}
+
+/// Builds a hike for a page's name from our own trail network when no card of ours fits: from a real trailhead,
+/// along the trails, routes and places the name gives, to the page's distance. "Built to match", never "Matched".
+public enum HikeBuilder {
+    public struct Built: Sendable {
+        public var trail: Trail
+        /// whole name accounted for, 70%+ on named trails, distance within 7%, climb 70-125%
+        public var fits: Bool
+        public var score: Double
+        public var coverage: Double
+        public var namedShare: Double
+    }
+
+    /// Land words a trail's name can carry that a page's often leaves out ("Romero Canyon Trail" for "Romero Trail").
+    static let landWords: Set<String> = ["canyon", "creek", "wash", "gulch", "draw", "hollow", "fork", "ridge"]
+
+    /// Page words, plus each pair of neighbours joined ("Tea Cup" also as "teacup").
+    static func pageWords(_ name: String) -> Set<String> {
+        let w = TrailMatcher.tokens(name).filter { !$0.allSatisfy(\.isNumber) }
+        var s = Set(w)
+        for i in w.indices.dropLast() { s.insert(w[i] + w[i + 1]) }
+        return s
+    }
+
+    /// The words of a name, when all are in the page's (a land word may be missing): what it accounts for.
+    static func accounts(_ name: String, in page: Set<String>) -> Set<String>? {
+        let w = TrailMatcher.tokens(name).filter { !$0.allSatisfy(\.isNumber) }
+        guard !w.isEmpty else { return nil }
+        let joined = w.joined()
+        if page.contains(joined), joined.count >= 5 { return [joined] }
+        let ws = Set(w), hit = TrailMatcher.common(ws, page)
+        if hit == ws.count { return ws }
+        let rest = ws.subtracting(landWords)
+        if hit == ws.count - 1, rest.count < ws.count, !rest.isEmpty, TrailMatcher.common(rest, page) == rest.count,
+           rest.joined().count >= 5 { return rest }
+        return nil
+    }
+
+    /// How many of the page's words a set of words accounts for (joined pairs count as both words).
+    static func covered(_ got: Set<String>, page: [String]) -> Int {
+        var n = 0
+        for (i, w) in page.enumerated() {
+            if got.contains(where: { TrailMatcher.near($0, w) }) { n += 1; continue }
+            let pair = (i > 0 ? [page[i - 1] + w] : []) + (i + 1 < page.count ? [w + page[i + 1]] : [])
+            if pair.contains(where: got.contains) { n += 1 }
+        }
+        return n
+    }
+
+    public static func build(_ page: AllTrailsPage, at here: LonLat, places: [Place], builder b: RouteBuilder,
+                             routes: [OsmRoute] = [], id: String, timeLimit: TimeInterval = 3) -> [Built] {
+        guard let L = page.lengthM, L > 200, page.routeType != "Point to point" else { return [] }
+        let t0 = Date()
+        let routes = routes.isEmpty ? b.routes : routes
+        let loop = page.routeType == "Loop"
+        let G = (page.gainFeet ?? 0) / 3.28084
+        let pw = pageWords(page.name)
+        let order = TrailMatcher.tokens(page.name).filter { !$0.allSatisfy(\.isNumber) }
+        guard !order.isEmpty else { return [] }
+        let reach = 40_000.0
+        let net = b.network
+
+        // named trails: their words, kept only when no other named trail's words hold them
+        var named: [String: Set<String>] = [:]
+        for (lid, t) in b.trailInfo where Geo.distance(t.start, here) <= reach {
+            for n in [t.name] + (t.aka ?? []) {
+                if let w = accounts(n, in: pw), w.count > (named[lid]?.count ?? 0) { named[lid] = w }
+            }
+        }
+        let sets = Array(named.values)
+        named = named.filter { _, w in !sets.contains { w.isStrictSubset(of: $0) } }
+        // routes the name gives: their stretches count as named, their members too
+        var relEdges: [Int: Set<String>] = [:]
+        for r in routes where Geo.distance(r.start, here) <= reach || Geo.distance(r.end, here) <= reach {
+            guard let w = r.names.compactMap({ accounts($0, in: pw) }).max(by: { $0.count < $1.count }) else { continue }
+            if let line = r.line, line.count > 1 {
+                let pl = Polyline(line)
+                for (k, e) in net.edges.enumerated() {
+                    let a = net.nodes[e.n0], c = net.nodes[e.n1]
+                    guard Geo.distance(a, r.start) < r.lengthM + 500 || Geo.distance(c, r.start) < r.lengthM + 500 else { continue }
+                    if pl.project(a).distanceFromLine < 20, pl.project(c).distanceFromLine < 20 { relEdges[k, default: []].formUnion(w) }
+                }
+            }
+            for m in r.members ?? [] {
+                for (lid, t) in b.trailInfo where t.name == m && named[lid] == nil && Geo.distance(t.start, here) <= reach { named[lid] = w }
+            }
+        }
+        // places the name gives (not trailheads)
+        let goals = places.filter { p in
+            guard p.kind != "trailhead", Geo.distance(p.coord, here) <= reach, let w = accounts(p.name, in: pw) else { return false }
+            return w.joined().count >= 5
+        }.map { ($0, accounts($0.name, in: pw)!) }
+        guard !named.isEmpty || !relEdges.isEmpty || !goals.isEmpty else { return [] }
+
+        var targets: [LonLat] = goals.map { $0.0.coord }
+        for (k, e) in net.edges.enumerated() where named[e.line] != nil || relEdges[k] != nil { targets.append(net.nodes[e.n0]) }
+        // real trailheads only: one with a road or a car park
+        let near = min(L / 2, 6000)
+        var starts: [(node: Int, name: String, d: Double)] = []
+        for p in places where p.kind == "trailhead" && p.drivable != false && Geo.distance(p.coord, here) <= reach {
+            guard let sp = b.snap(p.coord, within: 150) else { continue }
+            let e = net.edges[sp.edge]
+            let n = abs(sp.along - e.a0) <= abs(sp.along - e.a1) ? e.n0 : e.n1
+            let d = targets.prefix(2000).map { Geo.distance($0, net.nodes[n]) }.min() ?? .infinity
+            if d <= near, !starts.contains(where: { $0.node == n }) { starts.append((n, p.name, d)) }
+        }
+        starts.sort { $0.d < $1.d }
+        starts = Array(starts.prefix(30))
+
+        struct Cand { var start: String; var edges: [(k: Int, fwd: Bool)]; var turn: Int?; var cheap: Double }
+        var cands: [Cand] = []
+        func stats(_ es: [(k: Int, fwd: Bool)]) -> (len: Double, namedM: Double, lead: Double, trail: Double, words: Set<String>, nodes: [Int]) {
+            var len = 0.0, nm = 0.0, lead = 0.0, trail = 0.0, seenNamed = false
+            var by: [String: Double] = [:], words = Set<String>(), nodes: [Int] = []
+            for (k, f) in es {
+                let e = net.edges[k]
+                len += e.length
+                nodes.append(f ? e.n1 : e.n0)
+                let isNamed = named[e.line] != nil || relEdges[k] != nil
+                if isNamed { nm += e.length; seenNamed = true; trail = 0 } else { if !seenNamed { lead += e.length }; trail += e.length }
+                by[e.line, default: 0] += e.length
+                if let w = relEdges[k] { by["rel:" + w.sorted().joined(separator: " "), default: 0] += e.length }
+            }
+            for (l, m) in by where m >= 100 {
+                if l.hasPrefix("rel:") { words.formUnion(l.dropFirst(4).split(separator: " ").map(String.init)) }
+                else if let w = named[l] { words.formUnion(w) }
+            }
+            return (len, nm, lead, trail, words, nodes)
+        }
+        for (s, sname, _) in starts {
+            if Date().timeIntervalSince(t0) > timeLimit { break }
+            for f in [0.25, 0.6] {
+                let maxW = L * (loop ? 0.75 : 0.62)
+                // Dijkstra on cost (named trails cheaper), walking distance kept beside it
+                var cost: [Int: Double] = [s: 0], walk: [Int: Double] = [s: 0], prev: [Int: (n: Int, k: Int)] = [:]
+                var heap = MinHeap(); heap.push(0, s)
+                while let (c, u) = heap.pop() {
+                    if c > (cost[u] ?? .infinity) { continue }
+                    for (v, k) in b.adj[u] {
+                        let e = net.edges[k], w = walk[u]! + e.length
+                        guard w <= maxW else { continue }
+                        let cf = relEdges[k] != nil ? f * 0.5 : (named[e.line] != nil ? f : 1)
+                        let nc = c + e.length * cf
+                        if nc < (cost[v] ?? .infinity) - 1e-6 { cost[v] = nc; walk[v] = w; prev[v] = (u, k); heap.push(nc, v) }
+                    }
+                }
+                func path(to v: Int) -> [(k: Int, fwd: Bool)] {
+                    var out: [(k: Int, fwd: Bool)] = [], cur = v
+                    while cur != s, let p = prev[cur] { out.append((p.k, net.edges[p.k].n0 == p.n)); cur = p.n }
+                    return out.reversed()
+                }
+                if loop {
+                    var seen = Set<Int>()
+                    for u in walk.keys {
+                        for (v, k) in b.adj[u] where !seen.contains(k) {
+                            seen.insert(k)
+                            guard let wu = walk[u], let wv = walk[v], prev[u]?.k != k, prev[v]?.k != k else { continue }
+                            let e = net.edges[k]
+                            if u == v && e.length < 200 { continue }
+                            let T = wu + e.length + wv
+                            guard abs(T - L) <= 0.1 * L else { continue }
+                            let a = path(to: u), bb = path(to: v)
+                            let ka = Set(a.map(\.k))
+                            let shared = bb.filter { ka.contains($0.k) }.reduce(0.0) { $0 + net.edges[$1.k].length }
+                            if 2 * shared > 0.45 * T { continue }
+                            let r = a + [(k, net.edges[k].n0 == u)] + bb.reversed().map { ($0.k, !$0.fwd) }
+                            let st = stats(r)
+                            let cov = Double(covered(st.words, page: order)) / Double(order.count)
+                            cands.append(Cand(start: sname, edges: r, turn: nil, cheap: cov + 0.4 * st.namedM / max(1, st.len) - 2 * abs(T - L) / L))
+                        }
+                    }
+                } else {
+                    for (v, w) in walk where abs(2 * w - L) <= 0.1 * L {
+                        let r = path(to: v), st = stats(r)
+                        var words = st.words
+                        for (p, pw) in goals where Geo.distance(net.nodes[v], p.coord) <= (["peak", "rock", "arch", "cave"].contains(p.kind) ? 400 : 200) {
+                            words.formUnion(pw)
+                        }
+                        let cov = Double(covered(words, page: order)) / Double(order.count)
+                        cands.append(Cand(start: sname, edges: r, turn: v, cheap: cov + 0.4 * st.namedM / max(1, st.len) - 2 * abs(2 * w - L) / L))
+                    }
+                }
+            }
+        }
+        cands.sort { $0.cheap > $1.cheap }
+        var out: [(Built, Set<Int>)] = []
+        for c in cands.prefix(40) {
+            let st = stats(c.edges)
+            var words = st.words
+            var place: Place?
+            if let v = c.turn {
+                for (p, pw) in goals where Geo.distance(net.nodes[v], p.coord) <= (["peak", "rock", "arch", "cave"].contains(p.kind) ? 400 : 200) {
+                    words.formUnion(pw); place = p
+                }
+            } else {
+                for (p, pw) in goals where st.nodes.contains(where: { Geo.distance(net.nodes[$0], p.coord) <= 200 }) { words.formUnion(pw) }
+            }
+            let cov = Double(covered(words, page: order)) / Double(order.count)
+            // an unnamed approach to the named trails counts as theirs when the whole name is reached
+            var approach = 0.0
+            if cov >= 0.99 { approach = st.lead + (c.turn == nil ? st.trail : 0) }
+            if approach > 0.35 * st.len { approach = 0 }
+            let share = st.namedM / max(1, st.len - approach)
+            let pieces = c.edges.map { e -> RoutePiece in
+                let ed = net.edges[e.k]
+                return e.fwd ? RoutePiece(line: ed.line, from: ed.a0, to: ed.a1, edge: e.k) : RoutePiece(line: ed.line, from: ed.a1, to: ed.a0, edge: e.k)
+            }
+            guard var t = b.makeTrail(pieces, name: page.name, id: id, outAndBack: c.turn != nil) else { continue }
+            let le = abs(t.lengthM - L) / L
+            let climbOK = G <= 0 || (t.gainM >= 0.7 * G - 10 && t.gainM <= 1.25 * G + 10)
+            let score = cov + 0.4 * share - 2 * le - (climbOK ? 0 : 0.35) + (place != nil ? 0.3 : 0)
+            let fits = cov >= 0.99 && share >= 0.7 && le <= 0.07 && climbOK
+            let ks = Set(c.edges.map(\.k))
+            let total = ks.reduce(0.0) { $0 + net.edges[$1].length }
+            if out.contains(where: { o in o.1.intersection(ks).reduce(0.0) { $0 + net.edges[$1].length } >= 0.85 * total }) { continue }
+            t.source = "alltrails"
+            t.routeType = loop ? .loop : .outAndBack
+            let along = b.namesInOrder(pieces).joined(separator: " and ")
+            t.subtitle = "Built to match"
+            t.matchNote = "Built to match, not verified: no route of ours has this name, so Switchback built one from \(c.start)"
+                + (along.isEmpty ? "" : " on \(along)") + (place.map { ", turning around at \($0.name)" } ?? "")
+                + ". Not AllTrails' own line. " + ProbableRoute.compare(page, t)
+            out.append((Built(trail: t, fits: fits, score: score, coverage: cov, namedShare: share), ks))
+        }
+        return out.map(\.0).sorted { $0.score > $1.score }.prefix(4).map { $0 }
+    }
+}

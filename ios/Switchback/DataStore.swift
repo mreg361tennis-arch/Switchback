@@ -486,7 +486,7 @@ final class DataStore: ObservableObject {
         for bd in bundles {
             guard let net = bd.network else { continue }
             let k = bd.region.id + "|" + bd.builtAt
-            let rb = builderCache[k] ?? RouteBuilder(network: net, trails: bd.trails.filter { !$0.isVia })
+            let rb = builderCache[k] ?? RouteBuilder(network: net, trails: bd.trails.filter { !$0.isVia }, routes: bd.routes ?? [])
             builderCache[k] = rb
             made.append((bd.region, rb))
         }

@@ -372,9 +372,11 @@ public struct RegionBundle: Codable, Sendable {
     public var network: TrailNetwork? = nil
     /// Named peaks, viewpoints, springs, waterfalls, arches and trailheads.
     public var places: [Place]? = nil
+    /// OpenStreetMap hiking route relations, each as mapped (newer data only).
+    public var routes: [OsmRoute]? = nil
 
     enum CodingKeys: String, CodingKey {
-        case schema, region, trails, parks, trailheads, tiles, aliases, network, places
+        case schema, region, trails, parks, trailheads, tiles, aliases, network, places, routes
         case builtAt = "built_at"
     }
 

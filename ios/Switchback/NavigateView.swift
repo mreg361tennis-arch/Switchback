@@ -332,6 +332,7 @@ struct NavigateView: View {
         let note = store.matchNote(t) ?? ""
         if note.hasPrefix("Matched") || note.hasPrefix("Your route") || t.subtitle == "Route from a GPX file" { return nil }
         return t.subtitle == "Probable route" ? "Probable route, not verified: check signs and the ground"
+            : t.subtitle == "Built to match" ? "Built to match, not verified: check signs and the ground"
             : "Route not verified against AllTrails: check signs and the ground"
     }
     private func unverifiedBadge(_ text: String) -> some View {

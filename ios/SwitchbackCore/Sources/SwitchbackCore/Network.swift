@@ -214,9 +214,12 @@ public final class RouteBuilder: @unchecked Sendable {
     let adj: [[(node: Int, edge: Int)]]
     let edgesByLine: [String: [Int]]
     let boxes: [(line: String, minLon: Double, minLat: Double, maxLon: Double, maxLat: Double)]
+    /// The area's hiking route relations, for building a hike to a page's name.
+    public let routes: [OsmRoute]
 
-    public init(network: TrailNetwork, trails: [Trail]) {
+    public init(network: TrailNetwork, trails: [Trail], routes: [OsmRoute] = []) {
         self.network = network
+        self.routes = routes
         var lines: [String: Polyline] = [:], names: [String: String] = [:], info: [String: Trail] = [:]
         var profiles: [String: (d: [Double], e: [Double], scale: Double)] = [:]
         for t in trails where !t.isCombo && !t.isCustom && !t.isVia {

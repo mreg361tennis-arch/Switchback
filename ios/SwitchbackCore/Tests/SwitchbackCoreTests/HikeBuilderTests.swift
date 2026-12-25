@@ -1,0 +1,81 @@
+import XCTest
+@testable import SwitchbackCore
+
+/// Building a hike for a page's name on our own trails. Names and figures are made up.
+///
+///   Ridge Trail  (0,0) east to (1000,0), north to (1000,1000), climbing 1000 -> 1200 m
+///   Canyon Trail (1000,1000) west to (0,1000), south to (0,0)
+///   Middle Trail (500,0) north to (500,1000), flat
+///   Ridge Trailhead at (0,0); Eagle Point, a viewpoint, at (500,1000)
+final class HikeBuilderTests: XCTestCase {
+    func P(_ x: Double, _ y: Double) -> LonLat { Geo.offset(LonLat(-111.76, 34.9), east: x, north: y) }
+    func trail(_ id: String, _ name: String, _ pts: [LonLat], ele: (Double) -> Double) -> Trail {
+        let len = Geo.length(pts)
+        let prof = stride(from: 0.0, through: len, by: 10).map { ProfilePoint(distance: $0, elevation: ele($0)) }
+        return Trail(id: id, name: name, subtitle: nil, source: "osm", parkId: nil, parkName: nil, areas: [], locality: nil,
+                     start: pts[0], routeKind: "osm", lengthM: 2 * len, oneWayM: len, gainM: 0, lossM: 0,
+                     difficulty: .easy, minutes: 10, routeType: .outAndBack, maxEleM: 0, minEleM: 0, startEleM: 0, coords: pts,
+                     display: [pts], profile: prof, bbox: [0, 0, 0, 0], downloadBytes: nil)
+    }
+    func builder(names: [String: String] = [:], routes: [OsmRoute] = []) -> RouteBuilder {
+        let ridge = trail("ridge", names["ridge"] ?? "Ridge Trail", [P(0, 0), P(1000, 0), P(1000, 1000)]) { 1000 + $0 * 0.1 }
+        let canyon = trail("canyon", names["canyon"] ?? "Canyon Trail", [P(1000, 1000), P(0, 1000), P(0, 0)]) { 1200 - $0 * 0.1 }
+        let middle = trail("middle", names["middle"] ?? "Middle Trail", [P(500, 0), P(500, 1000)]) { _ in 1050 }
+        let net = TrailNetwork(nodes: [P(0, 0), P(500, 0), P(1000, 1000), P(500, 1000)], connectors: [], edges: [
+            NetEdge(line: "ridge", a0: 0, a1: 500, n0: 0, n1: 1, length: 500),
+            NetEdge(line: "ridge", a0: 500, a1: 2000, n0: 1, n1: 2, length: 1500),
+            NetEdge(line: "canyon", a0: 0, a1: 500, n0: 2, n1: 3, length: 500),
+            NetEdge(line: "canyon", a0: 500, a1: 2000, n0: 3, n1: 0, length: 1500),
+            NetEdge(line: "middle", a0: 0, a1: 1000, n0: 1, n1: 3, length: 1000),
+        ])
+        return RouteBuilder(network: net, trails: [ridge, canyon, middle], routes: routes)
+    }
+    lazy var places = [Place(name: "Ridge Trailhead", kind: "trailhead", coord: P(0, 0)),
+                       Place(name: "Eagle Point", kind: "viewpoint", coord: P(500, 1000))]
+    func page(_ name: String, _ m: Double, _ type: String, feet: Double? = nil) -> AllTrailsPage {
+        AllTrailsPage(name: name, miles: m / 1609.344, gainFeet: feet, routeType: type, near: nil, region: nil, url: "x")
+    }
+
+    func testALoopTheNameGivesIsBuilt() {
+        let r = HikeBuilder.build(page("Ridge and Canyon Loop", 4000, "Loop", feet: 656), at: P(0, 0), places: places, builder: builder(), id: "b")
+        XCTAssertEqual(r.filter(\.fits).count, 1, "\(r.map { ($0.trail.lengthM, $0.coverage, $0.namedShare) })")
+        let t = r[0].trail
+        XCTAssertEqual(t.lengthM, 4000, accuracy: 5)
+        XCTAssertEqual(t.subtitle, "Built to match")
+        XCTAssertTrue(t.matchNote?.hasPrefix("Built to match, not verified") == true)
+        XCTAssertFalse(t.matchNote?.contains("Matched") == true)
+    }
+
+    func testOutAndBackToANamedPlaceWithAnUnnamedApproach() {
+        // the first 500 m is on Ridge Trail, which the name doesn't give: an approach, the rest is Middle Trail
+        let r = HikeBuilder.build(page("Eagle Point via Middle Trail", 3000, "Out & back"), at: P(0, 0), places: places, builder: builder(), id: "b")
+        XCTAssertTrue(r.first?.fits == true, "\(r.map { ($0.trail.lengthM, $0.coverage, $0.namedShare) })")
+        XCTAssertEqual(r.first?.trail.lengthM ?? 0, 3000, accuracy: 5)
+        XCTAssertTrue(r.first?.trail.matchNote?.contains("turning around at Eagle Point") == true)
+    }
+
+    func testARouteRelationCountsAsNamed() {
+        let loop = [P(0, 0), P(1000, 0), P(1000, 1000), P(0, 1000), P(0, 0)]
+        let rel = OsmRoute(id: "osmr1", name: "Great Circle Route", lengthM: 4000, start: P(0, 0), end: P(0, 0), line: loop)
+        let r = HikeBuilder.build(page("Great Circle Route", 4000, "Loop"), at: P(0, 0), places: places, builder: builder(routes: [rel]), id: "b")
+        XCTAssertTrue(r.first?.fits == true, "\(r.map { ($0.trail.lengthM, $0.coverage, $0.namedShare) })")
+    }
+
+    func testNothingFitsWhenTheNameIsntOurs() {
+        XCTAssertTrue(HikeBuilder.build(page("Lost Lake Loop", 4000, "Loop"), at: P(0, 0), places: places, builder: builder(), id: "b").isEmpty)
+    }
+
+    func testDistanceOrClimbOffIsNotAFit() {
+        let r = HikeBuilder.build(page("Ridge and Canyon Loop", 4000, "Loop", feet: 2000), at: P(0, 0), places: places, builder: builder(), id: "b")
+        XCTAssertFalse(r.contains(where: \.fits))
+    }
+
+    func testNameVariants() {
+        let pw = HikeBuilder.pageWords("Tea Cup Trail to Sugar Loaf")
+        XCTAssertNotNil(HikeBuilder.accounts("Teacup Trail", in: pw))
+        XCTAssertNotNil(HikeBuilder.accounts("Sugarloaf", in: pw))
+        XCTAssertNotNil(HikeBuilder.accounts("Romero Canyon Trail", in: HikeBuilder.pageWords("Romero Pools via Romero Trail")))
+        XCTAssertNil(HikeBuilder.accounts("Bear Canyon Trail", in: HikeBuilder.pageWords("Romero Pools via Romero Trail")))
+        XCTAssertNil(HikeBuilder.accounts("Cave Trail", in: HikeBuilder.pageWords("Wave Cave Trail")).map { $0.count > 1 } ?? nil)
+    }
+}
