@@ -112,7 +112,7 @@ def assign(trails: List[dict], areas: List[dict]) -> Dict[str, int]:
     return counts
 
 
-def restricted(state: str, cache: str, bbox, log=print) -> List[dict]:
+def restricted(state: str, cache: str, bbox, log=print, trails: Optional[List[dict]] = None) -> List[dict]:
     """Land a route shouldn't be sent into without a warning, clipped to bbox and simplified to about 20 m:
     tribal land from PAD-US's Proclamation layer (Mang_Type TRIB) unless coded open (OA), and any area PAD-US
     codes closed to the public (Pub_Access XA). Each {"name", "kind": "tribal"|"closed", "access", "source",
@@ -158,6 +158,7 @@ def restricted(state: str, cache: str, bbox, log=print) -> List[dict]:
                     out.append({"name": row["Unit_Nm"] or ("Tribal land" if want == "tribal" else "Closed area"),
                                 "kind": want, "access": row["Pub_Access"], "source": SOURCE,
                                 "rings": [[[round(x, 5), round(y, 5)] for x, y in r.coords] for r in rings]})
+        out = keep_open_trails(out, trails or [], log=log)
         log(f"PAD-US {state}: restricted areas in this region: {[(a['name'], a['kind'], a['access']) for a in out][:30]}")
         return out
     except Exception as e:
@@ -188,3 +189,22 @@ def report(trails: List[dict], places: list, areas: List[dict], log=print) -> No
             inside = [areas[i]["name"] for i in tree.query(q, predicate="intersects")]
             if inside:
                 log(f"RESTRICTED place | {p[0]} | {p[1]} | {inside}")
+
+
+def keep_open_trails(areas: List[dict], trails: List[dict], log=print) -> List[dict]:
+    """PAD-US's closed code (XA) is often wrong where people hike (Missouri river accesses, conservation areas,
+    land trusts): a closed area a named trail runs into is dropped. Tribal areas always stay."""
+    lines = [shapely.LineString(t["coords"]) for t in trails
+             if t.get("name") and len(t.get("coords") or []) > 1 and t.get("source") not in ("via", "combo")]
+    if not lines:
+        return areas
+    tree = shapely.STRtree(lines)
+    kept, dropped = [], []
+    for a in areas:
+        if a["kind"] == "closed" and len(tree.query(shapely.Polygon(a["rings"][0], a["rings"][1:]), predicate="intersects")):
+            dropped.append(a["name"])
+            continue
+        kept.append(a)
+    if dropped:
+        log(f"PAD-US closed areas dropped because a named trail runs into them: {sorted(set(dropped))}")
+    return kept

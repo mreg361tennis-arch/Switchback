@@ -506,7 +506,7 @@ def main(argv=None):
     # who manages the land each trail starts on (USGS PAD-US, public domain)
     from . import padus
     land = padus.assign(trails, padus.load(region.get("state", ""), args.cache, grab, log=log))
-    land_areas = padus.restricted(region.get("state", ""), args.cache, bbox, log=log)
+    land_areas = padus.restricted(region.get("state", ""), args.cache, bbox, log=log, trails=trails)
     log(f"land managers at trail starts: {sorted(land.items(), key=lambda x: -x[1])[:15]}")
     # Forest Service fee, pass and permit notes at sites near our trails' starts
     fees = parkinfo.sites_near_trails(parkinfo.forest_sites(grab), trails)

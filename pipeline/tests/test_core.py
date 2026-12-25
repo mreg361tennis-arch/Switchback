@@ -349,3 +349,14 @@ def test_gnis_parse_keeps_hike_places():
     from switchback_data.gnis import kind_for
     assert kind_for("Reservoir", "Alfa Fia Tank") == "tank" and kind_for("Reservoir", "Nims Lake") == "lake"
     assert kind_for("Valley", "Rhyolite Canyon") == "canyon"
+
+
+def test_closed_areas_a_named_trail_runs_into_are_dropped_tribal_kept():
+    from switchback_data.padus import keep_open_trails
+    sq = [[0, 0], [1, 0], [1, 1], [0, 1], [0, 0]]
+    far = [[5, 5], [6, 5], [6, 6], [5, 6], [5, 5]]
+    areas = [{"name": "River Access", "kind": "closed", "rings": [sq]},
+             {"name": "Reservation", "kind": "tribal", "rings": [sq]},
+             {"name": "Private Ranch", "kind": "closed", "rings": [far]}]
+    trails = [{"name": "Hamburg Trail", "source": "osm", "coords": [[-0.5, 0.5], [0.5, 0.5]]}]
+    assert [a["name"] for a in keep_open_trails(areas, trails)] == ["Reservation", "Private Ranch"]
