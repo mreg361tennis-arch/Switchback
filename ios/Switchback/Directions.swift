@@ -74,7 +74,15 @@ struct DirectionsView: View {
                         }
                         if let f = from, f.kind != "me" {
                             if f.drivable == false {
-                                Text("No road or car park is mapped near \(f.name).").font(.caption).foregroundStyle(.secondary)
+                                if let pk = NearestParking.pick(for: f.coord, places: store.places, trails: store.trails, builder: store.routeBuilder(at: f.coord)) {
+                                    Button { openDrive(to: pk.coord) } label: {
+                                        Label("Drive to nearest parking: \(pk.name)", systemImage: "car.fill").font(.headline)
+                                    }
+                                    .accessibilityIdentifier("driveToParking")
+                                    Text(NearestParking.walkLine(pk, to: f.name)).font(.caption).foregroundStyle(.secondary)
+                                } else {
+                                    Text("No road or car park is mapped near \(f.name).").font(.caption).foregroundStyle(.secondary)
+                                }
                             } else {
                                 Button { openDrive(to: f.driveTo ?? f.coord) } label: {
                                     Label("Drive to \(f.name)", systemImage: "car.fill").font(.headline)

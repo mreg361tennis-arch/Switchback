@@ -147,11 +147,18 @@ extension AllTrailsBrowser {
         // 2. a hike built on our trails to the page's name and figures: one that fits everything is the card,
         // several are a choice, a partial one is only a probable route
         var partial: HikeBuilder.Built?
-        if offerBuilt, let p = near, let b = store.routeBuilder(at: p) {
+        if offerBuilt, let p = near, let b = store.matchBuilder(at: p) {
             message = "Building \(page.name) from our trails…"
             let ps = store.places.filter { Geo.distance($0.coord, p) <= 40_000 }
             let land = store.landAreas
-            let built = await Task.detached(priority: .userInitiated) { HikeBuilder.build(page, at: p, places: ps, builder: b, land: land, id: id) }.value
+            let plain = store.routeBuilder(at: p)
+            let built = await Task.detached(priority: .userInitiated) {
+                HikeBuilder.build(page, at: p, places: ps, builder: b, land: land, id: id).map { r in
+                    var r = r
+                    if let pl = plain, let pcs = r.trail.pieces { r.trail.pieces = pl.renumber(pcs) }   // the data's own edge numbers
+                    return r
+                }
+            }.value
             let fits = built.filter(\.fits)
             if fits.count == 1 { card = fits[0].trail }
             if fits.count > 1 {

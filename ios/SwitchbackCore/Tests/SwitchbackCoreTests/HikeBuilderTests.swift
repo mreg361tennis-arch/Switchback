@@ -17,7 +17,7 @@ final class HikeBuilderTests: XCTestCase {
                      difficulty: .easy, minutes: 10, routeType: .outAndBack, maxEleM: 0, minEleM: 0, startEleM: 0, coords: pts,
                      display: [pts], profile: prof, bbox: [0, 0, 0, 0], downloadBytes: nil)
     }
-    func builder(names: [String: String] = [:], routes: [OsmRoute] = []) -> RouteBuilder {
+    func builder(names: [String: String] = [:], routes: [OsmRoute] = [], cutAt: [Place] = []) -> RouteBuilder {
         let ridge = trail("ridge", names["ridge"] ?? "Ridge Trail", [P(0, 0), P(1000, 0), P(1000, 1000)]) { 1000 + $0 * 0.1 }
         let canyon = trail("canyon", names["canyon"] ?? "Canyon Trail", [P(1000, 1000), P(0, 1000), P(0, 0)]) { 1200 - $0 * 0.1 }
         let middle = trail("middle", names["middle"] ?? "Middle Trail", [P(500, 0), P(500, 1000)]) { _ in 1050 }
@@ -28,7 +28,7 @@ final class HikeBuilderTests: XCTestCase {
             NetEdge(line: "canyon", a0: 500, a1: 2000, n0: 3, n1: 0, length: 1500),
             NetEdge(line: "middle", a0: 0, a1: 1000, n0: 1, n1: 3, length: 1000),
         ])
-        return RouteBuilder(network: net, trails: [ridge, canyon, middle], routes: routes)
+        return RouteBuilder(network: net, trails: [ridge, canyon, middle], routes: routes, places: cutAt)
     }
     lazy var places = [Place(name: "Ridge Trailhead", kind: "trailhead", coord: P(0, 0)),
                        Place(name: "Eagle Point", kind: "viewpoint", coord: P(500, 1000))]
@@ -212,5 +212,54 @@ extension HikeBuilderTests {
             let pg = page("Eagle Point via Middle Trail", t.lengthM, "Out & back")
             XCTAssertTrue(MatchCheck.differences(pg, t, land: [box]).contains { $0.hasPrefix("land") })
         }
+    }
+}
+
+
+extension HikeBuilderTests {
+    /// 0.7.4: a trailhead with no car park still starts a hike; a named place mid-trail can be the turnaround;
+    /// a named trail with no trailhead starts at its own start; numbers in a place's name must agree.
+    func testTrailheadWithoutParkingStillStarts() {
+        var th = places[0]; th.drivable = false
+        let r = HikeBuilder.build(page("Eagle Point via Middle Trail", 3000, "Out & back"), at: P(0, 0), places: [th, places[1]], builder: builder(), id: "b")
+        XCTAssertTrue(r.first?.fits == true)
+    }
+
+    func testTurnsAroundAtANamedPlaceMidTrail() {
+        let lookout = Place(name: "Lookout", kind: "viewpoint", coord: P(1000, 400))   // 1,400 m along Ridge Trail, no junction there
+        let ps = places + [lookout]
+        let pg = page("Lookout via Ridge Trail", 2800, "Out & back")
+        XCTAssertFalse(HikeBuilder.build(pg, at: P(0, 0), places: ps, builder: builder(), id: "b").contains(where: \.fits))
+        let r = HikeBuilder.build(pg, at: P(0, 0), places: ps, builder: builder(cutAt: ps), id: "b")
+        XCTAssertTrue(r.first?.fits == true, "\(r.map { ($0.trail.lengthM, $0.coverage, $0.namedShare) })")
+        XCTAssertEqual(r.first?.trail.lengthM ?? 0, 2800, accuracy: 10)
+        XCTAssertTrue(r.first?.trail.matchNote?.contains("turning around at Lookout") == true)
+        // pieces made on the cut network carry the data's own edge numbers again
+        if let pcs = r.first?.trail.pieces {
+            let plain = builder()
+            XCTAssertTrue(plain.renumber(pcs).allSatisfy { $0.edge < plain.network.edges.count && plain.network.edges[$0.edge].line == $0.line })
+        }
+    }
+
+    func testANamedTrailWithNoTrailheadStartsAtItsOwnStart() {
+        let r = HikeBuilder.build(page("Canyon Trail", 4000, "Out & back"), at: P(1000, 1000), places: [], builder: builder(), id: "b")
+        XCTAssertTrue(r.contains(where: \.fits), "\(r.map { ($0.trail.lengthM, $0.coverage, $0.namedShare) })")
+    }
+
+    func testNumbersInAPlaceNameMustAgree() {
+        let pw = HikeBuilder.pageWords("1.5 Mile Resthouse via Bright Angel Trail")
+        XCTAssertNil(HikeBuilder.accounts("3 Mile Resthouse", in: pw))
+        XCTAssertNotNil(HikeBuilder.accounts("1.5 Mile Resthouse", in: pw))
+        XCTAssertNotNil(HikeBuilder.accounts("3 Mile Resthouse", in: HikeBuilder.pageWords("3-Mile Resthouse via Bright Angel Trail")))
+    }
+
+    func testNearestParkingWhenTheTrailheadHasNone() {
+        var th = Place(name: "Summit Trailhead", kind: "trailhead", coord: P(1000, 1000)); th.drivable = false
+        var lot = places[0]; lot.drivable = true
+        let pk = NearestParking.pick(for: th.coord, places: [th, lot], trails: [], builder: builder())
+        XCTAssertEqual(pk?.name, "Ridge Trailhead")
+        XCTAssertEqual(pk?.walkM ?? 0, 2000, accuracy: 20)
+        XCTAssertEqual(pk?.onTrails, true)
+        XCTAssertTrue(NearestParking.walkLine(pk!, to: "Summit Trailhead").contains("Not counted in the hike"))
     }
 }

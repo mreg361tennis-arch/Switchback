@@ -217,8 +217,9 @@ public final class RouteBuilder: @unchecked Sendable {
     /// The area's hiking route relations, for building a hike to a page's name.
     public let routes: [OsmRoute]
 
-    public init(network: TrailNetwork, trails: [Trail], routes: [OsmRoute] = []) {
-        self.network = network
+    /// With `places`, each trail is also cut at the named places beside it (Cedar Ridge mid-way down South Kaibab),
+    /// so a hike can turn around there; for building hikes only, since edge numbers then differ from the data's.
+    public init(network: TrailNetwork, trails: [Trail], routes: [OsmRoute] = [], places: [Place] = []) {
         self.routes = routes
         var lines: [String: Polyline] = [:], names: [String: String] = [:], info: [String: Trail] = [:]
         var profiles: [String: (d: [Double], e: [Double], scale: Double)] = [:]
@@ -230,6 +231,8 @@ public final class RouteBuilder: @unchecked Sendable {
             if pd.count > 1, pl.length > 0 { profiles[t.id] = (pd, pe, (pd.last ?? plen) / pl.length) }
         }
         for (i, c) in network.connectors.enumerated() { lines["c\(i)"] = Polyline(c); names["c\(i)"] = "" }
+        let network = places.isEmpty ? network : RouteBuilder.split(network, lines: lines, at: places)
+        self.network = network
         self.lines = lines; self.names = names; self.profiles = profiles; self.trailInfo = info
         var adj = Array(repeating: [(node: Int, edge: Int)](), count: network.nodes.count)
         var byLine: [String: [Int]] = [:]
@@ -245,6 +248,54 @@ public final class RouteBuilder: @unchecked Sendable {
                           maxLon: pl.points.map(\.lon).max() ?? 0, maxLat: pl.points.map(\.lat).max() ?? 0))
         }
         self.boxes = boxes
+    }
+
+    static func split(_ network: TrailNetwork, lines: [String: Polyline], at places: [Place]) -> TrailNetwork {
+        var net = network
+        var byLine: [String: [Int]] = [:]
+        for (k, e) in net.edges.enumerated() { byLine[e.line, default: []].append(k) }
+        let boxes = lines.compactMap { id, pl -> (String, Polyline, Double, Double, Double, Double)? in
+            guard byLine[id] != nil, !pl.points.isEmpty else { return nil }
+            return (id, pl, pl.points.map(\.lon).min()!, pl.points.map(\.lat).min()!, pl.points.map(\.lon).max()!, pl.points.map(\.lat).max()!)
+        }
+        var cuts: [Int: [(along: Double, at: LonLat)]] = [:]
+        for p in places where !["trailhead", "canyon", "creek", "tank", "lake", "saved", "me"].contains(p.kind) {
+            let d = 0.002
+            for (id, pl, x0, y0, x1, y1) in boxes where p.coord.lon >= x0 - d && p.coord.lon <= x1 + d && p.coord.lat >= y0 - d && p.coord.lat <= y1 + d {
+                let pr = pl.project(p.coord)
+                guard pr.distanceFromLine <= 150 else { continue }
+                for k in byLine[id]! {
+                    let e = net.edges[k]
+                    if min(e.a0, e.a1) + 100 < pr.along, pr.along < max(e.a0, e.a1) - 100 { cuts[k, default: []].append((pr.along, pr.point)) }
+                }
+            }
+        }
+        for (k, cs) in cuts {
+            let e = net.edges[k], span = abs(e.a1 - e.a0)
+            guard span > 0 else { continue }
+            var pa = e.a0, pn = e.n0, pieces: [NetEdge] = []
+            for c in cs.sorted(by: { e.a1 >= e.a0 ? $0.along < $1.along : $0.along > $1.along }) where abs(c.along - pa) >= 30 && abs(e.a1 - c.along) >= 30 {
+                net.nodes.append(c.at)
+                let m = net.nodes.count - 1
+                pieces.append(NetEdge(line: e.line, a0: pa, a1: c.along, n0: pn, n1: m, length: abs(c.along - pa) * e.length / span))
+                pa = c.along; pn = m
+            }
+            guard !pieces.isEmpty else { continue }
+            pieces.append(NetEdge(line: e.line, a0: pa, a1: e.a1, n0: pn, n1: e.n1, length: abs(e.a1 - pa) * e.length / span))
+            net.edges[k] = pieces[0]
+            net.edges.append(contentsOf: pieces.dropFirst())
+        }
+        return net
+    }
+
+    /// Pieces made on a builder whose network was cut at places, numbered by this builder's edges instead.
+    public func renumber(_ pieces: [RoutePiece]) -> [RoutePiece] {
+        pieces.map { p in
+            var q = p
+            let mid = (p.from + p.to) / 2
+            if let k = edgesByLine[p.line]?.first(where: { network.edges[$0].a0 <= mid + 0.01 && mid <= network.edges[$0].a1 + 0.01 }) { q.edge = k }
+            return q
+        }
     }
 
     public func name(of line: String) -> String { names[line] ?? "" }
@@ -1026,5 +1077,37 @@ extension RouteBuilder {
     /// Network points near a place: the nearest trail within `within` metres.
     public func nearestTrailheads(to p: LonLat, among trailheads: [LonLat], limit: Int = 3) -> [(LonLat, Double)] {
         trailheads.map { ($0, Geo.distance($0, p)) }.sorted { $0.1 < $1.1 }.prefix(limit).map { ($0.0, $0.1) }
+    }
+}
+
+/// Where to drive when a trailhead has no road or car park of its own: the nearest one that has, and the walk
+/// from there to the trailhead (along our trails where they connect), kept apart from the hike's own distance.
+public enum NearestParking {
+    public struct Pick: Hashable, Sendable {
+        public var name: String
+        public var coord: LonLat
+        public var walkM: Double
+        /// the walk follows our trails; false: straight-line distance only
+        public var onTrails: Bool
+    }
+
+    public static func pick(for trailhead: LonLat, places: [Place], trails: [Trail], builder: RouteBuilder?,
+                            within: Double = 5_000) -> Pick? {
+        var cands: [(String, LonLat)] = places.filter { $0.kind == "trailhead" && $0.drivable == true }
+            .map { ($0.name, $0.driveTo ?? $0.coord) }
+        for t in trails { if let pk = t.parking { cands.append((pk.name.isEmpty ? "the \(t.name) car park" : pk.name, pk.coord)) } }
+        let near = cands.map { ($0, Geo.distance($0.1, trailhead)) }.filter { $0.1 > 30 && $0.1 <= within }
+        guard let best = near.min(by: { $0.1 < $1.1 }) else { return nil }
+        if let b = builder, let a = b.snap(best.0.1, within: 300), let z = b.snap(trailhead, within: 150),
+           let ps = b.path(from: a, to: z) {
+            let m = ps.reduce(0.0) { $0 + $1.length }
+            if m <= 3 * best.1 + 500 { return Pick(name: best.0.0, coord: best.0.1, walkM: m, onTrails: true) }
+        }
+        return Pick(name: best.0.0, coord: best.0.1, walkM: best.1, onTrails: false)
+    }
+
+    /// One line under the button: the walk from the car park, said apart from the hike.
+    public static func walkLine(_ p: Pick, to trailhead: String) -> String {
+        "Then walk \(p.onTrails ? "" : "about ")\(Units.miles(p.walkM)) to \(trailhead)\(p.onTrails ? "" : " (straight-line)"). Not counted in the hike."
     }
 }

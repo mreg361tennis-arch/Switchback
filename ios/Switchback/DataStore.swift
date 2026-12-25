@@ -132,6 +132,20 @@ final class DataStore: ObservableObject {
     private(set) var routeBuilder: RouteBuilder?
     private var builders: [(RegionInfo, RouteBuilder)] = []
     private var builderCache: [String: RouteBuilder] = [:]
+    /// For building hikes to an AllTrails page: the same network cut at named places, made when first needed.
+    private var matchSources: [String: (key: String, net: TrailNetwork, trails: [Trail], routes: [OsmRoute], places: [Place])] = [:]
+    private var matchCache: [String: RouteBuilder] = [:]
+    func matchBuilder(at p: LonLat) -> RouteBuilder? {
+        guard let r = builders.first(where: { r, _ in r.bbox.count == 4 && p.lon >= r.bbox[0] && p.lon <= r.bbox[2] && p.lat >= r.bbox[1] && p.lat <= r.bbox[3] })?.0
+                ?? builders.min(by: { a, b in
+                    Geo.distance(p, LonLat((a.0.bbox[0] + a.0.bbox[2]) / 2, (a.0.bbox[1] + a.0.bbox[3]) / 2))
+                        < Geo.distance(p, LonLat((b.0.bbox[0] + b.0.bbox[2]) / 2, (b.0.bbox[1] + b.0.bbox[3]) / 2)) })?.0,
+              let src = matchSources[r.id] else { return routeBuilder(at: p) }
+        if let b = matchCache[src.key] { return b }
+        let b = RouteBuilder(network: src.net, trails: src.trails, routes: src.routes, places: src.places)
+        matchCache = [src.key: b]
+        return b
+    }
     /// The route builder for the region or square holding this point (the first region's when none does).
     func routeBuilder(at p: LonLat?) -> RouteBuilder? {
         guard let p else { return routeBuilder }
@@ -495,6 +509,7 @@ final class DataStore: ObservableObject {
             let rb = builderCache[k] ?? RouteBuilder(network: net, trails: bd.trails.filter { !$0.isVia }, routes: bd.routes ?? [])
             builderCache[k] = rb
             made.append((bd.region, rb))
+            matchSources[bd.region.id] = (k, net, bd.trails.filter { !$0.isVia }, bd.routes ?? [], bd.places ?? [])
         }
         let live = Set(bundles.map { $0.region.id + "|" + $0.builtAt })
         builderCache = builderCache.filter { live.contains($0.key) }

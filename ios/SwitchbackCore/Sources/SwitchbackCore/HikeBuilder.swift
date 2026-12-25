@@ -64,6 +64,8 @@ public enum HikeBuilder {
     static func accounts(_ name: String, in page: Set<String>) -> Set<String>? {
         let w = TrailMatcher.tokens(name).filter { !$0.allSatisfy(\.isNumber) }
         guard !w.isEmpty else { return nil }
+        // a number in the name has to be the page's too: "3 Mile Resthouse" is not "1.5 Mile Resthouse"
+        guard pageWords(name).intersection(Set(numberWords.values).union(["half"])).isSubset(of: page) else { return nil }
         let joined = w.joined()
         if page.contains(joined), joined.count >= 5 { return [joined] }
         let ws = Set(w), hit = TrailMatcher.common(ws, page)
@@ -161,10 +163,10 @@ public enum HikeBuilder {
 
         var targets: [LonLat] = goals.map { $0.0.coord }
         for (k, e) in net.edges.enumerated() where named[e.line] != nil || relEdges[k] != nil { targets.append(net.nodes[e.n0]) }
-        // real trailheads only: one with a road or a car park
+        // trailheads, with or without a car park of their own (South Kaibab's has none; directions go to the nearest)
         let near = min(L / 2, 6000)
         var starts: [(node: Int, name: String, d: Double)] = []
-        for p in places where p.kind == "trailhead" && p.drivable != false && Geo.distance(p.coord, here) <= area {
+        for p in places where p.kind == "trailhead" && Geo.distance(p.coord, here) <= area {
             guard let sp = b.snap(p.coord, within: 150) else { continue }
             let e = net.edges[sp.edge]
             let n = abs(sp.along - e.a0) <= abs(sp.along - e.a1) ? e.n0 : e.n1
@@ -183,12 +185,21 @@ public enum HikeBuilder {
         starts.sort { $0.d < $1.d }
         starts.removeAll { blocked.contains($0.node) }
         starts = Array(starts.prefix(30))
+        // a named trail with no trailhead or car park of ours (Shaw Peak #251): its own start, tried after the real ones
+        for lid in named.keys {
+            guard let t = b.trailInfo[lid], Geo.distance(t.start, here) <= area,
+                  !starts.contains(where: { Geo.distance(net.nodes[$0.node], t.start) <= 1500 }),
+                  let sp = b.snap(t.start, within: 100) else { continue }
+            let e = net.edges[sp.edge]
+            let n = abs(sp.along - e.a0) <= abs(sp.along - e.a1) ? e.n0 : e.n1
+            if !blocked.contains(n), !starts.contains(where: { $0.node == n }) { starts.append((n, "the \(t.name) start", 1e6)) }
+        }
 
         struct Cand { var start: String; var edges: [(k: Int, fwd: Bool)]; var turn: Int?; var cheap: Double; var oneWay = false }
         // where a one-way hike can end: any trailhead with a road or car park, or a named trail's car park
         var ends = Set(starts.map(\.node))
         if oneWay {
-            for p in places where p.kind == "trailhead" && p.drivable != false && Geo.distance(p.coord, here) <= area {
+            for p in places where p.kind == "trailhead" && Geo.distance(p.coord, here) <= area {
                 guard let sp = b.snap(p.coord, within: 150) else { continue }
                 let e = net.edges[sp.edge]
                 ends.insert(abs(sp.along - e.a0) <= abs(sp.along - e.a1) ? e.n0 : e.n1)
@@ -332,7 +343,10 @@ public enum HikeBuilder {
                 && LandCheck.crossings(t.coords, nearLand).isEmpty
             let ks = Set(c.edges.map(\.k))
             let total = ks.reduce(0.0) { $0 + net.edges[$1].length }
-            if out.contains(where: { o in o.1.intersection(ks).reduce(0.0) { $0 + net.edges[$1].length } >= 0.85 * total }) { continue }
+            // a near copy of a route already kept: skipped, unless this one fits and the kept one doesn't
+            let dup = { (o: (Built, Set<Int>)) in o.1.intersection(ks).reduce(0.0) { $0 + net.edges[$1].length } >= 0.85 * total }
+            if out.contains(where: dup), !fits || out.contains(where: { dup($0) && $0.0.fits }) { continue }
+            out.removeAll(where: dup)
             t.source = "alltrails"
             t.routeType = c.turn != nil ? .outAndBack : .loop     // a one-way route reads as point to point by its ends
             // a mapped route the name gives says more than the trail names its stretches carry

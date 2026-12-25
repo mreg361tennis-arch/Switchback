@@ -686,7 +686,17 @@ struct NavigateTrailCard: View {
         let th = trailhead
         VStack(spacing: 4) {
             if th?.drivable == false {
-                Text("No road or car park is mapped at \(th?.name ?? "the start").").font(.caption).foregroundStyle(.secondary)
+                if let pk = NearestParking.pick(for: th!.coord, places: store.places, trails: store.trails, builder: store.routeBuilder(at: th!.coord)) {
+                    Button { openDrive(to: pk.coord) } label: {
+                        Label("Directions to nearest parking", systemImage: "car.fill").font(.headline).frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent).tint(Color.brand).controlSize(.large)
+                    .accessibilityIdentifier("directionsToParking")
+                    Text("\(th!.name) has no car park. Drives to \(pk.name). " + NearestParking.walkLine(pk, to: th!.name))
+                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                } else {
+                    Text("No road or car park is mapped at \(th?.name ?? "the start").").font(.caption).foregroundStyle(.secondary)
+                }
             } else {
                 Button { openDrive(to: th?.driveTo ?? th?.coord ?? trail.start) } label: {
                     Label("Directions to trailhead", systemImage: "car.fill").font(.headline).frame(maxWidth: .infinity)

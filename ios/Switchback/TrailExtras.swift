@@ -557,9 +557,18 @@ struct PhotoStrip: View {
 
 struct GettingThereSection: View {
     var trail: Trail
+    @EnvironmentObject var store: DataStore
     @State private var askDrive = false
 
-    private var destination: LonLat { trail.parking?.coord ?? trail.start }
+    private var destination: LonLat { trail.parking?.coord ?? nearestParking?.coord ?? trail.start }
+    /// When the trail's start has no road or car park of its own: the nearest one, and the walk from it.
+    private var nearestParking: NearestParking.Pick? {
+        guard trail.parking == nil,
+              let th = store.places.filter({ $0.kind == "trailhead" && Geo.distance($0.coord, trail.start) < 300 })
+                .min(by: { Geo.distance($0.coord, trail.start) < Geo.distance($1.coord, trail.start) }),
+              th.drivable == false else { return nil }
+        return NearestParking.pick(for: th.coord, places: store.places, trails: store.trails, builder: store.routeBuilder(at: th.coord))
+    }
     private var shuttleStop: String? { SedonaShuttle.stop(names: [trail.name, trail.parking?.name ?? ""]) }
 
     var body: some View {
@@ -568,6 +577,9 @@ struct GettingThereSection: View {
             if let p = trail.parking {
                 Text("\(p.name.isEmpty ? "Public parking" : p.name), \(Units.shortDistance(p.distM)) from the trail start (OpenStreetMap).")
                     .font(.subheadline)
+            } else if let pk = nearestParking {
+                Text("The trailhead has no car park. Directions go to the nearest parking, \(pk.name). " + NearestParking.walkLine(pk, to: "the trailhead"))
+                    .font(.subheadline).foregroundStyle(.secondary)
             } else {
                 Text("No mapped public parking within a third of a mile; directions go to the trail start.").font(.subheadline).foregroundStyle(.secondary)
             }
@@ -596,7 +608,8 @@ struct GettingThereSection: View {
                 .accessibilityIdentifier("shuttleNote")
             }
         }
-        .confirmationDialog("Directions to \(trail.parking?.name.isEmpty == false ? trail.parking!.name : "the trailhead")", isPresented: $askDrive) {
+        .confirmationDialog("Directions to \(trail.parking?.name.isEmpty == false ? trail.parking!.name : nearestParking.map { "the nearest parking, \($0.name)" } ?? "the trailhead")",
+                            isPresented: $askDrive) {
             Button("Apple Maps") { open(apple: true) }
             Button("Google Maps") { open(apple: false) }
         }
