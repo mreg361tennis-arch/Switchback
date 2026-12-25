@@ -32,6 +32,19 @@ struct TrailDetailView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     PhotoHero(extras: extras, trail: trail) { withAnimation { reader.scrollTo("trailMap", anchor: .top) } }
+                        .overlay(alignment: .topTrailing) {
+                            // save from the top of the page, the same saved state as the Save button below
+                            let saved = store.savedIds.contains(self.trail.id)
+                            Button { store.toggleSaved(self.trail) } label: {
+                                Image(systemName: saved ? "heart.fill" : "heart")
+                                    .font(.title3.weight(.semibold)).foregroundStyle(saved ? Color.red : Color.white)
+                                    .frame(width: 44, height: 44)
+                                    .background(.black.opacity(0.35), in: Circle())
+                            }
+                            .padding(12)
+                            .accessibilityLabel(saved ? "Saved. Tap to remove from Saved" : "Save this trail")
+                            .accessibilityIdentifier("heroSaveHeart")
+                        }
                     VStack(alignment: .leading, spacing: 16) {
                         Group {
                             header(trail)
