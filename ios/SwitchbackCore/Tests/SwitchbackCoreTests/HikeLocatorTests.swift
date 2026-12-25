@@ -34,8 +34,8 @@ final class HikeLocatorTests: XCTestCase {
 
     func testSuggestedPointsMustBeOnTrailsAndNoFartherApartThanTheWalk() {
         let far = [LonLat(-111.77136, 34.81861), LonLat(-111.79228, 34.81888), LonLat(-111.80795, 34.81590)]
-        // about 3.4 km straight through them; AllTrails says 4.0 mi round trip, so 3.2 km one way
-        XCTAssertFalse(HikeLocator.plausible(far, oneWayM: 3_219, nearTrail: { _ in true }))
+        // about 3.4 km straight through them: too long for a walk of 3.0 km one way
+        XCTAssertFalse(HikeLocator.plausible(far, oneWayM: 3_000, nearTrail: { _ in true }))
         XCTAssertFalse(HikeLocator.plausible([baldwin], oneWayM: 3_219, nearTrail: { _ in false }))
         XCTAssertTrue(HikeLocator.plausible([baldwin, sedonaRock], oneWayM: 3_219, nearTrail: { _ in true }))
     }

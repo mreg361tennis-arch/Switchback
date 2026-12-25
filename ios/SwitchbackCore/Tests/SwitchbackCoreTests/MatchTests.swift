@@ -63,7 +63,8 @@ final class MatchTests: XCTestCase {
     }
 
     func testProbableRouteTurnsAroundAtThePagesDistance() {
-        let page = AllTrailsPage(name: "Boynton Canyon Trail", miles: 5.0, gainFeet: 450, routeType: "Out & back", near: nil, region: nil, url: "x")
+        // no climb given: our flat test trail can't be judged on it (a probable route must fit the climb when there is one)
+        let page = AllTrailsPage(name: "Boynton Canyon Trail", miles: 5.0, gainFeet: nil, routeType: "Out & back", near: nil, region: nil, url: "x")
         let ours = trail("Boynton Canyon Trail", oneWayM: 4900)   // 6.1 mi there and back: too long for a close match
         XCTAssertNil(TrailMatcher.best(page, among: [ours]))
         guard let made = ProbableRoute.fromOurTrails(page, among: [ours], id: "at-1") else { return XCTFail() }
