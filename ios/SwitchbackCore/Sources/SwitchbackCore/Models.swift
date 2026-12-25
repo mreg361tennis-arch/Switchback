@@ -475,7 +475,8 @@ public enum BeforeYouGo {
             out.append(Line(title: "Enters \(e.park) at \(Units.miles(e.along))",
                             detail: "Check for a pass or permit here.", link: parks.first { $0.id == e.parkId }.flatMap(link)))
         }
-        let inParks = parks.filter { $0.id == t.parkId || (t.entries ?? []).contains(where: { e in e.parkId == $0.id }) }
+        let entryIds = Set((t.entries ?? []).map(\.parkId))
+        let inParks = parks.filter { $0.id == t.parkId || entryIds.contains($0.id) }
         for p in inParks {
             let who = "\(p.manager ?? "") \(p.designation) \(p.name)".lowercased()
             if who.contains("national park service") || p.designation == "National Park" || who.contains("national park") && !who.contains("state") {
