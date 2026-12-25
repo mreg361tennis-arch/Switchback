@@ -242,7 +242,7 @@ final class TrailExtras: ObservableObject {
         try? d.write(to: cacheURL(t.id), options: .atomic)
     }
 
-    /// Geotagged Commons photos near the start and the middle of the route (both asked at once), checked by
+    /// Geotagged Commons photos near the start, the middle, the far end and the named landmark (asked at once), checked by
     /// PhotoPick and best first.
     /// nil when neither lookup got an answer.
     static func lookup(trail: Trail, names: Set<String>, preload: Bool = false) async -> [(CommonsPhoto, URL, Int)]? {
@@ -260,11 +260,17 @@ final class TrailExtras: ObservableObject {
         let mid = trail.coords.isEmpty ? trail.start : trail.coords[trail.coords.count / 2]
         async let a = query(trail.start)
         async let b = query(mid)
-        let ra = await a, rb = await b
+        // and the far end (the turnaround of an out and back) and the landmark the name gives (the rock itself)
+        let far = trail.coords.max { Geo.distance($0, trail.start) < Geo.distance($1, trail.start) } ?? trail.start
+        let nameWords = NameMatch.words(trail.name)
+        let mark = (trail.landmarks ?? []).first { !NameMatch.words($0.name).isDisjoint(with: nameWords) }?.coord
+        async let c = Geo.distance(far, mid) > 400 ? query(far) : [:]
+        async let d = mark.map { m in Geo.distance(m, far) > 400 && Geo.distance(m, mid) > 400 } == true ? query(mark!) : [:]
+        let ra = await a, rb = await b, rc = await c, rd = await d
         if ra == nil && rb == nil { return nil }
         var pages: [String: [String: Any]] = [:]
-        for (_, v) in (ra ?? [:]).merging(rb ?? [:], uniquingKeysWith: { x, _ in x }) {
-            if let t = v["title"] as? String { pages[t] = v }
+        for part in [ra, rb, rc, rd] {
+            for (_, v) in part ?? [:] { if let t = v["title"] as? String, pages[t] == nil { pages[t] = v } }
         }
         let key = NameMatch.words(trail.name)
         var rows: [(CommonsPhoto, URL, Int)] = []
