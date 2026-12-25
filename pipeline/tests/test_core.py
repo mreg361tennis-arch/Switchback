@@ -145,8 +145,20 @@ def test_choose_prefers_osm_when_complete():
 def test_choose_prefers_official_when_osm_partial():
     osm = build_pieces([[P(0, 0), P(300, 0)]])[0]
     off = build_pieces([[P(0, 10), P(1100, 10)]])[0]
+    out = choose([Candidate("x", "X Trail", "osm", osm, {}), Candidate("x", "X", "usfs", off, {})])
+    assert out[0].source == "usfs" and out[0].name == "X Trail"
+
+
+def test_park_service_lines_never_become_the_trail():
+    # NPS Public Trails says it isn't for navigation: it checks our line, and alone it adds no trail
+    osm = build_pieces([[P(0, 0), P(300, 0)]])[0]
+    off = build_pieces([[P(0, 10), P(1100, 10)]])[0]
     out = choose([Candidate("x", "X Trail", "osm", osm, {}), Candidate("x", "X", "nps", off, {})])
-    assert out[0].source == "nps" and out[0].name == "X Trail"
+    assert len(out) == 1 and out[0].source == "osm" and "official_source" not in out[0].meta
+    assert choose([Candidate("y", "Y", "nps", off, {})]) == []
+    full = build_pieces([[P(0, 0), P(1000, 0)]])[0]
+    out = choose([Candidate("x", "X Trail", "osm", full, {}), Candidate("x", "X", "nps", off, {})])
+    assert out[0].source == "osm" and out[0].meta.get("official_source") == "nps"
 
 
 def test_lollipop_drawn_as_one_way():
