@@ -170,12 +170,14 @@ def main(argv=None):
         f"{od.vehicle_tracks} named roads open to vehicles left out of the trail list")
     log(f"borderline tracks kept (name says trail, tags say nothing about vehicles): {sorted(od.borderline_tracks)}")
 
+    gaps = []
     log("NPS trails")
     try:
         nps = sources.nps_trails(grab)
     except Exception as e:
         log("NPS failed:", e)
         nps = []
+        gaps.append("NPS trails")
     log(f"NPS: {len(nps)} features; units: {Counter(f['properties'].get('UNITCODE') for f in nps).most_common(8)}")
     log("USFS trails")
     try:
@@ -183,7 +185,12 @@ def main(argv=None):
     except Exception as e:
         log("USFS failed:", e)
         usfs = []
+        gaps.append("Forest Service trails")
     log(f"USFS: {len(usfs)} features")
+    if gaps and not os.environ.get("ALLOW_SHRINK"):
+        # a government service down for the day would publish this area without its official lines
+        log(f"STOP: {' and '.join(gaps)} didn't answer; keeping the published data. Set ALLOW_SHRINK=1 to publish anyway.")
+        sys.exit(3)
 
     cands = trails_mod.collect_candidates(od.named_ways, od.route_ways, nps, usfs)
     log(f"candidates: {len(cands)} ({Counter(c.source for c in cands)})")
