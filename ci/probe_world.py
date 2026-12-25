@@ -18,6 +18,8 @@ if "land" in sys.argv[1:]:
     import os, subprocess, zipfile
     from collections import Counter
     subprocess.run([sys.executable, "-m", "pip", "install", "-q", "pyogrio", "shapely", "pyproj"], check=True)
+    import importlib, site
+    site.addsitedir(site.getusersitepackages()); importlib.invalidate_caches()
     import pyogrio, shapely
     from pyproj import Transformer
     PTS = {"Mount Baldy summit": (-109.562619, 33.905954), "West Baldy #94 line end": (-109.5593, 33.9111),
