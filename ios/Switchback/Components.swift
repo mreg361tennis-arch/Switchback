@@ -102,7 +102,7 @@ struct ElevationChart: View {
                          y: .value("Elevation", p.elevation * Units.feetPerMeter), series: .value("Stretch", "trail"))
                     .foregroundStyle(Color.brand)
             }
-            ClimbLines(profile: profile, width: compact ? 2.5 : 3)
+            ClimbLines(profile: profile, width: compact ? 2.5 : 3, base: minE - pad)
             if let m = marker {
                 RuleMark(x: .value("You", m / Units.metersPerMile))
                     .foregroundStyle(Color.blue)
@@ -130,13 +130,17 @@ func climbPoints(_ p: [ProfilePoint], _ r: ClosedRange<Double>) -> [ProfilePoint
 struct ClimbLines: ChartContent {
     var profile: [ProfilePoint]
     var width: CGFloat = 3
+    /// the chart's bottom, in feet
+    var base: Double? = nil
     var body: some ChartContent {
+        // steep stretches shaded from the line down to the bottom of the chart; the line itself keeps one color
+        let base = self.base ?? (profile.map(\.elevation).min() ?? 0) * Units.feetPerMeter
         ForEach(Array(ProfileMath.climbStretches(profile).enumerated()), id: \.offset) { i, s in
             ForEach(Array(climbPoints(profile, s.range).enumerated()), id: \.offset) { _, q in
-                LineMark(x: .value("Distance", q.distance / Units.metersPerMile), y: .value("Elevation", q.elevation * Units.feetPerMeter),
+                AreaMark(x: .value("Distance", q.distance / Units.metersPerMile),
+                         yStart: .value("Base", base), yEnd: .value("Elevation", q.elevation * Units.feetPerMeter),
                          series: .value("Stretch", "climb\(i)"))
-                    .foregroundStyle(s.big ? Color.red : Color.orange)
-                    .lineStyle(StrokeStyle(lineWidth: width, lineCap: .round))
+                    .foregroundStyle((s.big ? Color.red : Color.orange).opacity(s.big ? 0.35 : 0.28))
             }
         }
     }
@@ -149,17 +153,21 @@ struct ClimbLegend: View {
         let s = ProfileMath.climbStretches(profile)
         if !s.isEmpty {
             HStack(spacing: 14) {
-                key(.brand, "Gentle")
+                key(.brand, "Elevation")
                 key(.orange, "Steep, 15%+")
                 if s.contains(where: \.big) { key(.red, "Very steep, 25%+") }
-                Text("up or down")
+                Text("shaded: up or down")
             }
             .font(.caption2).foregroundStyle(.secondary)
             .accessibilityElement(children: .combine)
         }
     }
     private func key(_ c: Color, _ t: String) -> some View {
-        HStack(spacing: 4) { Capsule().fill(c).frame(width: 14, height: 4); Text(t) }
+        HStack(spacing: 4) {
+            if c == .brand { Capsule().fill(c).frame(width: 14, height: 4) }
+            else { RoundedRectangle(cornerRadius: 2).fill(c.opacity(c == .red ? 0.35 : 0.28)).frame(width: 12, height: 10) }
+            Text(t)
+        }
     }
 }
 
@@ -367,7 +375,7 @@ struct NavElevationChart: View {
                          series: .value("Stretch", "trail"))
                     .foregroundStyle(Color.brand)
             }
-            ClimbLines(profile: profile)
+            ClimbLines(profile: profile, base: minE - pad)
             if let m = marker, let e = ProfileMath.elevation(profile, at: m) {
                 PointMark(x: .value("You", m / Units.metersPerMile), y: .value("Elevation", e * Units.feetPerMeter))
                     .symbolSize(110).foregroundStyle(Color.blue)
