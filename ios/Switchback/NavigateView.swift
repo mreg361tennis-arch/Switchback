@@ -237,6 +237,7 @@ struct NavigateView: View {
                 if let cue = hike.nextCue, let d = hike.distanceToCue { turnPanel(cue, distance: d) }
                 if hike.offRouteBannerVisible { offTrailBanner }
                 if let why = unverifiedRoute { unverifiedBadge(why) }
+                if let w = landWarning { unverifiedBadge(w) }
                 if hike.engine?.walkingAgainst == true, hike.canFlip { againstBanner }
                 if !hike.offRouteBannerVisible, let warn = hike.sunsetWarning { sunsetBanner(warn) }
                 HStack(alignment: .top) {
@@ -326,6 +327,11 @@ struct NavigateView: View {
         .accessibilityLabel(northLock ? "North up, locked. Tap to turn with the phone" : "Map turns with the phone. Tap to lock north up")
     }
 
+    /// The part of the route on tribal or closed land, and whose land (PAD-US).
+    private var landWarning: String? {
+        guard let t = hike.trail, let c = LandCheck.crossings(t.coords, store.landAreas).first else { return nil }
+        return LandCheck.words(c, total: t.lengthM)
+    }
     /// A route made from an AllTrails page that isn't a strict match: she may be walking our guess, so it says so.
     private var unverifiedRoute: String? {
         guard let t = hike.trail, t.source == "alltrails" || store.matchNote(t) != nil else { return nil }

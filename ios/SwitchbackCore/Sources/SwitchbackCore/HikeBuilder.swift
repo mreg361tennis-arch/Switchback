@@ -90,7 +90,7 @@ public enum HikeBuilder {
     }
 
     public static func build(_ page: AllTrailsPage, at here: LonLat, places: [Place], builder b: RouteBuilder,
-                             routes: [OsmRoute] = [], id: String, timeLimit: TimeInterval = 3) -> [Built] {
+                             routes: [OsmRoute] = [], land: [LandArea] = [], id: String, timeLimit: TimeInterval = 3) -> [Built] {
         guard let L = page.lengthM, L > 200 else { return [] }
         let oneWay = page.routeType == "Point to point"
         let t0 = Date()
@@ -102,6 +102,10 @@ public enum HikeBuilder {
         guard !order.isEmpty else { return [] }
         let area = 40_000.0
         let net = b.network
+        // never walk into tribal or closed land: a route that would ends at its boundary instead
+        let nearLand = land.filter { a in a.rings.first?.contains { Geo.distance($0, here) <= area + 20_000 } ?? false }
+        let blocked: Set<Int> = nearLand.isEmpty ? [] : Set(net.nodes.indices.filter { i in
+            Geo.distance(net.nodes[i], here) <= area + 5_000 && nearLand.contains { $0.contains(net.nodes[i]) } })
 
         // named trails: their words, kept only when no other named trail's words hold them
         var named: [String: Set<String>] = [:]
@@ -134,7 +138,7 @@ public enum HikeBuilder {
         let goals: [(Place, Set<String>)] = places.compactMap { p in
             // a canyon's or creek's point is its mouth or head, never where a hike is sure to turn or end
             guard !["trailhead", "canyon", "creek"].contains(p.kind), !p.name.lowercased().contains("trailhead"),
-                  Geo.distance(p.coord, here) <= area else { return nil }
+                  Geo.distance(p.coord, here) <= area, !nearLand.contains(where: { $0.contains(p.coord) }) else { return nil }
             // the place's own name or a USGS variant ("Indian Garden")
             guard let w = p.names.compactMap({ accounts($0, in: pw) }).max(by: { $0.count < $1.count }), w.joined().count >= 5 else { return nil }
             return (p, w)
@@ -177,6 +181,7 @@ public enum HikeBuilder {
             if d <= near { starts.append((n, pk.name.isEmpty ? "the \(b.trailInfo[lid]!.name) car park" : pk.name, d)) }
         }
         starts.sort { $0.d < $1.d }
+        starts.removeAll { blocked.contains($0.node) }
         starts = Array(starts.prefix(30))
 
         struct Cand { var start: String; var edges: [(k: Int, fwd: Bool)]; var turn: Int?; var cheap: Double; var oneWay = false }
@@ -222,7 +227,7 @@ public enum HikeBuilder {
                 var heap = MinHeap(); heap.push(0, s)
                 while let (c, u) = heap.pop() {
                     if c > (cost[u] ?? .infinity) { continue }
-                    for (v, k) in b.adj[u] {
+                    for (v, k) in b.adj[u] where !blocked.contains(v) {
                         let e = net.edges[k], w = walk[u]! + e.length
                         guard w <= maxW else { continue }
                         let cf = relEdges[k] != nil ? f * 0.5 : (named[e.line] != nil ? f : 1)
@@ -324,6 +329,7 @@ public enum HikeBuilder {
             let need = reached ? 0.5 : allUsed ? 0.4 : 0.7
             // and a fair part of the whole walk on trails the name gives, unless the name is only the place
             let fits = cov >= 0.99 && share >= need && le <= (reached ? 0.15 : 0.07) && climbOK && (onlyPlace || st.namedM >= 0.3 * st.len)
+                && LandCheck.crossings(t.coords, nearLand).isEmpty
             let ks = Set(c.edges.map(\.k))
             let total = ks.reduce(0.0) { $0 + net.edges[$1].length }
             if out.contains(where: { o in o.1.intersection(ks).reduce(0.0) { $0 + net.edges[$1].length } >= 0.85 * total }) { continue }

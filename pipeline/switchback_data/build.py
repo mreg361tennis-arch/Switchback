@@ -506,6 +506,7 @@ def main(argv=None):
     # who manages the land each trail starts on (USGS PAD-US, public domain)
     from . import padus
     land = padus.assign(trails, padus.load(region.get("state", ""), args.cache, grab, log=log))
+    land_areas = padus.restricted(region.get("state", ""), args.cache, bbox, log=log)
     log(f"land managers at trail starts: {sorted(land.items(), key=lambda x: -x[1])[:15]}")
     # Forest Service fee, pass and permit notes at sites near our trails' starts
     fees = parkinfo.sites_near_trails(parkinfo.forest_sites(grab), trails)
@@ -644,6 +645,7 @@ def main(argv=None):
     if not args.skip_tiles:
         tile_meta = build_tiles(args, region, sampler, trails, park_recs)
 
+    padus.report(trails, places_out, land_areas, log=log)
     now = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     bundle = {
         "schema": 1,
@@ -654,7 +656,7 @@ def main(argv=None):
             "nps": f"NPS Public Trails ({len(nps)} segments)",
             "fees": "USDA Forest Service recreation sites (fees, passes, permits)",
             "websites": "Wikidata (CC0), where OpenStreetMap has no park website",
-            "land": "USGS PAD-US 4.0 (public domain), land manager at each trail's start",
+            "land": "USGS PAD-US 4.0 (public domain), land manager at each trail's start; tribal and closed land",
             "usfs": f"USDA Forest Service National Forest System Trails ({len(usfs)} segments)",
             "terrain": "USGS 3DEP via AWS Terrain Tiles",
         },
@@ -666,6 +668,7 @@ def main(argv=None):
         "network": network_out,
         "routes": route_recs,
         "fees": fees,
+        "land_areas": land_areas,
         "tiles": tile_meta,
     }
     raw = json.dumps(bundle, separators=(",", ":")).encode()

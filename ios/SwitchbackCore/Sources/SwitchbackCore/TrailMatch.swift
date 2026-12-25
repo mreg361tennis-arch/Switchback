@@ -787,8 +787,10 @@ extension RouteBuilder {
 /// our route, and the official line too where the trail has one. Anything else is "not verified".
 public enum MatchCheck {
     /// What disagrees, in words; empty when everything agrees.
-    public static func differences(_ page: AllTrailsPage, _ t: Trail, others: [Trail] = []) -> [String] {
+    public static func differences(_ page: AllTrailsPage, _ t: Trail, others: [Trail] = [], land: [LandArea] = []) -> [String] {
         var out: [String] = []
+        // never "Matched" onto tribal or closed land
+        if let c = LandCheck.crossings(t.coords, land).first { out.append("land (it enters \(c.area.name))") }
         if let m = missingTrail(page, t, others: others) { out.append("route (it doesn't include \(m))") }
         let words = { (s: String) in Set(TrailMatcher.tokens(s).filter { !$0.allSatisfy(\.isNumber) }) }
         let sameName = TrailMatcher.nameScore(page.name, trail: t) >= 0.85
@@ -801,8 +803,8 @@ public enum MatchCheck {
         if !TrailMatcher.sameType(page.routeType, t) { out.append("route type") }
         return out
     }
-    public static func verified(_ page: AllTrailsPage, _ t: Trail, others: [Trail] = []) -> Bool {
-        differences(page, t, others: others).isEmpty
+    public static func verified(_ page: AllTrailsPage, _ t: Trail, others: [Trail] = [], land: [LandArea] = []) -> Bool {
+        differences(page, t, others: others, land: land).isEmpty
     }
 
     /// Another of our trails the page's name holds in full that our route doesn't: "Brins Mesa, Soldier Pass,
@@ -829,8 +831,8 @@ public enum MatchCheck {
     }
 
     /// The note on the card.
-    public static func note(_ page: AllTrailsPage, _ t: Trail, how: String, others: [Trail] = []) -> String {
-        let d = differences(page, t, others: others)
+    public static func note(_ page: AllTrailsPage, _ t: Trail, how: String, others: [Trail] = [], land: [LandArea] = []) -> String {
+        let d = differences(page, t, others: others, land: land)
         if d.isEmpty {
             let off = t.official?.source.map { $0 == "nps" ? " and the Park Service's line" : " and the Forest Service's line" } ?? ""
             return "Matched: AllTrails' \(page.name) agrees with our route on name, distance, climb and route type\(off). "

@@ -110,3 +110,81 @@ def assign(trails: List[dict], areas: List[dict]) -> Dict[str, int]:
         t["land"]["source"] = SOURCE
         counts[a["manager"]] = counts.get(a["manager"], 0) + 1
     return counts
+
+
+def restricted(state: str, cache: str, bbox, log=print) -> List[dict]:
+    """Land a route shouldn't be sent into without a warning, clipped to bbox and simplified to about 20 m:
+    tribal land from PAD-US's Proclamation layer (Mang_Type TRIB) unless coded open (OA), and any area PAD-US
+    codes closed to the public (Pub_Access XA). Each {"name", "kind": "tribal"|"closed", "access", "source",
+    "rings": [[[lon, lat], ...], ...]} with its holes as further rings (even-odd)."""
+    try:
+        import pyogrio
+        from pyproj import Transformer
+        path = _download(state, cache)
+        if not path:
+            return []
+        with zipfile.ZipFile(path) as z:
+            gdb = next(n.split(".gdb/")[0] + ".gdb" for n in z.namelist() if ".gdb/" in n)
+        src = f"/vsizip/{path}/{gdb}"
+        layers = [l[0] for l in pyogrio.list_layers(src)]
+        box = shapely.box(bbox[0] - 0.05, bbox[1] - 0.05, bbox[2] + 0.05, bbox[3] + 0.05)
+        out = []
+        for layer, want in ((next((l for l in layers if "proclamation" in l.lower()), None), "tribal"),
+                            (next((l for l in layers if "fee" in l.lower() and "designation" not in l.lower()), None), "closed")):
+            if not layer:
+                continue
+            info = pyogrio.read_info(src, layer=layer)
+            to_layer = Transformer.from_crs("EPSG:4326", info["crs"], always_xy=True)
+            to_wgs = Transformer.from_crs(info["crs"], "EPSG:4326", always_xy=True)
+            xs, ys = to_layer.transform([box.bounds[0], box.bounds[2], box.bounds[0], box.bounds[2]],
+                                        [box.bounds[1], box.bounds[1], box.bounds[3], box.bounds[3]])
+            meta, _, geoms, cols = pyogrio.raw.read(src, layer=layer, columns=["Mang_Type", "Pub_Access", "Unit_Nm"],
+                                                    bbox=(min(xs), min(ys), max(xs), max(ys)))
+            names = list(meta["fields"])
+            for i, wkb in enumerate(geoms):
+                row = {n: str(cols[j][i] or "") for j, n in enumerate(names)}
+                if wkb is None:
+                    continue
+                if want == "tribal" and not (row["Mang_Type"] == "TRIB" and row["Pub_Access"] != "OA"):
+                    continue
+                if want == "closed" and row["Pub_Access"] != "XA":
+                    continue
+                g = shapely.transform(shapely.from_wkb(wkb), lambda c: _tx(to_wgs, c))
+                g = (g if g.is_valid else g.buffer(0)).intersection(box).simplify(0.0002)
+                for poly in getattr(g, "geoms", [g]):
+                    if poly.geom_type != "Polygon" or poly.is_empty or poly.area < 1e-8:
+                        continue
+                    rings = [poly.exterior] + list(poly.interiors)
+                    out.append({"name": row["Unit_Nm"] or ("Tribal land" if want == "tribal" else "Closed area"),
+                                "kind": want, "access": row["Pub_Access"], "source": SOURCE,
+                                "rings": [[[round(x, 5), round(y, 5)] for x, y in r.coords] for r in rings]})
+        log(f"PAD-US {state}: restricted areas in this region: {[(a['name'], a['kind'], a['access']) for a in out][:30]}")
+        return out
+    except Exception as e:
+        log(f"PAD-US {state}: restricted areas not read: {e}")
+        return []
+
+
+def report(trails: List[dict], places: list, areas: List[dict], log=print) -> None:
+    """Prints our trails whose line enters a restricted area and named places inside one (for checking)."""
+    if not areas:
+        return
+    polys = [shapely.Polygon(a["rings"][0], a["rings"][1:]) for a in areas]
+    tree = shapely.STRtree(polys)
+    hits = []
+    for t in trails:
+        if len(t.get("coords") or []) < 2:
+            continue
+        line = shapely.LineString(t["coords"])
+        inside = [areas[i]["name"] for i in tree.query(line, predicate="intersects")]
+        if inside:
+            hits.append((t.get("name"), t.get("source"), sorted(set(inside))))
+    log(f"RESTRICTED trails entering tribal or closed land: {len(hits)}")
+    for h in hits:
+        log(f"RESTRICTED trail | {h[0]} | {h[1]} | {h[2]}")
+    for p in places:
+        if len(p) >= 4 and p[1] != "trailhead":
+            q = shapely.Point(p[2], p[3])
+            inside = [areas[i]["name"] for i in tree.query(q, predicate="intersects")]
+            if inside:
+                log(f"RESTRICTED place | {p[0]} | {p[1]} | {inside}")

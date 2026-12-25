@@ -394,10 +394,12 @@ public struct RegionBundle: Codable, Sendable {
     public var routes: [OsmRoute]? = nil
     /// Forest Service fee, pass and permit notes at sites near our trails' starts (newer data only).
     public var fees: [FeeSite]? = nil
+    /// Tribal land and land closed to the public, from PAD-US (newer data only).
+    public var landAreas: [LandArea]? = nil
 
     enum CodingKeys: String, CodingKey {
         case schema, region, trails, parks, trailheads, tiles, aliases, network, places, routes, fees
-        case builtAt = "built_at"
+        case builtAt = "built_at", landAreas = "land_areas"
     }
 
     /// Decodes and fills each trail's and park's state from the region.
@@ -433,6 +435,69 @@ public struct LandInfo: Codable, Hashable, Sendable {
     public var unknown: Bool?
     public init(manager: String?, designation: String?, unit: String?, unknown: Bool? = nil) {
         self.manager = manager; self.designation = designation; self.unit = unit; self.unknown = unknown; self.source = "USGS PAD-US 4.0"
+    }
+}
+
+/// Tribal land (public access not given) or land PAD-US codes closed to the public, as rings (even-odd).
+public struct LandArea: Codable, Hashable, Sendable {
+    public var name: String
+    /// "tribal" or "closed"
+    public var kind: String
+    public var access: String?
+    public var source: String?
+    public var rings: [[LonLat]]
+    public init(name: String, kind: String, rings: [[LonLat]]) { self.name = name; self.kind = kind; self.rings = rings; self.source = "USGS PAD-US 4.0" }
+
+    public func contains(_ p: LonLat) -> Bool {
+        guard let outer = rings.first, !outer.isEmpty else { return false }
+        var minX = outer[0].lon, maxX = minX, minY = outer[0].lat, maxY = minY
+        for q in outer { minX = min(minX, q.lon); maxX = max(maxX, q.lon); minY = min(minY, q.lat); maxY = max(maxY, q.lat) }
+        guard p.lon >= minX, p.lon <= maxX, p.lat >= minY, p.lat <= maxY else { return false }
+        var inside = false
+        for r in rings where r.count > 2 {
+            var j = r.count - 1
+            for i in 0..<r.count {
+                let a = r[i], b = r[j]
+                if (a.lat > p.lat) != (b.lat > p.lat),
+                   p.lon < (b.lon - a.lon) * (p.lat - a.lat) / (b.lat - a.lat) + a.lon { inside.toggle() }
+                j = i
+            }
+        }
+        return inside
+    }
+}
+
+/// Where a line runs on tribal or closed land, by distance along it.
+public enum LandCheck {
+    public struct Crossing: Hashable, Sendable {
+        public var area: LandArea
+        public var fromM: Double
+        public var toM: Double
+    }
+    public static func area(at p: LonLat, _ areas: [LandArea]) -> LandArea? { areas.first { $0.contains(p) } }
+
+    public static func crossings(_ coords: [LonLat], _ areas: [LandArea]) -> [Crossing] {
+        guard !areas.isEmpty, !coords.isEmpty else { return [] }
+        var out: [Crossing] = [], along = 0.0, cur: (LandArea, Double)?
+        for (i, p) in coords.enumerated() {
+            if i > 0 { along += Geo.distance(coords[i - 1], p) }
+            let a = area(at: p, areas)
+            if let (ca, from) = cur, a?.name != ca.name {
+                out.append(Crossing(area: ca, fromM: from, toM: along)); cur = nil
+            }
+            if let a, cur == nil { cur = (a, along) }
+        }
+        if let (ca, from) = cur { out.append(Crossing(area: ca, fromM: from, toM: along)) }
+        return out
+    }
+
+    /// Plain words for the card and Navigate.
+    public static func words(_ c: Crossing, total: Double) -> String {
+        let part = c.fromM < 1 && c.toM >= total - 1 ? "The whole route" :
+            c.toM >= total - 1 ? "From \(Units.miles(c.fromM)) to the end" : "\(Units.miles(c.fromM)) to \(Units.miles(c.toM))"
+        return c.area.kind == "closed"
+            ? "\(part) is in \(c.area.name), closed to the public (\(c.area.source ?? "USGS PAD-US"))."
+            : "\(part) is on \(c.area.name), tribal land. A tribal permit or permission may be needed, and some areas are closed to non-members."
     }
 }
 
@@ -476,8 +541,12 @@ public enum BeforeYouGo {
         public var link: String?
     }
 
-    public static func lines(_ t: Trail, fees: [FeeSite], parks: [Park]) -> [Line] {
+    public static func lines(_ t: Trail, fees: [FeeSite], parks: [Park], land: [LandArea] = []) -> [Line] {
         var out: [Line] = []
+        for c in LandCheck.crossings(t.coords, land) {
+            out.append(Line(title: c.area.kind == "closed" ? "Closed land: \(c.area.name)" : "Tribal land: \(c.area.name)",
+                            detail: LandCheck.words(c, total: t.lengthM) + " From \(c.area.source ?? "USGS PAD-US").", link: nil))
+        }
         let starts = [t.start] + (t.parking.map { [$0.coord] } ?? [])
         let site = fees.filter { f in starts.contains { Geo.distance($0, f.at) <= 400 } }
             .min { a, b in starts.map { Geo.distance($0, a.at) }.min()! < starts.map { Geo.distance($0, b.at) }.min()! }

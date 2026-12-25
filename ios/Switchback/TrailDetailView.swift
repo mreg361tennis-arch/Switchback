@@ -290,7 +290,7 @@ struct TrailDetailView: View {
 
     /// Fees, passes, permits and park entries from official sources, each with its date; no data says so.
     @ViewBuilder private func beforeYouGo(_ trail: Trail) -> some View {
-        let lines = BeforeYouGo.lines(trail, fees: store.feeSites, parks: store.parks)
+        let lines = BeforeYouGo.lines(trail, fees: store.feeSites, parks: store.parks, land: store.landAreas)
         if !lines.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
                 Text("Before you go").font(.headline)

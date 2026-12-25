@@ -187,3 +187,30 @@ extension HikeBuilderTests {
         XCTAssertNil(HikeBuilder.accounts("Lower Bear Canyon Trail", in: HikeBuilder.pageWords("Rhyolite Canyon Trail")))
     }
 }
+
+extension HikeBuilderTests {
+    /// Tribal or closed land: never a goal, never walked into, never "Matched"; the card and Navigate say which part.
+    func testClosedOrTribalLandIsNeverAGoalOrMatched() {
+        let eagle = places.first { $0.name == "Eagle Point" }!.coord
+        let d = 0.002
+        let box = LandArea(name: "Test Reservation", kind: "tribal", rings: [[LonLat(eagle.lon - d, eagle.lat - d), LonLat(eagle.lon + d, eagle.lat - d),
+                                                                         LonLat(eagle.lon + d, eagle.lat + d), LonLat(eagle.lon - d, eagle.lat + d)]])
+        XCTAssertTrue(box.contains(eagle))
+        XCTAssertFalse(box.contains(LonLat(eagle.lon + 2 * d, eagle.lat)))
+        let open = HikeBuilder.build(page("Eagle Point via Middle Trail", 3000, "Out & back"), at: P(0, 0), places: places, builder: builder(), id: "b")
+        XCTAssertTrue(open.first?.fits == true)
+        let shut = HikeBuilder.build(page("Eagle Point via Middle Trail", 3000, "Out & back"), at: P(0, 0), places: places, builder: builder(),
+                                     land: [box], id: "b")
+        XCTAssertFalse(shut.contains(where: \.fits))
+        XCTAssertFalse(shut.contains { LandCheck.crossings($0.trail.coords, [box]).count > 0 })
+        // a route of ours that runs onto it: the crossing is found, worded, and blocks "Matched"
+        if let t = open.first?.trail {
+            let cs = LandCheck.crossings(t.coords, [box])
+            XCTAssertFalse(cs.isEmpty)
+            XCTAssertTrue(LandCheck.words(cs[0], total: t.lengthM).contains("tribal land"))
+            XCTAssertTrue(BeforeYouGo.lines(t, fees: [], parks: [], land: [box]).contains { $0.title == "Tribal land: Test Reservation" })
+            let pg = page("Eagle Point via Middle Trail", t.lengthM, "Out & back")
+            XCTAssertTrue(MatchCheck.differences(pg, t, land: [box]).contains { $0.hasPrefix("land") })
+        }
+    }
+}

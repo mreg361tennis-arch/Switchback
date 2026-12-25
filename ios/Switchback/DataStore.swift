@@ -145,6 +145,8 @@ final class DataStore: ObservableObject {
     @Published private(set) var places: [Place] = []
     /// Forest Service fee, pass and permit notes near trail starts.
     private(set) var feeSites: [FeeSite] = []
+    /// Tribal land and land closed to the public (PAD-US), for warnings and to keep built routes out.
+    private(set) var landAreas: [LandArea] = []
     /// The user's pins, as places to get directions to or from.
     var savedPlaces: [Place] {
         pins.map { Place(name: $0.note.isEmpty ? $0.kind.label : $0.note, kind: "saved", coord: $0.coord) }
@@ -484,6 +486,7 @@ final class DataStore: ObservableObject {
         }
         places = named + heads
         feeSites = bundles.flatMap { $0.fees ?? [] }
+        landAreas = bundles.flatMap { $0.landAreas ?? [] }
         // one route builder for each region or square, made once per copy of its data
         var made: [(RegionInfo, RouteBuilder)] = []
         for bd in bundles {
