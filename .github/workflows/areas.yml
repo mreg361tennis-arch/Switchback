@@ -99,6 +99,9 @@ jobs:
           restore-keys: osm-areas-
       - name: Build the square
         working-directory: pipeline
+        env:
+          # a test build never reaches the app, so a government service that's down doesn't stop it
+          ALLOW_SHRINK: ${{ github.event.inputs.publish == 'no' && '1' || '' }}
         run: |
           R="${{ matrix.cell }}"; ID=$(basename "$R" .json)
           python -m switchback_data.build --region "$R" --out ../site --cache .cache --skip-tiles
