@@ -13,6 +13,69 @@ def get(url, data=None, timeout=90):
     return body, time.time() - t
 
 
+if "sources" in sys.argv[1:]:
+    def j(label, url, keys=("name", "copyrightText", "description", "serviceDescription", "count", "maxRecordCount", "type", "layers")):
+        try:
+            b, t = get(url)
+            d = json.loads(b)
+            out = {k: (" ".join(str(d[k]).split())[:400] if not isinstance(d[k], list) else [x.get("name") for x in d[k]][:25])
+                   for k in keys if k in d}
+            print(f"== {label} ({t:.1f} s):", json.dumps(out)[:1600])
+            return d
+        except Exception as e:
+            print(f"== {label}: FAILED {e}")
+        time.sleep(1)
+    def count(label, url, bbox):
+        q = urllib.parse.urlencode({"where": "1=1", "geometry": bbox, "geometryType": "esriGeometryEnvelope", "inSR": "4326",
+                                    "returnCountOnly": "true", "f": "json"})
+        try:
+            print(f"   count {label}:", json.loads(get(url + "/query?" + q)[0]))
+        except Exception as e:
+            print(f"   count {label}: FAILED {e}")
+    def sample(label, url, bbox, fields="*", n=8):
+        q = urllib.parse.urlencode({"where": "1=1", "geometry": bbox, "geometryType": "esriGeometryEnvelope", "inSR": "4326",
+                                    "outFields": fields, "returnGeometry": "false", "resultRecordCount": str(n), "f": "json"})
+        try:
+            d = json.loads(get(url + "/query?" + q)[0])
+            print(f"   sample {label}:", json.dumps([f["attributes"] for f in d.get("features", [])])[:1800])
+        except Exception as e:
+            print(f"   sample {label}: FAILED {e}")
+    GC = "-112.2,36.0,-111.9,36.2"     # Grand Canyon South Rim
+    AZ = "-114.9,31.3,-109.0,37.0"
+    MO = "-92.0,36.0,-90.0,39.0"
+    # NPS points of interest
+    for u in ("https://mapservices.nps.gov/arcgis/rest/services/NationalDatasets/NPS_Public_POIs/FeatureServer",
+              "https://mapservices.nps.gov/arcgis/rest/services/NationalDatasets/NPS_Public_POIs/FeatureServer/0"):
+        j("NPS POIs " + u.rsplit("/", 1)[-1], u + "?f=json")
+    nps0 = "https://mapservices.nps.gov/arcgis/rest/services/NationalDatasets/NPS_Public_POIs/FeatureServer/0"
+    count("NPS POIs Grand Canyon", nps0, GC); count("NPS POIs AZ", nps0, AZ); count("NPS POIs MO", nps0, MO)
+    sample("NPS POIs Grand Canyon", nps0, GC, n=25)
+    j("NPS Public Trails layer (is it back?)", "https://mapservices.nps.gov/arcgis/rest/services/NationalDatasets/NPS_Public_Trails/FeatureServer/0?f=json")
+    # USGS National Digital Trails
+    for u in ("https://carto.nationalmap.gov/arcgis/rest/services/transportation/MapServer?f=json",
+              "https://cartowfs.nationalmap.gov/arcgis/rest/services/transportation/MapServer?f=json"):
+        j("USGS transportation", u)
+    try:
+        b, _ = get("https://www.arcgis.com/sharing/rest/search?" + urllib.parse.urlencode({"q": '"National Digital Trails" owner:USGS_The_National_Map OR title:"National Digital Trails"', "num": "8", "f": "json"}))
+        for r in json.loads(b).get("results", []):
+            print("   item:", r.get("title"), "|", r.get("owner"), "|", r.get("type"), "|", r.get("url"), "|", " ".join(str(r.get("licenseInfo") or "").split())[:200])
+    except Exception as e:
+        print("NTD search FAILED", e)
+    # BLM GTLF
+    for u in ("https://gis.blm.gov/arcgis/rest/services/transportation/BLM_Natl_GTLF_Public_Display/MapServer?f=json",
+              "https://gis.blm.gov/arcgis/rest/services/transportation/BLM_Natl_GTLF/MapServer?f=json"):
+        j("BLM GTLF", u)
+    # state parks
+    for q in ('Arizona State Parks trails', 'Missouri State Parks trails'):
+        try:
+            b, _ = get("https://www.arcgis.com/sharing/rest/search?" + urllib.parse.urlencode({"q": q + ' type:"Feature Service"', "num": "6", "f": "json"}))
+            for r in json.loads(b).get("results", []):
+                print(f"   {q}:", r.get("title"), "|", r.get("owner"), "|", r.get("url"), "|", " ".join(str(r.get("licenseInfo") or "").split())[:200], "|", " ".join(str(r.get("accessInformation") or "").split())[:100])
+        except Exception as e:
+            print(q, "FAILED", e)
+        time.sleep(1)
+    sys.exit(0)
+
 if "parks" in sys.argv[1:]:
     # licences and fields of the park, fee and website sources, a few light requests each
     def show(label, url, grep=None, n=1500, data=None):
