@@ -1,0 +1,16 @@
+name: State trail data audit (read only)
+on:
+  push:
+    branches: [state-audit]
+permissions:
+  contents: read
+concurrency:
+  group: state-audit
+  cancel-in-progress: false
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash ci/run.sh
