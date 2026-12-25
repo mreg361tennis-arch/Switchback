@@ -839,11 +839,9 @@ struct SettingsView: View {
             } header: { Text("Backup") } footer: {
                 Text("One file with your hikes, reviews and their photos, routes, pins, saved trails and settings. Restoring adds what's missing and changes nothing already here. Your OpenRouter and NPS keys stay in the Keychain and aren't in it.")
             }
-            .fileImporter(isPresented: $pickingBackup, allowedContentTypes: [.json]) { r in
-                switch r {
-                case .success(let u): do { backupNote = try store.restore(from: u) } catch { backupNote = "That file couldn't be read as a Switchback backup." }
-                case .failure: break
-                }
+            .copyPicker(isPresented: $pickingBackup, types: [.json]) { urls in
+                guard let u = urls.first else { return }
+                do { backupNote = try store.restore(from: u) } catch { backupNote = "That file couldn't be read as a Switchback backup." }
             }
             Section {
                 Toggle("Terrain shading and contours in quick downloads", isOn: $downloadExtras)

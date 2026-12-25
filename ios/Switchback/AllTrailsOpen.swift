@@ -465,12 +465,8 @@ struct AllTrailsCardNote: View {
                 }
                 if let problem { Text(problem).font(.caption).foregroundStyle(.red) }
             }
-            .fileImporter(isPresented: $picking, allowedContentTypes: [UTType(filenameExtension: "gpx") ?? .xml, .xml]) { r in
-                guard case .success(let u) = r else { return }
-                let scoped = u.startAccessingSecurityScopedResource()
-                let data = try? Data(contentsOf: u)
-                if scoped { u.stopAccessingSecurityScopedResource() }
-                guard let data else { problem = "Switchback couldn't open that file."; return }
+            .copyPicker(isPresented: $picking, types: [UTType(filenameExtension: "gpx") ?? .xml, .xml]) { urls in
+                guard let u = urls.first, let data = try? Data(contentsOf: u) else { problem = "Switchback couldn't open that file."; return }
                 working = true
                 Task { @MainActor in
                     problem = await store.attachRoute(data, to: trail)

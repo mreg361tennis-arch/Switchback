@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import SwitchbackCore
 import UniformTypeIdentifiers
 
@@ -65,8 +66,8 @@ struct GPXActions: View {
                 Text(m).font(.caption).foregroundStyle(problem != nil ? Color.red : Color.secondary)
             }
         }
-        .fileImporter(isPresented: $picking, allowedContentTypes: gpxTypes) { r in
-            guard let data = readPicked(r) else { problem = "Switchback couldn't open that file."; return }
+        .copyPicker(isPresented: $picking, types: gpxTypes) { urls in
+            guard let u = urls.first, let data = try? Data(contentsOf: u) else { problem = "Switchback couldn't open that file."; return }
             working = true; problem = nil; done = nil
             Task { @MainActor in
                 problem = await store.useGPX(data, for: trail)
@@ -91,9 +92,45 @@ struct ImportGPXButton: View {
     var body: some View {
         Button { picking = true } label: { Label("Import GPX", systemImage: "square.and.arrow.down").labelStyle(.titleAndIcon) }
             .accessibilityIdentifier("importGPXButton")
-            .fileImporter(isPresented: $picking, allowedContentTypes: gpxTypes) { r in
-                guard let data = readPicked(r) else { app.importNote = "Switchback couldn't open that file."; return }
-                Task { @MainActor in await GPXOpener.open(data, store: store, app: app) }
+            .copyPicker(isPresented: $picking, types: gpxTypes, multiple: true) { urls in
+                // several ticked files: each its own card
+                let files = urls.compactMap { try? Data(contentsOf: $0) }
+                guard !files.isEmpty else { app.importNote = "Switchback couldn't open that file."; return }
+                Task { @MainActor in for d in files { await GPXOpener.open(d, store: store, app: app) } }
             }
+    }
+}
+
+/// iPhone's file picker as a copy (forOpeningContentTypes, asCopy): the file comes into the app's own space, so
+/// it reaches Switchback even when the app is re-signed with another app ID (where .fileImporter's in-place
+/// access can silently fail, as on her Feather install). With `multiple`, she ticks files and taps Open.
+struct CopyPicker: UIViewControllerRepresentable {
+    let types: [UTType]
+    var multiple = false
+    let onPick: ([URL]) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(onPick: onPick) }
+    func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
+        let p = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: true)
+        p.allowsMultipleSelection = multiple
+        p.delegate = context.coordinator
+        return p
+    }
+    func updateUIViewController(_ vc: UIDocumentPickerViewController, context: Context) {}
+
+    final class Coordinator: NSObject, UIDocumentPickerDelegate {
+        let onPick: ([URL]) -> Void
+        init(onPick: @escaping ([URL]) -> Void) { self.onPick = onPick }
+        func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) { onPick(urls) }
+    }
+}
+
+extension View {
+    /// Picks files as copies; see CopyPicker.
+    func copyPicker(isPresented: Binding<Bool>, types: [UTType], multiple: Bool = false, onPick: @escaping ([URL]) -> Void) -> some View {
+        sheet(isPresented: isPresented) {
+            CopyPicker(types: types, multiple: multiple) { urls in isPresented.wrappedValue = false; onPick(urls) }
+                .ignoresSafeArea()
+        }
     }
 }
