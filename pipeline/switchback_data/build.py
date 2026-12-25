@@ -215,7 +215,12 @@ def main(argv=None):
     except Exception as e:
         log("USFS failed:", e)
         usfs = []
-        gaps.append("Forest Service trails")
+        try:
+            usfs = sources.usfs_trails_from_usgs(grab)
+            log(f"Forest Service trails from USGS's National Map instead: {len(usfs)} features")
+        except Exception as e2:
+            log("USGS copy of Forest Service trails failed too:", e2)
+            gaps.append("Forest Service trails")
     log(f"USFS: {len(usfs)} features")
     if gaps and not os.environ.get("ALLOW_SHRINK"):
         # a government service down for the day would drop the trails only it has: stop where the live data has

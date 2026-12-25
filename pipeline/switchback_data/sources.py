@@ -156,3 +156,21 @@ def nps_trails_from_usgs(bbox) -> List[dict]:
                                    "UNITCODE": "", "UNITNAME": "", "TRLSTATUS": "", "PUBLICDISPLAY": "",
                                    "VIA": "USGS National Map"}})
     return out
+
+
+def usfs_trails_from_usgs(bbox) -> List[dict]:
+    """The Forest Service's trail lines from USGS's National Map, shaped like the Forest Service service's
+    features, for when that service doesn't answer."""
+    feats = arcgis_query(USGS_TRAILS, bbox, "name,trailnumber,trailtype,sourceoriginator,primarytrailmaintainer,lengthmiles",
+                         where="sourceoriginator='U.S. Forest Service'")
+    out = []
+    for f in feats:
+        p = f.get("properties") or {}
+        nm = (p.get("name") or "").strip()
+        if not nm:
+            continue
+        out.append({"type": "Feature", "geometry": f.get("geometry"),
+                    "properties": {"trail_name": nm, "trail_no": p.get("trailnumber") or "",
+                                   "trail_type": (p.get("trailtype") or "").upper(), "admin_org": "",
+                                   "gis_miles": p.get("lengthmiles"), "via": "USGS National Map"}})
+    return out
