@@ -13,6 +13,67 @@ def get(url, data=None, timeout=90):
     return body, time.time() - t
 
 
+if "land" in sys.argv[1:]:
+    # how PAD-US 4.0 (AZ) and Census TIGER 2024 American Indian areas code a few test points
+    import os, subprocess, zipfile
+    from collections import Counter
+    subprocess.run([sys.executable, "-m", "pip", "install", "-q", "pyogrio", "shapely", "pyproj"], check=True)
+    import pyogrio, shapely
+    from pyproj import Transformer
+    PTS = {"Mount Baldy summit": (-109.562619, 33.905954), "West Baldy #94 line end": (-109.5593, 33.9111),
+           "West Baldy #94 trailhead": (-109.501233, 33.964857)}
+    os.makedirs("/tmp/land", exist_ok=True)
+    def dl(url, path):
+        if not os.path.exists(path):
+            req = urllib.request.Request(url, headers={"User-Agent": UA})
+            with urllib.request.urlopen(req, timeout=900) as r, open(path, "wb") as f:
+                while True:
+                    b = r.read(1 << 20)
+                    if not b: break
+                    f.write(b)
+        print("downloaded", path, os.path.getsize(path))
+    pz = "/tmp/land/padus_az.zip"
+    dl("https://www.sciencebase.gov/catalog/file/get/652d4f80d34e44db0e2ee45c?f=__disk__f4%2Fa1%2Ff9%2Ff4a1f9e14f183182a9798fee2e27171124813834", pz)
+    with zipfile.ZipFile(pz) as z:
+        gdb = next(n.split(".gdb/")[0] + ".gdb" for n in z.namelist() if ".gdb/" in n)
+    src = f"/vsizip/{pz}/{gdb}"
+    layers = [l[0] for l in pyogrio.list_layers(src)]
+    print("PADUS layers:", layers)
+    for layer in layers:
+        try:
+            info = pyogrio.read_info(src, layer=layer)
+        except Exception as e:
+            print("  ", layer, "no info", e); continue
+        if not info.get("crs"): continue
+        fields = list(info["fields"])
+        to_l = Transformer.from_crs("EPSG:4326", info["crs"], always_xy=True)
+        for label, (x, y) in PTS.items():
+            X, Y = to_l.transform(x, y)
+            meta, _, geoms, cols = pyogrio.raw.read(src, layer=layer, bbox=(X - 1, Y - 1, X + 1, Y + 1))
+            names = list(meta["fields"])
+            for i, wkb in enumerate(geoms):
+                if wkb is None or not shapely.from_wkb(wkb).contains(shapely.Point(X, Y)): continue
+                row = {n: str(cols[j][i]) for j, n in enumerate(names) if n in ("Mang_Type", "d_Mang_Typ", "Mang_Name", "d_Mang_Nam", "Des_Tp", "d_Des_Tp", "Unit_Nm", "Pub_Access", "d_Pub_Acce", "Loc_Ds", "Own_Type", "d_Own_Type", "Own_Name", "d_Own_Name", "GAP_Sts", "Access_Src", "Comments")}
+                print(f"PT|{layer}|{label}|{row}")
+        if "Pub_Access" in fields and "Mang_Type" in fields:
+            meta, _, _, cols = pyogrio.raw.read(src, layer=layer, columns=["Mang_Type", "Pub_Access", "Unit_Nm"], read_geometry=False)
+            c = Counter(zip(cols[0], cols[1]))
+            print(f"ACCESS|{layer}|by (Mang_Type, Pub_Access):", sorted(c.items(), key=lambda kv: -kv[1])[:40])
+            print(f"TRIB|{layer}|", sorted({(u, a) for t, a, u in zip(cols[0], cols[1], cols[2]) if t == "TRIB"})[:60])
+    tz = "/tmp/land/aiannh.zip"
+    try:
+        dl("https://www2.census.gov/geo/tiger/TIGER2024/AIANNH/tl_2024_us_aiannh.zip", tz)
+        meta, _, geoms, cols = pyogrio.raw.read(f"/vsizip/{tz}", bbox=(-109.7, 33.8, -109.4, 34.0))
+        names = list(meta["fields"])
+        print("AIANNH fields:", names)
+        for i, wkb in enumerate(geoms):
+            g = shapely.from_wkb(wkb)
+            row = {n: str(cols[j][i]) for j, n in enumerate(names)}
+            print("AIANNH|", row.get("NAMELSAD"), {lab: g.contains(shapely.Point(*pt)) for lab, pt in PTS.items()})
+    except Exception as e:
+        print("AIANNH FAILED", e)
+    sys.exit(0)
+
 if "npspoi" in sys.argv[1:]:
     # NPS points of interest, two services; Grand Canyon and Chiricahua by map area only
     BASE = "https://mapservices.nps.gov/arcgis/rest/services/NationalDatasets/"
