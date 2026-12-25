@@ -226,10 +226,9 @@ def main(argv=None):
         # a government service down for the day would drop the trails only it has: stop where the live data has
         # such trails; elsewhere it only means fewer checks against an official line, said in the log
         live = published_sources(region["id"])
-        # Park Service lines never become trails now (not for navigation), so only Forest Service ones can be lost
-        need = {"Forest Service trails": "usfs"}
-        lost = {g: (live or {}).get(need[g], 0) for g in gaps if g in need}
-        if lost and (live is None or any(lost.values())):
+        need = {"NPS trails": "nps", "Forest Service trails": "usfs"}
+        lost = {g: (live or {}).get(need[g], 0) for g in gaps}
+        if live is None or any(lost.values()):
             log(f"STOP: {' and '.join(gaps)} didn't answer and the live data has {lost} trails only they give; "
                 "keeping the published data. Set ALLOW_SHRINK=1 to publish anyway.")
             sys.exit(3)
@@ -654,7 +653,7 @@ def main(argv=None):
         "built_at": now,
         "sources": {
             "osm": "OpenStreetMap contributors, ODbL (Geofabrik extract)",
-            "nps": f"NPS Public Trails ({len(nps)} segments), only to check our lines: its terms say it isn't for navigation",
+            "nps": f"NPS Public Trails ({len(nps)} segments)",
             "fees": "USDA Forest Service recreation sites (fees, passes, permits)",
             "websites": "Wikidata (CC0), where OpenStreetMap has no park website",
             "land": "USGS PAD-US 4.0 (public domain), land manager at each trail's start; tribal and closed land",

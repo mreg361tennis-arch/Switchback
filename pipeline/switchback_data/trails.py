@@ -159,21 +159,13 @@ def choose(cands: Sequence[Candidate], near_m: float = 150.0) -> List[Candidate]
             off = [m for m in members if m.source != "osm"]
             best_osm = max(osm, key=lambda m: m.length) if osm else None
             best_off = max(off, key=lambda m: m.length) if off else None
-            # NPS Public Trails says it isn't for navigation: its lines only check ours, never become the line
-            nav = [m for m in off if m.source != "nps"]
-            best_nav = max(nav, key=lambda m: m.length) if nav else None
-            if best_osm and (not best_nav or best_osm.length >= 0.7 * best_nav.length):
+            if best_osm and (not best_off or best_osm.length >= 0.7 * best_off.length):
                 pick = best_osm
                 pick.meta = dict(pick.meta)
                 pick.meta["dropped_m"] = round(sum(m.length for m in osm if m is not best_osm), 1)
-                if best_off and best_osm.length >= 0.7 * best_off.length:
+                if best_off:
                     pick.meta.update({**best_off.meta, "official_source": best_off.source})
-                elif best_nav:
-                    pick.meta.update({**best_nav.meta, "official_source": best_nav.source})
-            elif not best_nav:
-                continue    # only a Park Service line: left off the trails
             else:
-                best_off = best_nav
                 pick = best_off
                 pick.meta = dict(pick.meta)
                 pick.meta["dropped_m"] = round(sum(m.length for m in off if m is not best_off), 1)
