@@ -109,6 +109,8 @@ def park_record(p, trail_ids, deg_area_km2):
         "designation": designation,
         "protect_class": p.get("protect_class"),
         "website": p.get("website") or "",
+        "website_source": p.get("website_source") or ("OpenStreetMap" if p.get("website") else ""),
+        "operator": p.get("operator") or "",
         "bbox": [round(v, 5) for v in g.bounds],
         "area_km2": round(deg_area_km2, 1),
         "outline": json.loads(json.dumps(mapping(simple))),
@@ -434,7 +436,27 @@ def main(argv=None):
     for t in trails:
         if t["park_id"] and t["source"] != "via":   # suggested hikes to landmarks stay out of park lists
             by_park.setdefault(t["park_id"], []).append(t["id"])
-    park_recs = [park_record(p, by_park[p["id"]], km2(p["geom"])) for p in parks if p["id"] in by_park]
+    from . import parkinfo
+    with_trails = [p for p in parks if p["id"] in by_park]
+    log(f"park websites from Wikidata: {parkinfo.wikidata_websites(with_trails, log=log)}")
+    park_recs = [park_record(p, by_park[p["id"]], km2(p["geom"])) for p in with_trails]
+    # where a trail goes into a park from outside it ("check for a pass here")
+    if with_trails:
+        ptree = shapely.STRtree([p["geom"] for p in with_trails])
+        n_cross = 0
+        for t in trails:
+            if t.get("source") in ("via", "combo") or len(t.get("coords", [])) < 2:
+                continue
+            hit = ptree.query(shapely.LineString(t["coords"]))
+            cs = parkinfo.crossings(t, [with_trails[i] for i in hit])
+            if cs:
+                t["entries"] = cs
+                n_cross += 1
+        log(f"trails crossing into a park: {n_cross}")
+    # Forest Service fee, pass and permit notes at sites near our trails' starts
+    fees = parkinfo.sites_near_trails(parkinfo.forest_sites(grab), trails)
+    log(f"Forest Service sites with fee or pass notes near our trails: {len(fees)} "
+        f"({sum(1 for f in fees if f.get('fee'))} say a fee is charged)")
     city_of = {t["id"]: t.get("city", "") for t in trails}
     for pr in park_recs:   # the town most of its trails are nearest to
         c = Counter(city_of.get(i, "") for i in pr["trail_ids"] if city_of.get(i))
@@ -545,6 +567,8 @@ def main(argv=None):
         "sources": {
             "osm": "OpenStreetMap contributors, ODbL (Geofabrik extract)",
             "nps": f"NPS Public Trails ({len(nps)} segments)",
+            "fees": "USDA Forest Service recreation sites (fees, passes, permits)",
+            "websites": "Wikidata (CC0), where OpenStreetMap has no park website",
             "usfs": f"USDA Forest Service National Forest System Trails ({len(usfs)} segments)",
             "terrain": "USGS 3DEP via AWS Terrain Tiles",
         },
@@ -555,6 +579,7 @@ def main(argv=None):
         "aliases": aliases,
         "network": network_out,
         "routes": route_recs,
+        "fees": fees,
         "tiles": tile_meta,
     }
     raw = json.dumps(bundle, separators=(",", ":")).encode()

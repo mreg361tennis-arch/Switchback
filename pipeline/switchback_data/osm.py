@@ -390,6 +390,8 @@ class _Main(osmium.SimpleHandler):
             "protect_class": t.get("protect_class"),
             "designation": t.get("protection_title") or t.get("designation") or "",
             "website": t.get("website") or "",
+            "wikidata": t.get("wikidata") or "",
+            "operator": t.get("operator") or "",
             "geom": geom,
             "osm_id": a.orig_id(),
             "osm_type": "way" if a.from_way() else "relation",

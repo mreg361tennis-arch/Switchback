@@ -41,3 +41,19 @@ def test_way_names_go_in_aka():
     trails = [{"name": "Tea Cup Trail", "source": "osm"}, {"name": "X", "source": "combo"}]
     assert relations.add_way_names(trails, {"Tea Cup Trail": {"Teacup Trail"}, "X": {"Y"}}) == 1
     assert trails[0]["aka"] == ["Teacup Trail"] and "aka" not in trails[1]
+
+
+def test_crossing_into_a_park():
+    from shapely.geometry import Polygon
+    from switchback_data import parkinfo
+    park = {"name": "Red Rock State Park", "id": "p1", "geom": Polygon([(0.01, -0.01), (0.03, -0.01), (0.03, 0.01), (0.01, 0.01)])}
+    t = {"coords": [(0.0, 0.0), (0.02, 0.0)], "one_way_m": 2000}
+    c = parkinfo.crossings(t, [park])
+    assert len(c) == 1 and c[0]["park"] == "Red Rock State Park" and abs(c[0]["along"] - 1000) < 5
+    inside = {"coords": [(0.02, 0.0), (0.025, 0.0)], "one_way_m": 500}
+    assert parkinfo.crossings(inside, [park]) == []
+
+
+def test_fee_text_is_cleaned():
+    from switchback_data import parkinfo
+    assert parkinfo._short("<p>Day use  $5</p>") == "Day use $5"
