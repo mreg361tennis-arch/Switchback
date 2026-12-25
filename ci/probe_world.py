@@ -13,6 +13,45 @@ def get(url, data=None, timeout=90):
     return body, time.time() - t
 
 
+if "ntd" in sys.argv[1:]:
+    u = "https://carto.nationalmap.gov/arcgis/rest/services/transportation/MapServer/37"
+    d = json.loads(get(u + "?f=json")[0])
+    print("== layer 37 description:", " ".join(str(d.get("description", "")).split())[:1500])
+    print("   copyright:", d.get("copyrightText"))
+    for q in ('"National Transportation Dataset" owner:USGS_The_National_Map', 'title:"USGS National Transportation Dataset"'):
+        try:
+            b, _ = get("https://www.arcgis.com/sharing/rest/search?" + urllib.parse.urlencode({"q": q, "num": "6", "f": "json"}))
+            for r in json.loads(b).get("results", []):
+                print("   item:", r.get("title"), "|", r.get("owner"), "|", r.get("type"), "| licence:", " ".join(str(r.get("licenseInfo") or "").split())[:600],
+                      "| access:", " ".join(str(r.get("accessInformation") or "").split())[:200])
+        except Exception as e:
+            print("search FAILED", e)
+    for url in ("https://www.usgs.gov/faqs/are-usgs-reportspublications-copyrighted",
+                "https://www.usgs.gov/information-policies-and-instructions/copyrights-and-credits"):
+        try:
+            b, _ = get(url)
+            import re as _re
+            t = _re.sub(r"<[^>]+>", " ", b.decode("utf-8", "replace"))
+            hits = [m.group(0) for m in _re.finditer(r".{0,300}(public domain|National Map).{0,300}", t, _re.I | _re.S)][:4]
+            print("== " + url); [print("   ...", " ".join(h.split())[:600]) for h in hits]
+        except Exception as e:
+            print(url, "FAILED", e)
+    # what the layer holds by source, in the Grand Canyon and near Phoenix's mountain parks
+    for label, bb in (("Grand Canyon", "-112.25,35.95,-111.85,36.25"), ("Phoenix", "-112.15,33.4,-111.85,33.65"),
+                      ("Chiricahua", "-109.45,31.9,-109.25,32.05"), ("Tucson", "-110.95,32.25,-110.7,32.4")):
+        q = urllib.parse.urlencode({"where": "1=1", "geometry": bb, "geometryType": "esriGeometryEnvelope", "inSR": "4326",
+                                    "outFields": "name,namealternate,sourceoriginator,hikerpedestrian,trailtype", "returnGeometry": "false",
+                                    "resultRecordCount": "2000", "f": "json"})
+        try:
+            fs = [f["attributes"] for f in json.loads(get(u + "/query?" + q)[0]).get("features", [])]
+            from collections import Counter as _C
+            print(f"== {label}: {len(fs)} pieces; by source {_C(f['sourceoriginator'] for f in fs).most_common(6)}")
+            print("   names:", sorted({f["name"] for f in fs if f["name"]})[:80])
+        except Exception as e:
+            print(label, "FAILED", e)
+        time.sleep(1)
+    sys.exit(0)
+
 if "sources2" in sys.argv[1:]:
     def J(url):
         return json.loads(get(url)[0])
