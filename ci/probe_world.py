@@ -31,11 +31,31 @@ if "parks" in sys.argv[1:]:
             print(f"== {label}: FAILED {e}")
         time.sleep(2)
     if "padus" in sys.argv[1:]:
-        show("ArcGIS Online: PAD-US services", "https://www.arcgis.com/sharing/rest/search?" + urllib.parse.urlencode({
-            "q": 'PAD-US type:"Feature Service"', "num": "12", "f": "json", "sortField": "numViews", "sortOrder": "desc"}),
-             grep='"title":"[^"]*"|"owner":"[^"]*"|"url":"https://[^"]*FeatureServer[^"]*"|"licenseInfo":"[^"]{0,300}', n=0)
-        show("ScienceBase PAD-US 4", "https://www.sciencebase.gov/catalog/items?q=PAD-US%204&format=json&max=8&fields=title,id,webLinks",
-             grep='"title":"[^"]*"|"uri":"https://[^"]*(MapServer|FeatureServer|arcgis)[^"]*"', n=0)
+        base = "https://www.sciencebase.gov/catalog/item"
+        for iid in ("65294599d34e44db0e2ed7cf",):
+            try:
+                j = json.loads(get(f"{base}/{iid}?format=json")[0])
+                print("== PAD-US 4 item:", j.get("title"), "| rights:", " ".join(str(j.get("rights", "")).split())[:300])
+                for f in j.get("files", []):
+                    print("   file", f.get("name"), f.get("size"), f.get("url"))
+                for w in j.get("webLinks", []):
+                    print("   link", w.get("title"), w.get("uri"))
+                kids = json.loads(get(f"https://www.sciencebase.gov/catalog/items?parentId={iid}&format=json&max=40&fields=title,id")[0])
+                for k in kids.get("items", []):
+                    print("   child", k["id"], k["title"])
+                    if "State" in k["title"] or "Arizona" in k["title"]:
+                        kj = json.loads(get(f"{base}/{k['id']}?format=json")[0])
+                        for f in kj.get("files", [])[:60]:
+                            if any(x in f.get("name", "") for x in ("_AZ", "_MO", "AZ_", "MO_", ".xml")):
+                                print("      file", f.get("name"), f.get("size"), f.get("url"))
+                        for w in kj.get("webLinks", [])[:10]:
+                            print("      link", w.get("title"), w.get("uri"))
+                    time.sleep(1)
+                xmls = [f.get("url") for f in j.get("files", []) if str(f.get("name", "")).lower().endswith(".xml")][:1]
+                for x in xmls:
+                    show("PAD-US 4 metadata XML", x, grep="useconst|distliab", n=0)
+            except Exception as e:
+                print("PAD-US 4 FAILED", e)
         sys.exit(0)
     show("ScienceBase PAD-US search", "https://www.sciencebase.gov/catalog/items?q=PAD-US%20Protected%20Areas%20Database&format=json&max=6&fields=title,id,link", n=2500)
     try:
