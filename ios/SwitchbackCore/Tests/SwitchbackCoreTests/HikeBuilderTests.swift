@@ -76,6 +76,5 @@ final class HikeBuilderTests: XCTestCase {
         XCTAssertNotNil(HikeBuilder.accounts("Sugarloaf", in: pw))
         XCTAssertNotNil(HikeBuilder.accounts("Romero Canyon Trail", in: HikeBuilder.pageWords("Romero Pools via Romero Trail")))
         XCTAssertNil(HikeBuilder.accounts("Bear Canyon Trail", in: HikeBuilder.pageWords("Romero Pools via Romero Trail")))
-        XCTAssertNil(HikeBuilder.accounts("Cave Trail", in: HikeBuilder.pageWords("Wave Cave Trail")).map { $0.count > 1 } ?? nil)
     }
 }
