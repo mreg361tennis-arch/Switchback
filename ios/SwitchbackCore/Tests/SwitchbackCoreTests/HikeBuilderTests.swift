@@ -172,7 +172,7 @@ extension HikeBuilderTests {
         let ps = try JSONDecoder().decode([Place].self, from: Data(json.utf8))
         XCTAssertEqual(ps[0].aka, ["Indian Garden"]); XCTAssertEqual(ps[0].gnisId, "24439"); XCTAssertNil(ps[0].drivable)
         XCTAssertEqual(ps[1].drivable, true)
-        XCTAssertEqual(RouteBuilder.places("Indian Garden", in: ps).first?.name, "Havasupai Gardens")
+        XCTAssertEqual(Search.places("Indian Garden", in: ps).first?.name, "Havasupai Gardens")
         let back = try JSONDecoder().decode([Place].self, from: JSONEncoder().encode(ps))
         XCTAssertEqual(back[0].aka, ["Indian Garden"])
     }
