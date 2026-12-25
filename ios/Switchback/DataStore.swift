@@ -143,6 +143,8 @@ final class DataStore: ObservableObject {
     }
     /// Named peaks, viewpoints, springs, waterfalls, arches and trailheads from the trail data.
     @Published private(set) var places: [Place] = []
+    /// Forest Service fee, pass and permit notes near trail starts.
+    private(set) var feeSites: [FeeSite] = []
     /// The user's pins, as places to get directions to or from.
     var savedPlaces: [Place] {
         pins.map { Place(name: $0.note.isEmpty ? $0.kind.label : $0.note, kind: "saved", coord: $0.coord) }
@@ -481,6 +483,7 @@ final class DataStore: ObservableObject {
             }
         }
         places = named + heads
+        feeSites = bundles.flatMap { $0.fees ?? [] }
         // one route builder for each region or square, made once per copy of its data
         var made: [(RegionInfo, RouteBuilder)] = []
         for bd in bundles {

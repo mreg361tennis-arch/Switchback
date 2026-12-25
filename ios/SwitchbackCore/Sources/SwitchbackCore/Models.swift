@@ -237,6 +237,8 @@ public struct Trail: Codable, Identifiable, Hashable, Sendable {
     public var noRoute: Bool? = nil
     /// The Forest Service or Park Service line this trail was checked against when the data was built.
     public var official: OfficialLine? = nil
+    /// Where the trail goes into a park from outside it, in walking order (newer data only).
+    public var entries: [ParkEntry]? = nil
     /// "0.3 mi side trail to Soldier Pass Cave"
     public var sideLine: String? {
         sideTo.map { "\(Units.miles(routeType == .outAndBack ? oneWayM : lengthM)) side trail to \($0)" }
@@ -247,14 +249,14 @@ public struct Trail: Codable, Identifiable, Hashable, Sendable {
         case parkId = "park_id", parkName = "park_name", routeKind = "route_kind"
         case lengthM = "length_m", oneWayM = "one_way_m", gainM = "gain_m", lossM = "loss_m"
         case routeType = "route_type", maxEleM = "max_ele_m", minEleM = "min_ele_m", startEleM = "start_ele_m"
-        case downloadBytes = "download_bytes", junctions, aka, city, state, combo, pieces, landmarks, parking, external, scenic, viaTo = "via_to", info, wetCrossing = "wet_crossing", sideTo = "side_to", endNote = "end_note", matchNote = "match_note", noRoute = "no_route", official
+        case downloadBytes = "download_bytes", junctions, aka, city, state, combo, pieces, landmarks, parking, external, scenic, viaTo = "via_to", info, wetCrossing = "wet_crossing", sideTo = "side_to", endNote = "end_note", matchNote = "match_note", noRoute = "no_route", official, entries
     }
 
     /// "Good to know" rows in reading order: (label, value).
     public var goodToKnow: [(String, String)] {
         guard let i = info else { return [] }
         var out: [(String, String)] = []
-        if let v = i["fee"] { out.append(("Fee or pass", v == "yes" ? "Required" : v == "no" ? "None" : v)) }
+        if let v = i["fee"] { out.append(("Fee or pass", v == "yes" ? "Required" : v == "no" ? "None listed" : v)) }
         if let v = i["dogs"] { out.append(("Dogs", v)) }
         if let v = i["toilets"] { out.append(("Toilets at the start", v == "yes" ? "Yes" : "No")) }
         if let v = i["water"] { out.append(("Drinking water at the start", v == "yes" ? "Yes" : "No")) }
@@ -300,10 +302,15 @@ public struct Park: Codable, Identifiable, Hashable, Sendable {
     public var downloadBytes: Int?
     public var city: String? = nil
     public var state: String? = nil
+    /// Where the website came from: "OpenStreetMap" or "Wikidata".
+    public var websiteSource: String? = nil
+    /// Who runs it, as OpenStreetMap or the land-manager data has it ("US Forest Service").
+    public var manager: String? = nil
     public var cityState: String { [city ?? "", state ?? ""].filter { !$0.isEmpty }.joined(separator: ", ") }
 
     enum CodingKeys: String, CodingKey {
         case id, name, designation, website, bbox, outline, city, state
+        case websiteSource = "website_source", manager = "operator"
         case areaKm2 = "area_km2", trailIds = "trail_ids", downloadBytes = "download_bytes"
     }
 }
@@ -374,9 +381,11 @@ public struct RegionBundle: Codable, Sendable {
     public var places: [Place]? = nil
     /// OpenStreetMap hiking route relations, each as mapped (newer data only).
     public var routes: [OsmRoute]? = nil
+    /// Forest Service fee, pass and permit notes at sites near our trails' starts (newer data only).
+    public var fees: [FeeSite]? = nil
 
     enum CodingKeys: String, CodingKey {
-        case schema, region, trails, parks, trailheads, tiles, aliases, network, places, routes
+        case schema, region, trails, parks, trailheads, tiles, aliases, network, places, routes, fees
         case builtAt = "built_at"
     }
 
@@ -400,4 +409,91 @@ public struct OfficialLine: Codable, Hashable, Sendable {
     public var trailNo: String?
     enum CodingKeys: String, CodingKey { case source = "official_source", trailNo = "trail_no" }
     public init(source: String?, trailNo: String? = nil) { self.source = source; self.trailNo = trailNo }
+}
+
+
+public struct ParkEntry: Codable, Hashable, Sendable {
+    public var park: String
+    public var parkId: String
+    public var at: LonLat
+    public var along: Double
+    enum CodingKeys: String, CodingKey { case park, at, along, parkId = "park_id" }
+    public init(park: String, parkId: String, at: LonLat, along: Double) { self.park = park; self.parkId = parkId; self.at = at; self.along = along }
+}
+
+/// A Forest Service recreation site's fee, pass and permit notes, with the date the data build read them.
+public struct FeeSite: Codable, Hashable, Sendable {
+    public var at: LonLat
+    public var site: String
+    public var kind: String?
+    public var source: String
+    public var read: String
+    /// true: a fee is charged; false: the Forest Service lists none; nil: not said
+    public var fee: Bool?
+    public var feeType: String?
+    public var feeText: String?
+    public var passes: String?
+    public var permit: String?
+    public var season: String?
+    enum CodingKeys: String, CodingKey {
+        case at, site, kind, source, read, fee, passes, permit, season
+        case feeType = "fee_type", feeText = "fee_text"
+    }
+    public init(at: LonLat, site: String, source: String = "USDA Forest Service recreation sites", read: String, fee: Bool?) {
+        self.at = at; self.site = site; self.source = source; self.read = read; self.fee = fee
+    }
+}
+
+/// What to check before going: official notes only, each with its source and date; no data never means free.
+public enum BeforeYouGo {
+    public struct Line: Hashable, Sendable {
+        public var title: String
+        public var detail: String
+        public var link: String?
+    }
+
+    public static func lines(_ t: Trail, fees: [FeeSite], parks: [Park]) -> [Line] {
+        var out: [Line] = []
+        let starts = [t.start] + (t.parking.map { [$0.coord] } ?? [])
+        let site = fees.filter { f in starts.contains { Geo.distance($0, f.at) <= 400 } }
+            .min { a, b in starts.map { Geo.distance($0, a.at) }.min()! < starts.map { Geo.distance($0, b.at) }.min()! }
+        if let f = site {
+            let src = "\(f.source), read \(f.read)."
+            switch f.fee {
+            case true?:
+                out.append(Line(title: "Fee at \(f.site)" + (f.feeType.map { ": \($0)" } ?? ""),
+                                detail: [f.feeText, src].compactMap { $0 }.joined(separator: " "), link: nil))
+            case false?:
+                out.append(Line(title: "The Forest Service lists no fee at \(f.site)", detail: src, link: nil))
+            case nil: break
+            }
+            if let p = f.passes { out.append(Line(title: "Passes accepted", detail: p + " " + src, link: nil)) }
+            if let p = f.permit { out.append(Line(title: "Permit", detail: p + " " + src, link: nil)) }
+            if let s = f.season { out.append(Line(title: "Open season", detail: s + " " + src, link: nil)) }
+        }
+        for e in t.entries ?? [] {
+            out.append(Line(title: "Enters \(e.park) at \(Units.miles(e.along))",
+                            detail: "Check for a pass or permit here.", link: parks.first { $0.id == e.parkId }.flatMap(link)))
+        }
+        let inParks = parks.filter { $0.id == t.parkId || (t.entries ?? []).contains(where: { e in e.parkId == $0.id }) }
+        for p in inParks {
+            let who = "\(p.manager ?? "") \(p.designation) \(p.name)".lowercased()
+            if who.contains("national park service") || p.designation == "National Park" || who.contains("national park") && !who.contains("state") {
+                out.append(Line(title: "National Park Service land",
+                                detail: "Drones aren't allowed in national parks, with few exceptions.", link: link(p)))
+            }
+            if who.contains("state trust") {
+                out.append(Line(title: "Arizona State Trust Land",
+                                detail: "The Arizona State Land Department asks for a recreation permit to hike here, except on the Arizona Trail and the Maricopa Trail themselves.",
+                                link: nil))
+            }
+        }
+        if site == nil && (t.entries ?? []).isEmpty {
+            out.append(Line(title: "No fee or permit information here", detail: "Check before you go.",
+                            link: parks.first { $0.id == t.parkId }.flatMap(link)))
+        }
+        return out
+    }
+
+    static func link(_ p: Park) -> String? { p.website.hasPrefix("http") ? p.website : nil }
 }

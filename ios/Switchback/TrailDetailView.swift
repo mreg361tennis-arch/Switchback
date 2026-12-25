@@ -50,6 +50,7 @@ struct TrailDetailView: View {
                             RecommendedRow(trail: trail)
                             WeatherSection(extras: extras)
                             goodToKnow(trail)
+                            beforeYouGo(trail)
                             LandmarksSection(trail: trail)
                             GettingThereSection(trail: trail)
                             ParkAlertsSection(extras: extras, park: trail.parkId.flatMap { store.park($0) })
@@ -287,6 +288,26 @@ struct TrailDetailView: View {
         }
     }
 
+    /// Fees, passes, permits and park entries from official sources, each with its date; no data says so.
+    @ViewBuilder private func beforeYouGo(_ trail: Trail) -> some View {
+        let lines = BeforeYouGo.lines(trail, fees: store.feeSites, parks: store.parks)
+        if !lines.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Before you go").font(.headline)
+                ForEach(lines, id: \.self) { l in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(l.title).font(.subheadline.weight(.semibold))
+                        Text(l.detail).font(.caption).foregroundStyle(.secondary)
+                        if let s = l.link, let u = URL(string: s) { Link("Official page", destination: u).font(.caption) }
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("beforeYouGo")
+        }
+    }
+
     /// A loop we joined together has no review page of its own, so no single rating is shown for it.
     /// Each part trail's rating is listed by name, only where it was read from that trail's own page.
     @ViewBuilder private func goodToKnow(_ trail: Trail) -> some View {
@@ -410,23 +431,51 @@ struct ParkView: View {
     @EnvironmentObject var offline: OfflineManager
     var park: Park
 
+    /// The park's box grown by 2 miles each way, split into downloads the phone can take (nil: too many parts).
+    private var plan: [[Double]]? {
+        guard park.bbox.count == 4 else { return nil }
+        let sw = Geo.offset(LonLat(park.bbox[0], park.bbox[1]), east: -3219, north: -3219)
+        let ne = Geo.offset(LonLat(park.bbox[2], park.bbox[3]), east: 3219, north: 3219)
+        return TileMath.split(bbox: [sw.lon, sw.lat, ne.lon, ne.lat], zooms: 10...15, stats: store.tileStats,
+                              maxTiles: Config.planTiles, maxBytes: Config.planBytes)
+    }
+
     var body: some View {
         List {
             Section {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text(park.designation).foregroundStyle(.secondary)
-                    Text("\(park.trailIds.count) trails · \(String(format: "%.0f", park.areaKm2 * 0.386102)) sq mi")
+                    Text([park.designation, park.manager ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")).foregroundStyle(.secondary)
+                    let ts = store.trails(in: park)
+                    Text("\(ts.count) trails, \(Units.miles(ts.reduce(0) { $0 + $1.lengthM })) in all · \(String(format: "%.0f", park.areaKm2 * 0.386102)) sq mi")
                         .font(.subheadline)
+                    let by = Dictionary(grouping: ts, by: \.difficulty).mapValues(\.count)
+                    Text(Difficulty.allCases.compactMap { d in by[d].map { "\($0) \(d.label.lowercased())" } }.joined(separator: " · "))
+                        .font(.caption).foregroundStyle(.secondary)
+                        .accessibilityIdentifier("parkDifficulty")
                 }
+                TrailMap(mode: .explore, trails: store.trails(in: park), showsUser: false, cameraBounds: park.bbox)
+                    .frame(height: 220).clipShape(RoundedRectangle(cornerRadius: 12))
+                    .listRowInsets(EdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12))
+                    .accessibilityIdentifier("parkMap")
                 // each control in its own row, so a tap on one doesn't trigger the others
-                if park.downloadBytes != nil {
-                    DownloadButton(kind: .park, id: park.id, estimate: park.downloadBytes, bbox: park.bbox) { offline.download(.park(park), layers: $0) }
+                if let plan {
+                    Text(plan.count == 1 ? "The park and 2 miles around it, in one download."
+                         : "The park and 2 miles around it, in \(plan.count) parts.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    ForEach(Array(plan.enumerated()), id: \.offset) { i, b in
+                        let name = plan.count == 1 ? park.name : "\(park.name), part \(i + 1) of \(plan.count)"
+                        DownloadButton(kind: .area, id: OfflineManager.areaId(b),
+                                       estimate: TileMath.estimate(bbox: b, zooms: 10...15, stats: store.tileStats).totalBytes, bbox: b) {
+                            offline.download(.area(b), name: name, layers: $0)
+                        }
+                    }
                 } else {
-                    Text("This park is too large for one download. On Explore, draw a box around it and the app splits it into parts.")
+                    Text("This park is too large to download from here. On Explore, draw a box around the part you need.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 if let u = URL(string: park.website), u.scheme?.hasPrefix("http") == true {
                     Link("Official page", destination: u)
+                    if park.websiteSource == "Wikidata" { Text("Link from Wikidata.").font(.caption2).foregroundStyle(.secondary) }
                 }
             }
             Section("Trails") {

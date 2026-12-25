@@ -78,3 +78,39 @@ final class HikeBuilderTests: XCTestCase {
         XCTAssertNil(HikeBuilder.accounts("Bear Canyon Trail", in: HikeBuilder.pageWords("Romero Pools via Romero Trail")))
     }
 }
+
+/// Fees, passes and park entries: only what an official source says, with its date; no data never reads as free.
+final class BeforeYouGoTests: XCTestCase {
+    let o = LonLat(-111.76, 34.9)
+    func trail(parkId: String? = nil, entries: [ParkEntry]? = nil) -> Trail {
+        var t = Trail(id: "t", name: "Test Trail", subtitle: nil, source: "osm", parkId: parkId, parkName: nil, areas: [], locality: nil,
+                      start: o, routeKind: "osm", lengthM: 2000, oneWayM: 1000, gainM: 0, lossM: 0, difficulty: .easy, minutes: 30,
+                      routeType: .outAndBack, maxEleM: 0, minEleM: 0, startEleM: 0, coords: [o, Geo.offset(o, east: 1000, north: 0)],
+                      display: [], profile: [], bbox: [0, 0, 0, 0], downloadBytes: nil)
+        t.entries = entries
+        return t
+    }
+
+    func testNoDataSaysCheckNeverFree() {
+        let l = BeforeYouGo.lines(trail(), fees: [], parks: [])
+        XCTAssertEqual(l.map(\.title), ["No fee or permit information here"])
+        XCTAssertFalse(l.contains { $0.title.lowercased().contains("free") })
+    }
+
+    func testAForestFeeNamesItsSourceAndDate() {
+        var f = FeeSite(at: Geo.offset(o, east: 100, north: 0), site: "Test Trailhead", read: "2026-12-25", fee: true)
+        f.feeType = "Day use"; f.passes = "Red Rock Pass"
+        let l = BeforeYouGo.lines(trail(), fees: [f, FeeSite(at: Geo.offset(o, east: 3000, north: 0), site: "Far", read: "2026-12-25", fee: false)], parks: [])
+        XCTAssertEqual(l.first?.title, "Fee at Test Trailhead: Day use")
+        XCTAssertTrue(l.first?.detail.contains("read 2026-12-25") == true)
+        XCTAssertTrue(l.contains { $0.title == "Passes accepted" && $0.detail.hasPrefix("Red Rock Pass") })
+        XCTAssertFalse(l.contains { $0.title.contains("Far") })
+    }
+
+    func testEnteringAParkSaysCheckForAPass() {
+        let e = ParkEntry(park: "Red Rock State Park", parkId: "p", at: Geo.offset(o, east: 500, north: 0), along: 500)
+        let l = BeforeYouGo.lines(trail(entries: [e]), fees: [], parks: [])
+        XCTAssertEqual(l.first?.title, "Enters Red Rock State Park at \(Units.miles(500))")
+        XCTAssertEqual(l.first?.detail, "Check for a pass or permit here.")
+    }
+}
