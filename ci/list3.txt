@@ -1,0 +1,12 @@
+OH https://gis2.ohiodnr.gov/arcgis/rest/services/OIT_Services/ODNR_Trails/MapServer
+OH https://services5.arcgis.com/ajRlmtxbNBjZggOT/ArcGIS/rest/services/POI_Trails_CampingReservations/FeatureServer
+AL https://conservationgis.alabama.gov/adcnrweb/rest/services/DCNRTrails/MapServer
+MO https://gis.dnr.mo.gov/host/rest/services/sphs_trails/SPHS_trails/MapServer
+MO https://gisblue.mdc.mo.gov/arcgis/rest/services/Infrastructure/Trails/MapServer
+NM https://gis.emnrd.nm.gov/arcgis/rest/services/SFDView/State_Parks_Trails/MapServer
+OR https://services.arcgis.com/uUvqNMGPm7axC2dD/ArcGIS/rest/services/Recreation_Inventory_Public_View/FeatureServer
+OR https://services.arcgis.com/uUvqNMGPm7axC2dD/ArcGIS/rest/services/Oregon_Signature_Trails_Feature_Layer/FeatureServer
+PA https://mapservices.pasda.psu.edu/server/rest/services/pasda/ExplorePAtrails/MapServer
+PA https://mapservices.pasda.psu.edu/server/rest/services/pasda/PennsylvaniaLandTrustAssociation/MapServer/12
+NV https://services1.arcgis.com/H2Jw9ZQVgWC2NWq5/ArcGIS/rest/services/SCORP_Non_Motorized_Trails/FeatureServer
+ID https://services1.arcgis.com/CNPdEkvnGl65jCX8/arcgis/rest/services/Idaho_Recreation_Trails/FeatureServer/128
