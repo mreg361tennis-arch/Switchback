@@ -563,11 +563,13 @@ struct GettingThereSection: View {
     private var destination: LonLat { trail.parking?.coord ?? nearestParking?.coord ?? trail.start }
     /// When the trail's start has no road or car park of its own: the nearest one, and the walk from it.
     private var nearestParking: NearestParking.Pick? {
-        guard trail.parking == nil,
-              let th = store.places.filter({ $0.kind == "trailhead" && Geo.distance($0.coord, trail.start) < 300 })
-                .min(by: { Geo.distance($0.coord, trail.start) < Geo.distance($1.coord, trail.start) }),
-              th.drivable == false else { return nil }
-        return NearestParking.pick(for: th.coord, places: store.places, trails: store.trails, builder: store.routeBuilder(at: th.coord))
+        guard trail.parking == nil else { return nil }
+        let th = store.places.filter({ $0.kind == "trailhead" && Geo.distance($0.coord, trail.start) < 300 })
+            .min(by: { Geo.distance($0.coord, trail.start) < Geo.distance($1.coord, trail.start) })
+        if th?.drivable != false && th != nil { return nil }
+        // no trailhead with a road or car park at the start (a trail's own far end, a backcountry junction): the nearest parking
+        let at = th?.coord ?? trail.start
+        return NearestParking.pick(for: at, places: store.places, trails: store.trails, builder: store.routeBuilder(at: at))
     }
     private var shuttleStop: String? { SedonaShuttle.stop(names: [trail.name, trail.parking?.name ?? ""]) }
 
