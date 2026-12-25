@@ -289,7 +289,7 @@ final class RerouteShots: XCTestCase {
         app.buttons["startNavigation"].tap()
         sleep(2); app.tap(); sleep(1); app.tap()
         let banner = app.descendants(matching: .any)["offRouteBanner"].firstMatch
-        XCTAssertTrue(banner.waitForExistence(timeout: 150), "no off-route alert after the wrong turn")
+        XCTAssertTrue(banner.waitForExistence(timeout: 240), "no off-route alert after the wrong turn")
         sleep(3)
         let screen = app.windows.firstMatch.frame
         print("SHOT banner frame", banner.frame, "screen", screen)

@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       only:
-        description: "overpass = only the live-lookup servers"
+        description: "overpass = only the live-lookup servers; parks = park, fee and website sources"
         default: ""
 permissions:
   contents: read

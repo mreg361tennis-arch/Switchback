@@ -13,6 +13,49 @@ def get(url, data=None, timeout=90):
     return body, time.time() - t
 
 
+if "parks" in sys.argv[1:]:
+    # licences and fields of the park, fee and website sources, a few light requests each
+    def show(label, url, grep=None, n=1500, data=None):
+        try:
+            b, t = get(url, data=data)
+            txt = b.decode("utf-8", "replace")
+            if grep:
+                import re as _re
+                hits = [m.group(0) for m in _re.finditer(r".{0,200}(" + grep + r").{0,300}", txt, _re.I | _re.S)][:4]
+                print(f"== {label}: {len(b)} bytes in {t:.1f} s")
+                for h in hits:
+                    print("   ...", " ".join(h.split())[:600])
+            else:
+                print(f"== {label}: {len(b)} bytes in {t:.1f} s\n", txt[:n])
+        except Exception as e:
+            print(f"== {label}: FAILED {e}")
+        time.sleep(2)
+    show("ScienceBase PAD-US search", "https://www.sciencebase.gov/catalog/items?q=PAD-US%20Protected%20Areas%20Database&format=json&max=6&fields=title,id,link", n=2500)
+    try:
+        b, _ = get("https://www.sciencebase.gov/catalog/items?q=PAD-US%20Protected%20Areas%20Database&format=json&max=6&fields=title,id")
+        items = [i for i in json.loads(b)["items"] if "PAD-US" in i["title"]]
+        for it in items[:2]:
+            show("PAD-US item " + it["title"], f"https://www.sciencebase.gov/catalog/item/{it['id']}?format=json",
+                 grep="constraint|licen|public domain|rights|citation", n=0)
+            b2, _ = get(f"https://www.sciencebase.gov/catalog/item/{it['id']}?format=json")
+            j = json.loads(b2)
+            xmls = [f.get("url") for f in j.get("files", []) if str(f.get("name", "")).lower().endswith(".xml")][:1]
+            for x in xmls:
+                show("PAD-US metadata XML", x, grep="useconst|accconst|distliab|public domain", n=0)
+    except Exception as e:
+        print("PAD-US items FAILED", e)
+    fs = "https://apps.fs.usda.gov/arcx/rest/services/EDW/EDW_InfraRecreationSites_01/MapServer/0"
+    show("USFS recreation sites layer", fs + "?f=json", grep="copyrightText|\"name\":\"(fee|pass|permit|season|site_name|url|rec_area)[a-z_]*\"", n=0)
+    show("USFS recreation sites near Sedona", fs + "/query?" + urllib.parse.urlencode({
+        "where": "1=1", "geometry": "-111.85,34.80,-111.70,34.95", "geometryType": "esriGeometryEnvelope", "inSR": "4326",
+        "outFields": "*", "returnGeometry": "false", "resultRecordCount": "3", "f": "json"}), n=3000)
+    show("RIDB without a key", "https://ridb.recreation.gov/api/v1/facilities?limit=1", n=600)
+    show("RIDB docs", "https://ridb.recreation.gov/docs", grep="apikey|api key|sign up|register|terms", n=0)
+    show("Wikidata licensing", "https://www.wikidata.org/wiki/Wikidata:Licensing", grep="CC0|Creative Commons", n=0)
+    show("Wikidata: Coconino National Forest website", "https://www.wikidata.org/w/api.php?" + urllib.parse.urlencode({
+        "action": "wbsearchentities", "search": "Coconino National Forest", "language": "en", "format": "json", "limit": "2"}), n=800)
+    sys.exit(0)
+
 ONLY_OVERPASS = "overpass" in sys.argv[1:]
 if ONLY_OVERPASS:
     # the app's live lookup: a small named-trail query on each server, a pause between
