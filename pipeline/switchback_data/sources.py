@@ -135,3 +135,24 @@ def usfs_trails(bbox) -> List[dict]:
     return arcgis_query(USFS_TRAILS, bbox, "trail_name,trail_no,trail_type,admin_org,managing_org,"
                                          "hiker_pedestrian_managed,hiker_pedestrian_accpt,trail_class,"
                                          "national_trail_designation,gis_miles")
+
+
+USGS_TRAILS = "https://carto.nationalmap.gov/arcgis/rest/services/transportation/MapServer/37/query"
+
+
+def nps_trails_from_usgs(bbox) -> List[dict]:
+    """The Park Service's trail lines as USGS's National Map serves them (its trails layer, public domain), shaped
+    like the NPS service's features, for when the NPS service doesn't answer."""
+    feats = arcgis_query(USGS_TRAILS, bbox, "name,namealternate,trailtype,sourceoriginator,primarytrailmaintainer",
+                         where="sourceoriginator='National Park Service'")
+    out = []
+    for f in feats:
+        p = f.get("properties") or {}
+        nm = (p.get("name") or "").strip()
+        if not nm:
+            continue
+        out.append({"type": "Feature", "geometry": f.get("geometry"),
+                    "properties": {"TRLNAME": nm, "TRLALTNAME": p.get("namealternate") or "", "MAPLABEL": nm,
+                                   "UNITCODE": "", "UNITNAME": "", "TRLSTATUS": "", "PUBLICDISPLAY": "",
+                                   "VIA": "USGS National Map"}})
+    return out

@@ -201,7 +201,13 @@ def main(argv=None):
     except Exception as e:
         log("NPS failed:", e)
         nps = []
-        gaps.append("NPS trails")
+        # the same lines from USGS's National Map, which carries the Park Service's trails
+        try:
+            nps = sources.nps_trails_from_usgs(grab)
+            log(f"NPS trails from USGS's National Map instead: {len(nps)} features")
+        except Exception as e2:
+            log("USGS copy of NPS trails failed too:", e2)
+            gaps.append("NPS trails")
     log(f"NPS: {len(nps)} features; units: {Counter(f['properties'].get('UNITCODE') for f in nps).most_common(8)}")
     log("USFS trails")
     try:
