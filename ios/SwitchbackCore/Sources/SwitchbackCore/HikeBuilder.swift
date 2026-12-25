@@ -379,7 +379,9 @@ public enum HikeBuilder {
             let ks = Set(c.edges.map(\.k))
             let total = ks.reduce(0.0) { $0 + net.edges[$1].length }
             // a near copy of a route already kept: skipped, unless this one fits and the kept one doesn't
-            let dup = { (o: (Built, Set<Int>)) in o.1.intersection(ks).reduce(0.0) { $0 + net.edges[$1].length } >= 0.85 * total }
+            // (from a start 300 m or more away it is another choice of start, which she picks between)
+            let dup = { (o: (Built, Set<Int>)) in Geo.distance(o.0.trail.start, t.start) < 300
+                && o.1.intersection(ks).reduce(0.0) { $0 + net.edges[$1].length } >= 0.85 * total }
             if out.contains(where: dup), !fits || out.contains(where: { dup($0) && $0.0.fits }) { continue }
             out.removeAll(where: dup)
             t.source = "alltrails"
@@ -389,6 +391,13 @@ public enum HikeBuilder {
             let mainRel = relM.max { $0.value < $1.value }.flatMap { $0.value >= 0.3 * st.len ? $0.key : nil }
             let along = mainRel.map { "the \($0) route as mapped on OpenStreetMap" } ?? b.namesInOrder(pieces).joined(separator: " and ")
             t.subtitle = "Built to match"
+            // where to drive: the trailhead or car park it starts at, when that has a road (else the card finds the nearest)
+            if let pk = places.first(where: { $0.kind == "trailhead" && $0.drivable == true && Geo.distance($0.coord, t.start) <= 150 }) {
+                let at = pk.driveTo ?? pk.coord
+                t.parking = TrailParking(name: pk.name, coord: at, distM: Geo.distance(at, t.start))
+            } else if let pk = named.keys.compactMap({ b.trailInfo[$0]?.parking }).first(where: { Geo.distance($0.coord, t.start) <= 300 }) {
+                t.parking = pk
+            }
             t.matchNote = "Built to match, not verified: no route of ours has this name, so Switchback built one from \(c.start)"
                 + (along.isEmpty ? "" : " on \(along)") + (place.map { c.oneWay ? ", ending at \($0.name)" : ", turning around at \($0.name)" } ?? "")
                 + ". Not AllTrails' own line. " + ProbableRoute.compare(page, t)

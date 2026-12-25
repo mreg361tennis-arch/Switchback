@@ -290,3 +290,14 @@ extension HikeBuilderTests {
             .first { $0.fits }?.trail.matchNote?.contains("Middle Trailhead") == true)
     }
 }
+
+extension HikeBuilderTests {
+    /// Two real starts that both fit and that the name doesn't settle: both are kept, for her to pick, each with its own parking.
+    func testTwoStartsThatBothFitAreBothOffered() {
+        var lot = Place(name: "North Lot", kind: "trailhead", coord: P(1000, 1000)); lot.drivable = true
+        var th = places[0]; th.drivable = true
+        let r = HikeBuilder.build(page("Ridge and Canyon Loop", 4000, "Loop", feet: 656), at: P(0, 0), places: [th, lot, places[1]], builder: builder(), id: "b")
+        let fits = r.filter(\.fits)
+        XCTAssertEqual(Set(fits.compactMap { $0.trail.parking?.name }), ["Ridge Trailhead", "North Lot"], "\(fits.map { $0.trail.matchNote ?? "" })")
+    }
+}
