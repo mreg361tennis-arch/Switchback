@@ -33,3 +33,17 @@ final class SearchTests: XCTestCase {
         XCTAssertEqual(r.map(\.name), ["Baldwin Trail", "Red Rock Crossing Trail", "Baldwin to Templeton Loop"])
     }
 }
+
+extension SearchTests {
+    /// Joining words needn't match and word order doesn't matter (her "baldwin trail to cathedral" found nothing).
+    func testJoiningWordsAndOrderDontMatter() {
+        let name = "Cathedral Rock via Baldwin", place = "Sedona"
+        XCTAssertGreaterThan(Search.score("baldwin trail to cathedral", name: name, place: place), 0)
+        XCTAssertGreaterThan(Search.score("cathedral via baldwin", name: name, place: place), 0)
+        XCTAssertGreaterThan(Search.score("cathedral rock", name: name, place: place), 0)
+        XCTAssertEqual(Search.score("baldwin to courthouse", name: name, place: place), 0)
+        // a query of joining words alone still works
+        XCTAssertGreaterThan(Search.score("trail", name: "Baldwin Trail", place: place), 0)
+        XCTAssertEqual(Search.score("trail", name: "Cathedral Rock via Baldwin", place: place), 0)
+    }
+}

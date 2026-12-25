@@ -54,9 +54,14 @@ public enum Search {
     }
 
     /// Score > 0 when every word of the query appears in the trail's name or park.
+    /// Words that join names in a hike's title; they needn't match ("baldwin trail to cathedral" finds
+    /// "Cathedral Rock via Baldwin"), unless they're all the query has ("trail").
+    public static let joining: Set<String> = ["trail", "trails", "to", "via", "the", "and", "from", "of", "a", "loop"]
+
     public static func score(_ query: String, name: String, place: String) -> Int {
-        let q = fold(query).split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
-        guard !q.isEmpty else { return 1 }
+        let all = fold(query).split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
+        guard !all.isEmpty else { return 1 }
+        let q = all.allSatisfy { joining.contains($0) } ? all : all.filter { !joining.contains($0) }
         let n = fold(name), p = fold(place)
         var s = 0
         let phrase = q.joined(separator: " ")
@@ -68,6 +73,9 @@ public enum Search {
             else if n.contains(w) { s += 10 }
             else if p.contains(w) { s += 5 }
             else { return 0 }
+        }
+        for w in all where !q.contains(w) {    // a joining word that is there still helps the order
+            if n.contains(w) { s += 2 }
         }
         return s
     }

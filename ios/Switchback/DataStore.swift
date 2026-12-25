@@ -463,7 +463,13 @@ final class DataStore: ObservableObject {
         let k = q.lowercased().trimmingCharacters(in: .whitespaces)
         guard k.count >= 3 else { return [] }
         let loaded = Set(activeAreaIds().filter { fm.fileExists(atPath: areaFile($0).path) })
-        let hits = areaNames.filter { !loaded.contains($0.areaId) && $0.name.lowercased().contains(k) }
+        // every word but joining words, in any order
+        let ws = k.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
+        let need = ws.allSatisfy { Search.joining.contains($0) } ? ws : ws.filter { !Search.joining.contains($0) }
+        let hits = areaNames.filter { a in
+            let n = a.name.lowercased()
+            return !loaded.contains(a.areaId) && need.allSatisfy { n.contains($0) }
+        }
         return hits.sorted { a, b in
             let pa = a.name.lowercased().hasPrefix(k), pb = b.name.lowercased().hasPrefix(k)
             if pa != pb { return pa }

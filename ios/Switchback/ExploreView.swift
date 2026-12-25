@@ -661,7 +661,8 @@ struct ExploreView: View {
                 .accessibilityIdentifier("placeRow-\(p.name)")
             }
         }
-        let found = Search.results(query, in: filtered, near: center)
+        // suggested hikes to landmarks ("Cathedral Rock via Baldwin") are found by search though they stay off the browse list
+        let found = Search.results(query, in: filtered + store.vias, near: center)
         if !found.trails.isEmpty {
             Text("Trails").font(.headline)
             ForEach(Array(found.trails.prefix(60).enumerated()), id: \.element.id) { i, t in resultRow(t, rank: i) }
