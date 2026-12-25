@@ -239,6 +239,8 @@ public struct Trail: Codable, Identifiable, Hashable, Sendable {
     public var official: OfficialLine? = nil
     /// Where the trail goes into a park from outside it, in walking order (newer data only).
     public var entries: [ParkEntry]? = nil
+    /// Who manages the land at the start, from USGS PAD-US (newer data, US only).
+    public var land: LandInfo? = nil
     /// "0.3 mi side trail to Soldier Pass Cave"
     public var sideLine: String? {
         sideTo.map { "\(Units.miles(routeType == .outAndBack ? oneWayM : lengthM)) side trail to \($0)" }
@@ -249,7 +251,7 @@ public struct Trail: Codable, Identifiable, Hashable, Sendable {
         case parkId = "park_id", parkName = "park_name", routeKind = "route_kind"
         case lengthM = "length_m", oneWayM = "one_way_m", gainM = "gain_m", lossM = "loss_m"
         case routeType = "route_type", maxEleM = "max_ele_m", minEleM = "min_ele_m", startEleM = "start_ele_m"
-        case downloadBytes = "download_bytes", junctions, aka, city, state, combo, pieces, landmarks, parking, external, scenic, viaTo = "via_to", info, wetCrossing = "wet_crossing", sideTo = "side_to", endNote = "end_note", matchNote = "match_note", noRoute = "no_route", official, entries
+        case downloadBytes = "download_bytes", junctions, aka, city, state, combo, pieces, landmarks, parking, external, scenic, viaTo = "via_to", info, wetCrossing = "wet_crossing", sideTo = "side_to", endNote = "end_note", matchNote = "match_note", noRoute = "no_route", official, entries, land
     }
 
     /// "Good to know" rows in reading order: (label, value).
@@ -412,6 +414,19 @@ public struct OfficialLine: Codable, Hashable, Sendable {
 }
 
 
+public struct LandInfo: Codable, Hashable, Sendable {
+    public var manager: String?
+    public var type: String?
+    public var designation: String?
+    public var unit: String?
+    public var source: String?
+    /// in no area of the public land data
+    public var unknown: Bool?
+    public init(manager: String?, designation: String?, unit: String?, unknown: Bool? = nil) {
+        self.manager = manager; self.designation = designation; self.unit = unit; self.unknown = unknown; self.source = "USGS PAD-US 4.0"
+    }
+}
+
 public struct ParkEntry: Codable, Hashable, Sendable {
     public var park: String
     public var parkId: String
@@ -475,9 +490,27 @@ public enum BeforeYouGo {
             out.append(Line(title: "Enters \(e.park) at \(Units.miles(e.along))",
                             detail: "Check for a pass or permit here.", link: parks.first { $0.id == e.parkId }.flatMap(link)))
         }
+        if let l = t.land {
+            if l.unknown == true {
+                out.append(Line(title: "Land manager not in the public land data", detail: "Check signs before you go.", link: nil))
+            } else if let m = l.manager {
+                let what = [l.unit, l.designation].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
+                out.append(Line(title: "Managed by \(m)", detail: (what.isEmpty ? "" : what + ". ") + "From \(l.source ?? "USGS PAD-US").", link: nil))
+                let low = m.lowercased()
+                if low.contains("national park service") {
+                    out.append(Line(title: "National Park Service land", detail: "Drones aren't allowed in national parks, with few exceptions.",
+                                    link: parks.first { $0.id == t.parkId }.flatMap(link)))
+                }
+                if (t.state ?? "") == "AZ", low.contains("state land") || low.contains("trust") {
+                    out.append(Line(title: "Arizona State Trust Land",
+                                    detail: "The Arizona State Land Department asks for a recreation permit to hike here, except on the Arizona Trail and the Maricopa Trail themselves.",
+                                    link: nil))
+                }
+            }
+        }
         let entryIds = Set((t.entries ?? []).map(\.parkId))
         let inParks = parks.filter { $0.id == t.parkId || entryIds.contains($0.id) }
-        for p in inParks {
+        for p in inParks where t.land == nil {
             let who = "\(p.manager ?? "") \(p.designation) \(p.name)".lowercased()
             if who.contains("national park service") || p.designation == "National Park" || who.contains("national park") && !who.contains("state") {
                 out.append(Line(title: "National Park Service land",

@@ -453,6 +453,10 @@ def main(argv=None):
                 t["entries"] = cs
                 n_cross += 1
         log(f"trails crossing into a park: {n_cross}")
+    # who manages the land each trail starts on (USGS PAD-US, public domain)
+    from . import padus
+    land = padus.assign(trails, padus.load(region.get("state", ""), args.cache, grab, log=log))
+    log(f"land managers at trail starts: {sorted(land.items(), key=lambda x: -x[1])[:15]}")
     # Forest Service fee, pass and permit notes at sites near our trails' starts
     fees = parkinfo.sites_near_trails(parkinfo.forest_sites(grab), trails)
     log(f"Forest Service sites with fee or pass notes near our trails: {len(fees)} "
@@ -569,6 +573,7 @@ def main(argv=None):
             "nps": f"NPS Public Trails ({len(nps)} segments)",
             "fees": "USDA Forest Service recreation sites (fees, passes, permits)",
             "websites": "Wikidata (CC0), where OpenStreetMap has no park website",
+            "land": "USGS PAD-US 4.0 (public domain), land manager at each trail's start",
             "usfs": f"USDA Forest Service National Forest System Trails ({len(usfs)} segments)",
             "terrain": "USGS 3DEP via AWS Terrain Tiles",
         },

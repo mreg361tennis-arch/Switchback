@@ -57,3 +57,17 @@ def test_crossing_into_a_park():
 def test_fee_text_is_cleaned():
     from switchback_data import parkinfo
     assert parkinfo._short("<p>Day use  $5</p>") == "Day use $5"
+
+
+def test_land_manager_at_trail_start():
+    from shapely.geometry import Polygon
+    from switchback_data import padus
+    big = {"geom": Polygon([(0, 0), (1, 0), (1, 1), (0, 1)]), "manager": "Forest Service", "type": "Federal",
+           "designation": "National Forest", "unit": "Test NF", "access": "Open"}
+    small = {"geom": Polygon([(0.1, 0.1), (0.2, 0.1), (0.2, 0.2), (0.1, 0.2)]), "manager": "National Park Service",
+             "type": "Federal", "designation": "National Monument", "unit": "Test NM", "access": "Open"}
+    ts = [{"start": (0.15, 0.15)}, {"start": (0.5, 0.5)}, {"start": (2, 2)}]
+    padus.assign(ts, [big, small])
+    assert ts[0]["land"]["manager"] == "National Park Service"
+    assert ts[1]["land"]["unit"] == "Test NF"
+    assert ts[2]["land"] == {"unknown": True, "source": padus.SOURCE}

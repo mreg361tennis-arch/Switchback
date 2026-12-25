@@ -7,3 +7,5 @@ mapbox-vector-tile==2.*
 scikit-image
 scipy
 pytest
+pyogrio
+pyproj
