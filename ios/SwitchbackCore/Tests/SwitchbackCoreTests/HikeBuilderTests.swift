@@ -118,13 +118,17 @@ final class BeforeYouGoTests: XCTestCase {
 extension BeforeYouGoTests {
     func testLandManagerAndTrustLand() {
         var t = trail(); t.state = "AZ"
-        t.land = LandInfo(manager: "State Land Board", designation: "State Trust Land", unit: "Arizona State Trust Land")
+        t.land = LandInfo(manager: "State Department of Land", designation: "State Trust Land", unit: nil)
         let l = BeforeYouGo.lines(t, fees: [], parks: [])
-        XCTAssertEqual(l.first?.title, "Managed by State Land Board")
+        XCTAssertEqual(l.first?.title, "Managed by State Department of Land")
         XCTAssertTrue(l.contains { $0.title == "Arizona State Trust Land" })
         t.land = LandInfo(manager: nil, designation: nil, unit: nil, unknown: true)
         XCTAssertEqual(BeforeYouGo.lines(t, fees: [], parks: []).first?.title, "Land manager not in the public land data")
         XCTAssertFalse(BeforeYouGo.lines(t, fees: [], parks: []).contains { $0.detail.lowercased().contains("private") })
+        t.land = LandInfo(manager: "Forest Service", designation: "National Forest", unit: "Coconino National Forest")
+        XCTAssertEqual(BeforeYouGo.lines(t, fees: [], parks: []).first?.title, "On Coconino National Forest")
+        t.land = LandInfo(manager: "Unknown", designation: nil, unit: nil)
+        XCTAssertEqual(BeforeYouGo.lines(t, fees: [], parks: []).first?.title, "Land manager not in the public land data")
     }
 }
 

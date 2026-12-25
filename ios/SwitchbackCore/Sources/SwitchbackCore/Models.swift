@@ -491,17 +491,18 @@ public enum BeforeYouGo {
                             detail: "Check for a pass or permit here.", link: parks.first { $0.id == e.parkId }.flatMap(link)))
         }
         if let l = t.land {
-            if l.unknown == true {
+            if l.unknown == true || (l.manager ?? "").lowercased() == "unknown" {
                 out.append(Line(title: "Land manager not in the public land data", detail: "Check signs before you go.", link: nil))
             } else if let m = l.manager {
-                let what = [l.unit, l.designation].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
-                out.append(Line(title: "Managed by \(m)", detail: (what.isEmpty ? "" : what + ". ") + "From \(l.source ?? "USGS PAD-US").", link: nil))
+                let what = [l.designation].compactMap { $0 }.filter { !$0.isEmpty }.joined()
+                out.append(Line(title: l.unit.map { "On \($0)" } ?? "Managed by \(m)",
+                                detail: "Managed by \(m)" + (what.isEmpty ? "" : ", \(what)") + ". From \(l.source ?? "USGS PAD-US").", link: nil))
                 let low = m.lowercased()
                 if low.contains("national park service") {
                     out.append(Line(title: "National Park Service land", detail: "Drones aren't allowed in national parks, with few exceptions.",
                                     link: parks.first { $0.id == t.parkId }.flatMap(link)))
                 }
-                if (t.state ?? "") == "AZ", low.contains("state land") || low.contains("trust") {
+                if (t.state ?? "") == "AZ", low.contains("state land") || low.contains("department of land") || low.contains("trust") {
                     out.append(Line(title: "Arizona State Trust Land",
                                     detail: "The Arizona State Land Department asks for a recreation permit to hike here, except on the Arizona Trail and the Maricopa Trail themselves.",
                                     link: nil))

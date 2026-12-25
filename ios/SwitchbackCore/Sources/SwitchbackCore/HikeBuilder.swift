@@ -102,7 +102,7 @@ public enum HikeBuilder {
         // other only adds land words: the same trail by another name ("Romero Trail", "Romero Canyon Trail")
         named = named.filter { _, w in !sets.contains { w.isStrictSubset(of: $0) && !$0.subtracting(w).isSubset(of: landWords) } }
         // routes the name gives: their stretches count as named, their members too
-        var relEdges: [Int: Set<String>] = [:]
+        var relEdges: [Int: Set<String>] = [:], relName: [Int: String] = [:]
         for r in routes where Geo.distance(r.start, here) <= reach || Geo.distance(r.end, here) <= reach {
             guard let w = r.names.compactMap({ accounts($0, in: pw) }).max(by: { $0.count < $1.count }) else { continue }
             if let line = r.line, line.count > 1 {
@@ -110,12 +110,12 @@ public enum HikeBuilder {
                 for (k, e) in net.edges.enumerated() {
                     let a = net.nodes[e.n0], c = net.nodes[e.n1]
                     guard Geo.distance(a, r.start) < r.lengthM + 500 || Geo.distance(c, r.start) < r.lengthM + 500 else { continue }
-                    if pl.project(a).distanceFromLine < 20, pl.project(c).distanceFromLine < 20 { relEdges[k, default: []].formUnion(w) }
+                    if pl.project(a).distanceFromLine < 20, pl.project(c).distanceFromLine < 20 {
+                        relEdges[k, default: []].formUnion(w); relName[k] = r.name ?? r.ref
+                    }
                 }
             }
-            for m in r.members ?? [] {
-                for (lid, t) in b.trailInfo where t.name == m && named[lid] == nil && Geo.distance(t.start, here) <= reach { named[lid] = w }
-            }
+            // members are matched by their line only: a member's name can be a whole other trail that shares a stretch
         }
         // places the name gives (not trailheads)
         let goals = places.filter { p in
@@ -135,6 +135,15 @@ public enum HikeBuilder {
             let n = abs(sp.along - e.a0) <= abs(sp.along - e.a1) ? e.n0 : e.n1
             let d = targets.prefix(2000).map { Geo.distance($0, net.nodes[n]) }.min() ?? .infinity
             if d <= near, !starts.contains(where: { $0.node == n }) { starts.append((n, p.name, d)) }
+        }
+        // and the car park of each trail the name gives (some trailheads have no road of their own)
+        for lid in named.keys {
+            guard let pk = b.trailInfo[lid]?.parking, let sp = b.snap(pk.coord, within: 300) else { continue }
+            let e = net.edges[sp.edge]
+            let n = abs(sp.along - e.a0) <= abs(sp.along - e.a1) ? e.n0 : e.n1
+            guard !starts.contains(where: { $0.node == n }) else { continue }
+            let d = targets.prefix(2000).map { Geo.distance($0, net.nodes[n]) }.min() ?? .infinity
+            if d <= near { starts.append((n, pk.name.isEmpty ? "the \(b.trailInfo[lid]!.name) car park" : pk.name, d)) }
         }
         starts.sort { $0.d < $1.d }
         starts = Array(starts.prefix(30))
@@ -248,7 +257,10 @@ public enum HikeBuilder {
             if out.contains(where: { o in o.1.intersection(ks).reduce(0.0) { $0 + net.edges[$1].length } >= 0.85 * total }) { continue }
             t.source = "alltrails"
             t.routeType = loop ? .loop : .outAndBack
-            let along = b.namesInOrder(pieces).joined(separator: " and ")
+            // a mapped route the name gives says more than the trail names its stretches carry
+            let relM = c.edges.reduce(into: [String: Double]()) { m, e in if let n = relName[e.k] { m[n, default: 0] += net.edges[e.k].length } }
+            let mainRel = relM.max { $0.value < $1.value }.flatMap { $0.value >= 0.3 * st.len ? $0.key : nil }
+            let along = mainRel.map { "the \($0) route as mapped on OpenStreetMap" } ?? b.namesInOrder(pieces).joined(separator: " and ")
             t.subtitle = "Built to match"
             t.matchNote = "Built to match, not verified: no route of ours has this name, so Switchback built one from \(c.start)"
                 + (along.isEmpty ? "" : " on \(along)") + (place.map { ", turning around at \($0.name)" } ?? "")
