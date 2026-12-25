@@ -1,6 +1,6 @@
 """Checks the free services a worldwide Switchback would use, from GitHub (they're blocked where it's written).
 Prints what each answers and how fast. Light use: a handful of requests per run, run by hand."""
-import json, time, urllib.parse, urllib.request
+import json, sys, time, urllib.parse, urllib.request
 
 UA = "Switchback-hiking-app/0.7 (personal use; https://github.com/mreg361tennis-arch/Switchback)"
 
@@ -12,6 +12,21 @@ def get(url, data=None, timeout=90):
         body = r.read()
     return body, time.time() - t
 
+
+ONLY_OVERPASS = "overpass" in sys.argv[1:]
+if ONLY_OVERPASS:
+    # the app's live lookup: a small named-trail query on each server, a pause between
+    q = '[out:json][timeout:25];way["highway"~"^(path|footway|track)$"]["name"~"Brins|Soldier",i](around:15000,34.87,-111.76);out geom;'
+    for srv in ("https://overpass-api.de/api/interpreter", "https://overpass.private.coffee/api/interpreter"):
+        for i in range(2):
+            try:
+                b, t = get(srv, data=urllib.parse.urlencode({"data": q}).encode())
+                el = json.loads(b)["elements"]
+                print(f"{srv.split('/')[2]} try {i + 1}: {len(el)} ways in {t:.1f} s:", sorted({x['tags']['name'] for x in el}))
+            except Exception as e:
+                print(f"{srv.split('/')[2]} try {i + 1}: FAILED {e}")
+            time.sleep(5)
+    sys.exit(0)
 
 print("== Photon name search")
 for q, near in (("Dogwood Trail", (38.61, -90.68)), ("Dogwood Trail", None), ("Hörnli", (46.0, 7.75)),

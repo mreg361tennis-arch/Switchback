@@ -1,5 +1,10 @@
 name: Probe worldwide data services (by hand)
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      only:
+        description: "overpass = only the live-lookup servers"
+        default: ""
 permissions:
   contents: read
 jobs:
@@ -8,4 +13,4 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - run: python3 ci/probe_world.py
+      - run: python3 ci/probe_world.py ${{ inputs.only }}
