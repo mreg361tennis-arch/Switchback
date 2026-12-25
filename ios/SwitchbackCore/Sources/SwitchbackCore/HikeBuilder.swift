@@ -132,12 +132,20 @@ public enum HikeBuilder {
         }
         // places the name gives (not trailheads)
         let goals: [(Place, Set<String>)] = places.compactMap { p in
-            guard p.kind != "trailhead", Geo.distance(p.coord, here) <= area else { return nil }
+            // a canyon's or creek's point is its mouth or head, never where a hike is sure to turn or end
+            guard !["trailhead", "canyon", "creek"].contains(p.kind), !p.name.lowercased().contains("trailhead"),
+                  Geo.distance(p.coord, here) <= area else { return nil }
             // the place's own name or a USGS variant ("Indian Garden")
             guard let w = p.names.compactMap({ accounts($0, in: pw) }).max(by: { $0.count < $1.count }), w.joined().count >= 5 else { return nil }
             return (p, w)
         }
-        /// How near a route has to come: a canyon's or creek's point is its mouth or head, so it gets more room.
+        /// A place passed on the way counts for its name only if it's a point (a viewpoint, a spring, a rest stop)
+        /// within 200 m.
+        func passes(_ p: Place, _ nodes: some Sequence<Int>) -> Bool {
+            guard !["canyon", "creek", "tank", "lake"].contains(p.kind) else { return false }
+            return nodes.contains { Geo.distance(net.nodes[$0], p.coord) <= 200 }
+        }
+        /// How near a route has to come to a place it turns around or ends at.
         func reach(_ p: Place) -> Double {
             switch p.kind {
             case "peak", "rock", "arch", "cave": return 400
@@ -254,7 +262,7 @@ public enum HikeBuilder {
                         guard ends.contains(v) || atGoal else { continue }
                         let r = path(to: v), st = stats(r)
                         var words = st.words
-                        for (p, pw) in goals where st.nodes.contains(where: { Geo.distance(net.nodes[$0], p.coord) <= reach(p) }) { words.formUnion(pw) }
+                        for (p, pw) in goals where passes(p, st.nodes.dropLast()) || Geo.distance(net.nodes[v], p.coord) <= reach(p) { words.formUnion(pw) }
                         let cov = Double(covered(words, page: order)) / Double(order.count)
                         cands.append(Cand(start: sname, edges: r, turn: nil, cheap: cov + 0.4 * st.namedM / max(1, st.len) - 2 * abs(w - L) / L, oneWay: true))
                     }
@@ -276,15 +284,16 @@ public enum HikeBuilder {
         for c in cands.prefix(40) {
             let st = stats(c.edges)
             var words = st.words
-            var place: Place?
+            var place: Place?, placeWords = Set<String>()
             if let v = c.turn {
                 for (p, pw) in goals where Geo.distance(net.nodes[v], p.coord) <= reach(p) {
-                    words.formUnion(pw); place = p
+                    words.formUnion(pw); place = p; placeWords = pw
                 }
             } else {
-                for (p, pw) in goals where st.nodes.contains(where: { Geo.distance(net.nodes[$0], p.coord) <= reach(p) }) {
-                    words.formUnion(pw)
-                    if c.oneWay, let last = st.nodes.last, Geo.distance(net.nodes[last], p.coord) <= reach(p) { place = p }
+                for (p, pw) in goals {
+                    if c.oneWay, let last = st.nodes.last, Geo.distance(net.nodes[last], p.coord) <= reach(p) {
+                        words.formUnion(pw); place = p; placeWords = pw
+                    } else if passes(p, st.nodes) { words.formUnion(pw) }
                 }
             }
             let cov = Double(covered(words, page: order)) / Double(order.count)
@@ -294,7 +303,9 @@ public enum HikeBuilder {
             // other trails on the way to a place the name gives count as its approach, up to two thirds of the way, or
             // nine tenths when the whole name is that place and it's reached ("Inspiration Point")
             let reached = place != nil && cov >= 0.99
-            if approach > (reached ? 0.9 : place != nil ? 0.65 : 0.35) * st.len { approach = 0 }
+            // the whole name is the place itself ("Inspiration Point"): the way there may be on any trail
+            let onlyPlace = reached && covered(placeWords, page: order) == order.count
+            if approach > (onlyPlace ? 0.9 : place != nil ? 0.65 : 0.35) * st.len { approach = 0 }
             let share = st.namedM / max(1, st.len - approach)
             let pieces = c.edges.map { e -> RoutePiece in
                 let ed = net.edges[e.k]
@@ -311,7 +322,8 @@ public enum HikeBuilder {
             let nearNamed = Set(named.keys.filter { (b.trailInfo[$0].map { Geo.distance($0.start, here) <= 15_000 }) ?? false })
             let allUsed = c.turn == nil && !c.oneWay && !nearNamed.isEmpty && nearNamed.isSubset(of: used)
             let need = reached ? 0.5 : allUsed ? 0.4 : 0.7
-            let fits = cov >= 0.99 && share >= need && le <= (reached ? 0.15 : 0.07) && climbOK
+            // and a fair part of the whole walk on trails the name gives, unless the name is only the place
+            let fits = cov >= 0.99 && share >= need && le <= (reached ? 0.15 : 0.07) && climbOK && (onlyPlace || st.namedM >= 0.3 * st.len)
             let ks = Set(c.edges.map(\.k))
             let total = ks.reduce(0.0) { $0 + net.edges[$1].length }
             if out.contains(where: { o in o.1.intersection(ks).reduce(0.0) { $0 + net.edges[$1].length } >= 0.85 * total }) { continue }
