@@ -813,9 +813,12 @@ public enum MatchCheck {
         let pn = Set(TrailMatcher.tokens(page.name).filter(num))
         if !pn.isDisjoint(with: TrailMatcher.tokens(t.name).filter(num)) { return nil }
         var ours = Set<String>()
-        for n in [t.name] + (t.aka ?? []) + (t.combo?.parts ?? []) + (t.landmarks ?? []).map(\.name) + [t.viaTo].compactMap({ $0 }) {
-            ours.formUnion(TrailMatcher.tokens(n))
-        }
+        var names: [String] = [t.name]
+        names += t.aka ?? []
+        names += t.combo?.parts ?? []
+        names += (t.landmarks ?? []).map { $0.name }
+        if let v = t.viaTo { names.append(v) }
+        for n in names { ours.formUnion(TrailMatcher.tokens(n)) }
         let rest = Set(TrailMatcher.tokens(page.name).filter { w in !num(w) && !ours.contains { TrailMatcher.near(w, $0) } })
         guard !rest.isEmpty else { return nil }
         return others.first { o in
