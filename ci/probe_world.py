@@ -30,6 +30,13 @@ if "parks" in sys.argv[1:]:
         except Exception as e:
             print(f"== {label}: FAILED {e}")
         time.sleep(2)
+    if "padus" in sys.argv[1:]:
+        show("ArcGIS Online: PAD-US services", "https://www.arcgis.com/sharing/rest/search?" + urllib.parse.urlencode({
+            "q": 'PAD-US type:"Feature Service"', "num": "12", "f": "json", "sortField": "numViews", "sortOrder": "desc"}),
+             grep='"title":"[^"]*"|"owner":"[^"]*"|"url":"https://[^"]*FeatureServer[^"]*"|"licenseInfo":"[^"]{0,300}', n=0)
+        show("ScienceBase PAD-US 4", "https://www.sciencebase.gov/catalog/items?q=PAD-US%204&format=json&max=8&fields=title,id,webLinks",
+             grep='"title":"[^"]*"|"uri":"https://[^"]*(MapServer|FeatureServer|arcgis)[^"]*"', n=0)
+        sys.exit(0)
     show("ScienceBase PAD-US search", "https://www.sciencebase.gov/catalog/items?q=PAD-US%20Protected%20Areas%20Database&format=json&max=6&fields=title,id,link", n=2500)
     try:
         b, _ = get("https://www.sciencebase.gov/catalog/items?q=PAD-US%20Protected%20Areas%20Database&format=json&max=6&fields=title,id")
