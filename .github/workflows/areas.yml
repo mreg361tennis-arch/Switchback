@@ -114,6 +114,23 @@ jobs:
             --notes "Trail data for Switchback, one file per square, built from OpenStreetMap (ODbL), NPS and USDA Forest Service data. The app loads the squares it needs." || true
           for i in 1 2 3; do gh release upload "$RELEASE" out/* --clobber && break; sleep $((i * 15)); done
 
+  # a test build: the squares go to the ci-areas-<branch> branch for review, never to the app
+  test-copy:
+    needs: build
+    if: always() && github.event.inputs.publish == 'no'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with: {pattern: "square-*", path: /tmp/sq, merge-multiple: true}
+      - name: Push the squares to a review branch
+        run: |
+          cd /tmp/sq && ls | head && du -sh .
+          B="ci-areas-${GITHUB_REF_NAME}"
+          git init -q -b "$B"
+          git -c user.name=ci -c user.email=ci@users.noreply.github.com add -A
+          git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm "Test squares for ${GITHUB_SHA}"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" "$B"
+
   index:
     needs: build
     if: always() && github.event.inputs.publish != 'no'
