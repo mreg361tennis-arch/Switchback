@@ -40,12 +40,23 @@ public enum HikeBuilder {
 
     /// Land words a trail's name can carry that a page's often leaves out ("Romero Canyon Trail" for "Romero Trail").
     static let landWords: Set<String> = ["canyon", "creek", "wash", "gulch", "draw", "hollow", "fork", "ridge"]
+    /// Words that only say which part of a trail ("Lower Rhyolite Canyon Trail" for "Rhyolite Canyon Trail").
+    static let partWords: Set<String> = ["upper", "lower", "north", "south", "east", "west", "middle", "main"]
+    static let numberWords = ["1": "one", "2": "two", "3": "three", "4": "four", "5": "five", "6": "six", "7": "seven",
+                              "8": "eight", "9": "nine", "10": "ten"]
 
     /// Page words, plus each pair of neighbours joined ("Tea Cup" also as "teacup").
     static func pageWords(_ name: String) -> Set<String> {
         let w = TrailMatcher.tokens(name).filter { !$0.allSatisfy(\.isNumber) }
         var s = Set(w)
         for i in w.indices.dropLast() { s.insert(w[i] + w[i + 1]) }
+        // "1.5 Mile Resthouse" for "Mile-and-a-Half Resthouse", "3-Mile" for "Three Mile"
+        if name.range(of: #"(^|\D)(1\.5|1 1/2|1½|\.5)\b"#, options: .regularExpression) != nil { s.formUnion(["one", "half"]) }
+        if let re = try? NSRegularExpression(pattern: #"(?<![\d.])(\d{1,2})(?![\d.])"#) {
+            for m in re.matches(in: name, range: NSRange(name.startIndex..., in: name)) {
+                if let r = Range(m.range(at: 1), in: name), let word = numberWords[String(name[r])] { s.insert(word) }
+            }
+        }
         return s
     }
 
@@ -57,8 +68,9 @@ public enum HikeBuilder {
         if page.contains(joined), joined.count >= 5 { return [joined] }
         let ws = Set(w), hit = TrailMatcher.common(ws, page)
         if hit == ws.count { return ws }
-        let rest = ws.subtracting(landWords)
-        if hit == ws.count - 1, rest.count < ws.count, !rest.isEmpty, TrailMatcher.common(rest, page) == rest.count,
+        // one word missing, a land word or a part word: the same trail ("Romero Canyon Trail", "Lower Rhyolite Canyon Trail")
+        let rest = ws.subtracting(landWords).subtracting(partWords)
+        if hit >= ws.count - 1, rest.count < ws.count, !rest.isEmpty, TrailMatcher.common(rest, page) == rest.count,
            rest.joined().count >= 5 { return rest }
         return nil
     }
@@ -279,8 +291,10 @@ public enum HikeBuilder {
             // an unnamed approach to the named trails counts as theirs when the whole name is reached
             var approach = 0.0
             if cov >= 0.99 { approach = st.lead + (c.turn == nil && !c.oneWay ? st.trail : 0) }
-            // other trails on the way to a place the name gives count as its approach, up to two thirds of the way
-            if approach > (place != nil ? 0.65 : 0.35) * st.len { approach = 0 }
+            // other trails on the way to a place the name gives count as its approach, up to two thirds of the way, or
+            // nine tenths when the whole name is that place and it's reached ("Inspiration Point")
+            let reached = place != nil && cov >= 0.99
+            if approach > (reached ? 0.9 : place != nil ? 0.65 : 0.35) * st.len { approach = 0 }
             let share = st.namedM / max(1, st.len - approach)
             let pieces = c.edges.map { e -> RoutePiece in
                 let ed = net.edges[e.k]
@@ -292,8 +306,12 @@ public enum HikeBuilder {
             let score = cov + 0.4 * share - 2 * le - (climbOK ? 0 : 0.35) + (place != nil ? 0.3 : 0)
             // the whole name on the route and the place it names reached: more room for distance (15%) and for
             // stretches the name doesn't give (half named); the card still says not verified and shows both distances
-            let reached = place != nil && cov >= 0.99
-            let fits = cov >= 0.99 && share >= (reached ? 0.5 : 0.7) && le <= (reached ? 0.15 : 0.07) && climbOK
+            // a loop that uses every named trail the name gives near the start: less of it has to be on them
+            let used = Set(c.edges.map { net.edges[$0.k].line })
+            let nearNamed = Set(named.keys.filter { (b.trailInfo[$0].map { Geo.distance($0.start, here) <= 15_000 }) ?? false })
+            let allUsed = c.turn == nil && !c.oneWay && !nearNamed.isEmpty && nearNamed.isSubset(of: used)
+            let need = reached ? 0.5 : allUsed ? 0.4 : 0.7
+            let fits = cov >= 0.99 && share >= need && le <= (reached ? 0.15 : 0.07) && climbOK
             let ks = Set(c.edges.map(\.k))
             let total = ks.reduce(0.0) { $0 + net.edges[$1].length }
             if out.contains(where: { o in o.1.intersection(ks).reduce(0.0) { $0 + net.edges[$1].length } >= 0.85 * total }) { continue }

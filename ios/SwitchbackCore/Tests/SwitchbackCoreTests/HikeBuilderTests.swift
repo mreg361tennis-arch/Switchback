@@ -177,3 +177,13 @@ extension HikeBuilderTests {
         XCTAssertEqual(back[0].aka, ["Indian Garden"])
     }
 }
+
+extension HikeBuilderTests {
+    func testNumbersAndPartsOfATrail() {
+        let pw = HikeBuilder.pageWords("1.5 Mile Resthouse via Bright Angel Trail")
+        XCTAssertNotNil(HikeBuilder.accounts("Mile-and-a-Half Resthouse", in: pw))
+        XCTAssertNotNil(HikeBuilder.accounts("Three Mile Resthouse", in: HikeBuilder.pageWords("3-Mile Resthouse")))
+        XCTAssertNotNil(HikeBuilder.accounts("Lower Rhyolite Canyon Trail", in: HikeBuilder.pageWords("Rhyolite Canyon Trail")))
+        XCTAssertNil(HikeBuilder.accounts("Lower Bear Canyon Trail", in: HikeBuilder.pageWords("Rhyolite Canyon Trail")))
+    }
+}
