@@ -339,6 +339,13 @@ def test_gnis_parse_keeps_hike_places():
     txt = ("\ufefffeature_id|feature_name|feature_class|prim_lat_dec|prim_long_dec\n"
            "1|Havasupai Gardens|Flat|36.0789394|-112.126628\n"
            "2|Horseshoe Mesa|Summit|36.0240409|-111.975769\n"
-           "3|Some Reservoir|Reservoir|36.0|-112.0\n"
-           "4|Nowhere|Summit||\n")
-    assert [p[0] for p in parse(txt)] == ["Havasupai Gardens", "Horseshoe Mesa"]
+           "3|Some Town|Populated Place|36.0|-112.0\n"
+           "4|Nowhere|Summit||\n"
+           "5|Old Mill (historical)|Summit|36.0|-112.0\n"
+           "6|Alfa Fia Tank|Reservoir|36.0|-112.0\n")
+    got = parse(txt)
+    assert [p[0] for p in got] == ["Havasupai Gardens", "Horseshoe Mesa", "Alfa Fia Tank"]
+    assert got[0][4] == "1"
+    from switchback_data.gnis import kind_for
+    assert kind_for("Reservoir", "Alfa Fia Tank") == "tank" and kind_for("Reservoir", "Nims Lake") == "lake"
+    assert kind_for("Valley", "Rhyolite Canyon") == "canyon"

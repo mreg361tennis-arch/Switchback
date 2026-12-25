@@ -138,3 +138,42 @@ extension HikeBuilderTests {
         XCTAssertEqual(HikeBuilder.covered(["fremont"], page: TrailMatcher.tokens("Canyon to Fremont")), 1)
     }
 }
+
+extension HikeBuilderTests {
+    func testOneWayBetweenTrailheads() {
+        var ps = places
+        ps.append(Place(name: "Canyon Trailhead", kind: "trailhead", coord: P(1000, 1000)))
+        let r = HikeBuilder.build(page("Ridge Trail", 2000, "Point to point"), at: P(0, 0), places: ps, builder: builder(), id: "b")
+        XCTAssertTrue(r.first?.fits == true, "\(r.map { ($0.trail.lengthM, $0.coverage, $0.namedShare) })")
+        XCTAssertEqual(r.first?.trail.routeLabel, "Point to point")
+        XCTAssertEqual(r.first?.trail.lengthM ?? 0, 2000, accuracy: 5)
+    }
+
+    func testNamedTurnaroundAllowsMoreDistanceButSaysBoth() {
+        // ours is 3,000 m out and back; the page says 3,400 (13% more): a fit, because Eagle Point is reached
+        let r = HikeBuilder.build(page("Eagle Point via Middle Trail", 3400, "Out & back"), at: P(0, 0), places: places, builder: builder(), id: "b")
+        XCTAssertTrue(r.first?.fits == true, "\(r.map { ($0.trail.lengthM, $0.coverage, $0.namedShare) })")
+        XCTAssertTrue(r.first?.trail.matchNote?.contains("Not AllTrails' own line") == true)
+        XCTAssertTrue(r.first?.trail.matchNote?.contains("AllTrails 2.1 mi") == true)
+        // without a named place the 7% rule holds
+        let r2 = HikeBuilder.build(page("Middle Trail", 3400, "Out & back"), at: P(0, 0), places: places, builder: builder(), id: "b")
+        XCTAssertFalse(r2.contains(where: \.fits))
+    }
+
+    func testAUSGSVariantNamesThePlace() {
+        var p = Place(name: "Havasu Point", kind: "named", coord: P(500, 1000)); p.aka = ["Eagle Point"]
+        let r = HikeBuilder.build(page("Eagle Point via Middle Trail", 3000, "Out & back"),
+                                  at: P(0, 0), places: [places[0], p], builder: builder(), id: "b")
+        XCTAssertTrue(r.first?.fits == true)
+    }
+
+    func testPlaceKeepsItsUSGSDetailsAndOldAppsCanReadIt() throws {
+        let json = #"[["Havasupai Gardens","named",-112.12,36.08,"Grand Canyon Village",[],{"gnis":"24439","aka":["Indian Garden"]}],["Bright Angel Trailhead","trailhead",-112.14,36.05,"",[-112.14,36.05]]]"#
+        let ps = try JSONDecoder().decode([Place].self, from: Data(json.utf8))
+        XCTAssertEqual(ps[0].aka, ["Indian Garden"]); XCTAssertEqual(ps[0].gnisId, "24439"); XCTAssertNil(ps[0].drivable)
+        XCTAssertEqual(ps[1].drivable, true)
+        XCTAssertEqual(RouteBuilder.places("Indian Garden", in: ps).first?.name, "Havasupai Gardens")
+        let back = try JSONDecoder().decode([Place].self, from: JSONEncoder().encode(ps))
+        XCTAssertEqual(back[0].aka, ["Indian Garden"])
+    }
+}

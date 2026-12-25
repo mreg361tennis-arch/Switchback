@@ -527,17 +527,29 @@ def main(argv=None):
     log(f"route relations: {len(route_recs)} kept, {sum(1 for r in route_recs if 'line' in r)} with a line; "
         f"trail names from ways' other names: {relations.add_way_names(trails, getattr(od, 'way_aka', {}))}")
     # and USGS names (public domain) within 500 m of one of our trails, for what OpenStreetMap doesn't name
+    # and USGS names (public domain) within ~500 m of one of our trails, for what OpenStreetMap doesn't name; a canyon
+    # or creek is tested at its mouth and its head, and kept at whichever is nearer a trail
     from . import gnis
-    gn = [g for g in gnis.load(region.get("state", "")) if inside((g[2], g[3]))]
+    gn = [g for g in gnis.load(region.get("state", "")) if inside((g[2], g[3])) or (g[5] and inside((g[5], g[6])))]
+    gnis_near = []      # (coord, name, kind, gnis id)
     if gn and trails:
         line_tree = shapely.STRtree([shapely.LineString(t["coords"]) for t in trails if len(t.get("coords", [])) > 1])
-        pts = shapely.points(np.array([(g[2], g[3]) for g in gn]))
-        hit = line_tree.query(pts, predicate="dwithin", distance=0.005)   # ~500 m in degrees
-        near = sorted(set(hit[0].tolist()))
+        def hits(pts):
+            h = line_tree.query(shapely.points(np.array(pts)), predicate="dwithin", distance=0.005)
+            return set(h[0].tolist())
+        near_main = hits([(g[2], g[3]) for g in gn])
+        heads = [i for i, g in enumerate(gn) if g[1] in ("Valley", "Stream") and g[5]]
+        near_head = {heads[j] for j in hits([(gn[i][5], gn[i][6]) for i in heads])} if heads else set()
+        for i, g in enumerate(gn):
+            if i in near_main:
+                gnis_near.append(((g[2], g[3]), g[0], gnis.kind_for(g[1], g[0]), g[4]))
+            elif i in near_head:
+                gnis_near.append(((g[5], g[6]), g[0], gnis.kind_for(g[1], g[0]), g[4]))
         known = {re.sub(r"[^a-z0-9]", "", n.lower()) for _, n, _ in list(od.landmarks) + extra_places if n}
-        added = [((gn[i][2], gn[i][3]), gn[i][0], "named") for i in near if re.sub(r"[^a-z0-9]", "", gn[i][0].lower()) not in known]
+        added = [(c, n, k) for c, n, k, _ in gnis_near if re.sub(r"[^a-z0-9]", "", n.lower()) not in known]
         extra_places += added
-        log(f"GNIS names near trails: {len(added)} of {len(gn)} in the area")
+        log(f"GNIS names near trails: {len(added)} new of {len(gnis_near)} near ({len(gn)} in the area); kinds "
+            f"{Counter(k for _, _, k in added).most_common()}")
     for c, n, kind in list(od.landmarks) + [(c, n, "trailhead") for c, n in od.trailheads] + extra_places:
         if not n or not inside(c):
             continue
@@ -566,6 +578,25 @@ def main(argv=None):
             p.append([])
             undrivable.append(p[0])
     log(f"trailheads with no road or car park near: {len(undrivable)}: {undrivable[:20]}")
+    # each place USGS also names carries its GNIS id and USGS's variant names ("Indian Garden" for Havasupai
+    # Gardens): [name, kind, lon, lat, near, drive, {"gnis": id, "aka": [...]}]
+    if gnis_near:
+        var = gnis.variants([g[3] for g in gnis_near])
+        n_info = 0
+        for c, n, k, gid in gnis_near:
+            p = next((p for p in places_out if core_name(p[0]) == core_name(n) and haversine_m(c, (p[2], p[3])) < 1500), None)
+            if p is None:
+                continue
+            while len(p) < 6:
+                p.append("" if len(p) == 4 else [])
+            info = {"gnis": gid}
+            if var.get(gid):
+                info["aka"] = [v for v in var[gid] if v != p[0]][:6]
+            if len(p) == 6:
+                p.append(info)
+                n_info += 1
+        log(f"places with a GNIS id: {n_info}; with variant names: "
+            f"{sum(1 for p in places_out if len(p) > 6 and p[6].get('aka'))}")
     for p in places_out:
         if "sugar" in p[0].lower() or kind_watch(p):
             log("place:", p)

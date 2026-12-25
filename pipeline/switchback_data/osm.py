@@ -107,6 +107,12 @@ def area_kind(t) -> Optional[str]:
         return None
     if t.get("tourism") in ("camp_site", "wilderness_hut", "alpine_hut") or t.get("amenity") == "shelter" and t.get("shelter_type") == "basic_hut":
         return "camp"
+    # a named rest stop on a trail ("Mile-and-a-Half Resthouse"): a shelter, or water or toilets with a name of
+    # their own; bus shelters left out
+    if t.get("amenity") == "shelter" and t.get("shelter_type") not in ("public_transport", "parking"):
+        return "rest"
+    if t.get("amenity") in ("drinking_water", "toilets") and re.search(r"rest ?house|resthouse|station|shelter", t.get("name", ""), re.I):
+        return "rest"
     if t.get("natural") in ("plateau", "mesa", "butte", "bench"):
         return "plateau"
     return None

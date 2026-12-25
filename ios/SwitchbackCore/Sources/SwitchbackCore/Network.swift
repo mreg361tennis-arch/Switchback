@@ -765,6 +765,9 @@ public struct Place: Codable, Hashable, Sendable, Identifiable {
     /// false: no road or car park near this trailhead (never offered as a place to drive to or start from);
     /// nil: not known (older data).
     public var drivable: Bool? = nil
+    /// USGS GNIS id and variant names ("Indian Garden" for Havasupai Gardens), where USGS names the place too.
+    public var gnisId: String? = nil
+    public var aka: [String]? = nil
     public var id: String { "\(kind)-\(name)-\(Int(coord.lon * 1e5))-\(Int(coord.lat * 1e5))" }
     public init(name: String, kind: String, coord: LonLat, near: String? = nil) {
         self.name = name; self.kind = kind; self.coord = coord; self.near = near
@@ -776,15 +779,22 @@ public struct Place: Codable, Hashable, Sendable, Identifiable {
         coord = LonLat(try c.decode(Double.self), try c.decode(Double.self))
         if !c.isAtEnd, let n = try? c.decode(String.self), !n.isEmpty { near = n }
         if !c.isAtEnd, let d = try? c.decode([Double].self) {
-            drivable = d.count == 2
             if d.count == 2 { driveTo = LonLat(d[0], d[1]) }
+            // a place that isn't a trailhead carries an empty slot here before its USGS details
+            if kind == "trailhead" || d.count == 2 { drivable = d.count == 2 }
         }
+        if !c.isAtEnd, let info = try? c.decode(PlaceInfo.self) { gnisId = info.gnis; aka = info.aka }
     }
+    struct PlaceInfo: Codable { var gnis: String?; var aka: [String]? }
+    /// The name and USGS's variants.
+    public var names: [String] { [name] + (aka ?? []) }
     public func encode(to encoder: Encoder) throws {
         var c = encoder.unkeyedContainer()
         try c.encode(name); try c.encode(kind); try c.encode(coord.lon); try c.encode(coord.lat)
         if near != nil || drivable != nil { try c.encode(near ?? "") }
         if let drivable { try c.encode(drivable ? [driveTo?.lon ?? coord.lon, driveTo?.lat ?? coord.lat] : [Double]()) }
+        else if gnisId != nil || aka != nil { if near == nil { try c.encode("") }; try c.encode([Double]()) }
+        if gnisId != nil || aka != nil { try c.encode(PlaceInfo(gnis: gnisId, aka: aka)) }
     }
 
     /// Swapping From and To. nil stands for My location: it becomes the destination when there is a fix.
@@ -813,7 +823,9 @@ extension Search {
         var scored: [(Place, Int)] = []
         for p in all {
             let where_: String = p.kindLabel + " " + (p.near ?? "")
-            var s: Int = score(query, name: p.name, place: where_)
+            // USGS's variant names find it too ("Indian Garden"), a little below its own name
+            var s: Int = max(score(query, name: p.name, place: where_),
+                             (p.aka ?? []).map { score(query, name: $0, place: where_) * 9 / 10 }.max() ?? 0)
             if p.kind == "saddle" || p.kind == "historic" { s = s * 2 / 5 }
             if s > 0 { scored.append((p, s)) }
         }
