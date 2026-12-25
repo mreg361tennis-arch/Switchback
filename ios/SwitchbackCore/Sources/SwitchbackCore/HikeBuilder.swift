@@ -41,7 +41,7 @@ public enum HikeBuilder {
     /// Land words a trail's name can carry that a page's often leaves out ("Romero Canyon Trail" for "Romero Trail").
     static let landWords: Set<String> = ["canyon", "creek", "wash", "gulch", "draw", "hollow", "fork", "ridge"]
     /// Words that only say which part of a trail ("Lower Rhyolite Canyon Trail" for "Rhyolite Canyon Trail").
-    static let partWords: Set<String> = ["upper", "lower", "north", "south", "east", "west", "middle", "main"]
+    static let partWords: Set<String> = ["upper", "lower", "middle"]   // not north or south: "North Mountain" is a name
     static let numberWords = ["1": "one", "2": "two", "3": "three", "4": "four", "5": "five", "6": "six", "7": "seven",
                               "8": "eight", "9": "nine", "10": "ten"]
 
