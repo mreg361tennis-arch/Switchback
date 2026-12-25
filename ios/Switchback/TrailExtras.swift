@@ -264,8 +264,14 @@ final class TrailExtras: ObservableObject {
         let far = trail.coords.max { Geo.distance($0, trail.start) < Geo.distance($1, trail.start) } ?? trail.start
         let nameWords = NameMatch.words(trail.name)
         let mark = (trail.landmarks ?? []).first { !NameMatch.words($0.name).isDisjoint(with: nameWords) }?.coord
-        async let c = Geo.distance(far, mid) > 400 ? query(far) : [:]
-        async let d = mark.map { m in Geo.distance(m, far) > 400 && Geo.distance(m, mid) > 400 } == true ? query(mark!) : [:]
+        func maybe(_ p: LonLat?) async -> [String: [String: Any]]? {
+            guard let p else { return [:] }
+            return await query(p)
+        }
+        let farQ: LonLat? = Geo.distance(far, mid) > 400 ? far : nil
+        let markQ: LonLat? = mark.flatMap { m in Geo.distance(m, far) > 400 && Geo.distance(m, mid) > 400 ? m : nil }
+        async let c = maybe(farQ)
+        async let d = maybe(markQ)
         let ra = await a, rb = await b, rc = await c, rd = await d
         if ra == nil && rb == nil { return nil }
         var pages: [String: [String: Any]] = [:]
