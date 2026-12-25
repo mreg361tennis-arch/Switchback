@@ -140,6 +140,30 @@ def published_trail_count(region_id: str):
         return None
 
 
+def published_sources(region_id: str):
+    """How many live trails came from each source ({"osm": 700, "nps": 8, ...}), or None if unreadable:
+    the area square in the release, else the region on the site."""
+    import urllib.request
+    import zlib
+    urls = []
+    if os.environ.get("BASE"):
+        urls.append((f"{os.environ['BASE']}/{region_id}.json.deflate", True))
+    urls.append((f"{os.environ.get('SITE_URL', 'https://mreg361tennis-arch.github.io/Switchback')}/data/regions/{region_id}.json", False))
+    for u, deflated in urls:
+        try:
+            with urllib.request.urlopen(u, timeout=60) as r:
+                b = r.read()
+            if deflated:
+                try:
+                    b = zlib.decompress(b, -15)
+                except zlib.error:
+                    b = zlib.decompress(b)
+            return Counter(t.get("source") for t in json.loads(b).get("trails", []))
+        except Exception:
+            continue
+    return None
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--region", required=True)
@@ -188,9 +212,17 @@ def main(argv=None):
         gaps.append("Forest Service trails")
     log(f"USFS: {len(usfs)} features")
     if gaps and not os.environ.get("ALLOW_SHRINK"):
-        # a government service down for the day would publish this area without its official lines
-        log(f"STOP: {' and '.join(gaps)} didn't answer; keeping the published data. Set ALLOW_SHRINK=1 to publish anyway.")
-        sys.exit(3)
+        # a government service down for the day would drop the trails only it has: stop where the live data has
+        # such trails; elsewhere it only means fewer checks against an official line, said in the log
+        live = published_sources(region["id"])
+        need = {"NPS trails": "nps", "Forest Service trails": "usfs"}
+        lost = {g: (live or {}).get(need[g], 0) for g in gaps}
+        if live is None or any(lost.values()):
+            log(f"STOP: {' and '.join(gaps)} didn't answer and the live data has {lost} trails only they give; "
+                "keeping the published data. Set ALLOW_SHRINK=1 to publish anyway.")
+            sys.exit(3)
+        log(f"{' and '.join(gaps)} didn't answer; the live data has no trails only they give, so this goes ahead "
+            "with fewer official-line checks")
 
     cands = trails_mod.collect_candidates(od.named_ways, od.route_ways, nps, usfs)
     log(f"candidates: {len(cands)} ({Counter(c.source for c in cands)})")
