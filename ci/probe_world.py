@@ -13,6 +13,85 @@ def get(url, data=None, timeout=90):
     return body, time.time() - t
 
 
+if "sources2" in sys.argv[1:]:
+    def J(url):
+        return json.loads(get(url)[0])
+    GC = "-112.25,35.95,-111.85,36.25"; AZ = "-114.9,31.3,-109.0,37.0"; MO = "-92.0,36.0,-90.0,39.0"
+    def cnt(url, bbox, where="1=1"):
+        q = urllib.parse.urlencode({"where": where, "geometry": bbox, "geometryType": "esriGeometryEnvelope", "inSR": "4326",
+                                    "returnCountOnly": "true", "f": "json"})
+        try:
+            return J(url + "/query?" + q).get("count")
+        except Exception as e:
+            return f"FAILED {e}"
+    def samp(url, bbox, fields, n=12, where="1=1"):
+        q = urllib.parse.urlencode({"where": where, "geometry": bbox, "geometryType": "esriGeometryEnvelope", "inSR": "4326",
+                                    "outFields": fields, "returnGeometry": "false", "resultRecordCount": str(n), "f": "json"})
+        try:
+            return [f["attributes"] for f in J(url + "/query?" + q).get("features", [])]
+        except Exception as e:
+            return f"FAILED {e}"
+    # USGS The National Map transportation: its trails layer (National Digital Trails)
+    base = "https://carto.nationalmap.gov/arcgis/rest/services/transportation/MapServer"
+    try:
+        d = J(base + "?f=json")
+        print("== USGS transportation layers:", [(l["id"], l["name"]) for l in d.get("layers", [])])
+        for l in d.get("layers", []):
+            if "trail" in l["name"].lower():
+                u = f"{base}/{l['id']}"
+                li = J(u + "?f=json")
+                print("   layer", l["id"], l["name"], "fields:", [f["name"] for f in li.get("fields", [])][:40])
+                print("   count Grand Canyon:", cnt(u, GC), " AZ:", cnt(u, AZ), " MO:", cnt(u, MO))
+                print("   sample:", json.dumps(samp(u, GC, "*", 6))[:1500])
+                time.sleep(1)
+    except Exception as e:
+        print("USGS transportation FAILED", e)
+    # BLM GTLF
+    base = "https://gis.blm.gov/arcgis/rest/services/transportation/BLM_Natl_GTLF_Public_Display/MapServer"
+    try:
+        d = J(base + "?f=json")
+        print("== BLM GTLF layers:", [(l["id"], l["name"]) for l in d.get("layers", [])])
+        for l in d.get("layers", [])[:6]:
+            u = f"{base}/{l['id']}"
+            li = J(u + "?f=json")
+            if li.get("type") != "Feature Layer":
+                continue
+            print("   layer", l["id"], l["name"], "fields:", [f["name"] for f in li.get("fields", [])][:40])
+            print("   count AZ:", cnt(u, AZ), " MO:", cnt(u, MO))
+            print("   sample AZ:", json.dumps(samp(u, "-112.5,33.2,-111.5,34.0", "*", 4))[:1200])
+            time.sleep(1)
+    except Exception as e:
+        print("BLM FAILED", e)
+    # NPS points of interest elsewhere than mapservices.nps.gov
+    for q in ('"NPS Public - POIs" OR "NPS_Public_POIs"', 'title:"Points of Interest" owner:nps'):
+        try:
+            b, _ = get("https://www.arcgis.com/sharing/rest/search?" + urllib.parse.urlencode({"q": q, "num": "8", "f": "json"}))
+            for r in json.loads(b).get("results", []):
+                print("   NPS POI item:", r.get("title"), "|", r.get("owner"), "|", r.get("type"), "|", r.get("url"), "|",
+                      " ".join(str(r.get("licenseInfo") or "").split())[:240])
+        except Exception as e:
+            print("NPS search FAILED", e)
+    # Arizona State Parks trails: licence text in full
+    try:
+        b, _ = get("https://www.arcgis.com/sharing/rest/search?" + urllib.parse.urlencode({"q": 'owner:gsexauer_azstateparks', "num": "10", "f": "json"}))
+        for r in json.loads(b).get("results", []):
+            if "Trail" in (r.get("title") or ""):
+                print("   AZSP:", r.get("title"), "|", r.get("url"), "| licence:", " ".join(str(r.get("licenseInfo") or "").split())[:700],
+                      "| access:", " ".join(str(r.get("accessInformation") or "").split())[:200])
+    except Exception as e:
+        print("AZSP FAILED", e)
+    # Missouri DNR state park trails
+    for q in ('Missouri State Parks trails owner:MoDNR', 'Missouri Department of Natural Resources state park trails'):
+        try:
+            b, _ = get("https://www.arcgis.com/sharing/rest/search?" + urllib.parse.urlencode({"q": q + ' type:"Feature Service"', "num": "6", "f": "json"}))
+            for r in json.loads(b).get("results", []):
+                print("   MO:", r.get("title"), "|", r.get("owner"), "|", r.get("url"), "| licence:", " ".join(str(r.get("licenseInfo") or "").split())[:400],
+                      "| access:", " ".join(str(r.get("accessInformation") or "").split())[:120])
+        except Exception as e:
+            print("MO FAILED", e)
+        time.sleep(1)
+    sys.exit(0)
+
 if "sources" in sys.argv[1:]:
     def j(label, url, keys=("name", "copyrightText", "description", "serviceDescription", "count", "maxRecordCount", "type", "layers")):
         try:
