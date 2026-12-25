@@ -275,3 +275,18 @@ extension HikeBuilderTests {
         XCTAssertEqual(HikeBuilder.merge(unfit, b).filter(\.fits).count, 1)
     }
 }
+
+extension HikeBuilderTests {
+    /// A hike on a named trail that has its own trailhead starts on a named trail, not at another lot that joins it later.
+    func testStartsOnTheNamedTrailWhenItHasItsOwnTrailhead() {
+        let pg = page("Eagle Point via Middle Trail", 3000, "Out & back")
+        // Middle Trail has no trailhead of its own: from Ridge Trailhead, 500 m along Ridge Trail first, is fine
+        XCTAssertTrue(HikeBuilder.build(pg, at: P(0, 0), places: places, builder: builder(), id: "b").first?.fits == true)
+        // with a Middle Trail trailhead at its foot, starting at Ridge Trailhead no longer fits
+        let ps = places + [Place(name: "Middle Trailhead", kind: "trailhead", coord: P(500, 0))]
+        XCTAssertFalse(HikeBuilder.build(pg, at: P(0, 0), places: ps, builder: builder(), id: "b").contains(where: \.fits))
+        // the same walk from its own trailhead does
+        XCTAssertTrue(HikeBuilder.build(page("Eagle Point via Middle Trail", 2000, "Out & back"), at: P(0, 0), places: ps, builder: builder(), id: "b")
+            .first { $0.fits }?.trail.matchNote?.contains("Middle Trailhead") == true)
+    }
+}

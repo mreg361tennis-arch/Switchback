@@ -211,6 +211,21 @@ public enum HikeBuilder {
             if !blocked.contains(n), !starts.contains(where: { $0.node == n }) { starts.append((n, "the \(t.name) start", 1e6)) }
         }
 
+        // named trails with a trailhead or car park of their own: a hike on them starts on one of the named trails
+        let thPts = places.filter { $0.kind == "trailhead" }.map(\.coord)
+        let ownTH = named.keys.contains { lid in
+            guard let t = b.trailInfo[lid] else { return false }
+            let ends = [t.start] + (t.coords.last.map { [$0] } ?? [])
+            return t.parking != nil || thPts.contains { q in ends.contains { Geo.distance(q, $0) <= 300 } }
+        }
+        let namedLines = named.keys.compactMap { b.trailInfo[$0].map { Polyline($0.coords) } }
+        func startOK(_ at: LonLat, _ name: String) -> Bool {
+            guard ownTH else { return true }
+            let bare = name.replacingOccurrences(of: #"(?i)\b(trail ?head|parking|car park|lot|the|start)\b"#, with: " ", options: .regularExpression)
+            if accounts(bare, in: pw) != nil { return true }   // "Bear Canyon Trailhead" for "... from Bear Canyon"
+            return namedLines.contains { $0.project(at).distanceFromLine <= 400 }
+        }
+
         struct Cand { var start: String; var edges: [(k: Int, fwd: Bool)]; var turn: Int?; var cheap: Double; var oneWay = false }
         // where a one-way hike can end: any trailhead with a road or car park, or a named trail's car park
         var ends = Set(starts.map(\.node))
@@ -358,7 +373,8 @@ public enum HikeBuilder {
             let allUsed = c.turn == nil && !c.oneWay && !nearNamed.isEmpty && nearNamed.isSubset(of: used)
             let need = reached ? 0.5 : allUsed ? 0.4 : 0.7
             // and a fair part of the whole walk on trails the name gives, unless the name is only the place
-            let fits = cov >= 0.99 && share >= need && le <= (reached ? 0.15 : 0.07) && climbOK && (onlyPlace || st.namedM >= 0.3 * st.len)
+            // starting elsewhere and joining a named trail with its own trailhead later is not the page's hike
+            let fits = startOK(t.start, c.start) && cov >= 0.99 && share >= need && le <= (reached ? 0.15 : 0.07) && climbOK && (onlyPlace || st.namedM >= 0.3 * st.len)
                 && LandCheck.crossings(t.coords, nearLand).isEmpty
             let ks = Set(c.edges.map(\.k))
             let total = ks.reduce(0.0) { $0 + net.edges[$1].length }
