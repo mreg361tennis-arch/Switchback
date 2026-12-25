@@ -15,6 +15,8 @@ import WebKit
 enum KeyStore {
     static let openRouterService = "io.github.mreg361tennis-arch.switchback.openrouter"
     static let npsService = "io.github.mreg361tennis-arch.switchback.nps"
+    static let tavilyService = "io.github.mreg361tennis-arch.switchback.tavily"
+    static let exaService = "io.github.mreg361tennis-arch.switchback.exa"
 
     static func save(_ key: String, service: String = openRouterService) {
         delete(service: service)
@@ -904,6 +906,10 @@ struct SettingsView: View {
             } header: { Text("National Park Service alerts") } footer: {
                 Text("Kept only in this phone's Keychain. Used for closures and alerts on National Park Service trail pages.")
             }
+            KeySection(title: "Hike look-up: Tavily", service: KeyStore.tavilyService,
+                       note: "Optional. Used only when a hike's page names no town and our map and Apple's map search can't place it. Answers are read once and not kept.")
+            KeySection(title: "Hike look-up: Exa", service: KeyStore.exaService,
+                       note: "Optional backup after Tavily, same use.")
         }
         .navigationTitle("Settings")
     }
@@ -958,5 +964,32 @@ enum AllTrailsMatch {
         return Set(String(w).split(separator: " ").map { x -> String in
             var t = String(x); if t.count > 4, t.hasSuffix("s") { t.removeLast() }; return t
         }.filter { !skip.contains($0) && $0.count > 1 })
+    }
+}
+
+
+/// A Keychain key field for one service: paste and save, or see it masked and delete it.
+struct KeySection: View {
+    let title: String
+    let service: String
+    let note: String
+    @State private var field = ""
+    @State private var masked: String?
+    var body: some View {
+        Section {
+            if let m = masked {
+                HStack { Text("Saved key"); Spacer(); Text(m).foregroundStyle(.secondary).font(.body.monospaced()) }
+                Button("Delete key", role: .destructive) { KeyStore.delete(service: service); masked = nil }
+            } else {
+                SecureField("Paste your key", text: $field).textInputAutocapitalization(.never).autocorrectionDisabled()
+                Button("Save key") {
+                    let k = field.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !k.isEmpty else { return }
+                    KeyStore.save(k, service: service); field = ""
+                    masked = KeyStore.maskedKey(service: service)
+                }
+            }
+        } header: { Text(title) } footer: { Text(note) }
+        .onAppear { masked = KeyStore.maskedKey(service: service) }
     }
 }

@@ -51,17 +51,25 @@ extension AllTrailsBrowser {
             show(mine.id, app: app)
             return
         }
-        // where the trail is: the town the page names, else our trail of that name nearest the map she last used
+        // where the trail is: the town the page names, else the spot where all the names in its title are found
+        // together (our map, Apple's map search, then her web search keys); never the nearest name alone
         var place = await Self.geocode(page.near)
+        if place == nil {
+            message = "Finding where \(page.name) is…"
+            switch await locate(page, store: store) {
+            case .one(let p): place = p; message = nil
+            case .several(let ps):
+                var towns: [String] = []
+                for p in ps.prefix(3) { towns.append(await Self.town(p) ?? String(format: "%.3f, %.3f", p.lat, p.lon)) }
+                message = "\(page.name) fits more than one place: near \(towns.joined(separator: " and near ")). Move the map to the one you mean, then tap again."
+                return
+            case .none:
+                message = "Switchback couldn't tell where \(page.name) is: the page names no town, and its names weren't found together on our map or in map search. Use GPX puts AllTrails' exact route on a card."
+                return
+            }
+        }
         if let p = place, let a = store.area(at: p) { await store.openArea(a.id) }
         let hits = store.areaNames.filter { !$0.trailId.isEmpty && TrailMatcher.nameScore(page.name, $0.name) >= 0.5 }
-        if place == nil {
-            let ref = store.lastCenter ?? LonLat(-111.76, 34.87)
-            place = hits.min { Geo.distance(ref, $0.coord) < Geo.distance(ref, $1.coord) }?.coord
-                ?? store.matchPool(near: nil).filter { TrailMatcher.nameScore(page.name, trail: $0) >= 0.5 }
-                    .min { Geo.distance(ref, $0.start) < Geo.distance(ref, $1.start) }?.start
-        }
-        if place == nil, let r = page.region { place = await Self.geocode("\(page.name), \(r)") }
         // load the squares holding trails of this name near there (two at most)
         if let p = place {
             var ids: [String] = []
@@ -140,7 +148,9 @@ extension AllTrailsBrowser {
     private func makeCard(_ page: AllTrailsPage, place: LonLat?, pool: [Trail], store: DataStore, app: AppState,
                           offerBuilt: Bool = true) async {
         let id = "at-" + Self.hashId(page.url)
-        if let old = store.imports.first(where: { $0.id == id }), old.noRoute != true { show(old.id, app: app); return }
+        // a card made earlier opens again only if it's where the hike is now placed (an earlier one may be wrong)
+        if let old = store.imports.first(where: { $0.id == id }), old.noRoute != true,
+           let p = place, Geo.distance(old.start, p) <= 25_000 { show(old.id, app: app); return }
         var card: Trail?
         var liveDown = false
         let near = place ?? pool.first?.start
@@ -226,6 +236,58 @@ extension AllTrailsBrowser {
         var h: UInt64 = 1469598103934665603
         for c in s.lowercased().utf8 { h = (h ^ UInt64(c)) &* 1099511628211 }
         return String(h, radix: 36)
+    }
+
+    /// Where the hike is, from the names in its title, found together within a few km.
+    func locate(_ page: AllTrailsPage, store: DataStore) async -> HikeLocator.Result {
+        let parts = HikeLocator.parts(page.name)
+        guard !parts.isEmpty else { return .none }
+        let loaded = store.matchPool(near: nil)
+        var pts: [[LonLat]] = parts.map { part in
+            loaded.filter { HikeLocator.fits(part, $0.name) }.map(\.start)
+                + store.places.filter { HikeLocator.fits(part, $0.name) }.map(\.coord)
+                + store.areaNames.filter { HikeLocator.fits(part, $0.name) }.map(\.coord)
+        }
+        var r = HikeLocator.spots(pts)
+        if case .one = r { return r }
+        // Apple's map search, near the page's park or state
+        for (i, part) in parts.enumerated() { pts[i] += await Self.mapSearch(part + (page.region.map { ", \($0)" } ?? "")) }
+        r = HikeLocator.spots(pts)
+        if case .one = r { return r }
+        // her web search keys: the answer's words name trails and places; our map places them; nothing is kept
+        let names = Array(Set(loaded.map(\.name) + store.places.map(\.name) + store.areaNames.map(\.name)))
+        for text in [await WebLookup.tavily(page), await WebLookup.exa(page)] {
+            guard let text else { continue }
+            let said = HikeLocator.mentioned(in: text, among: names)
+            let at = loaded.filter { said.contains($0.name) }.map(\.start) + store.places.filter { said.contains($0.name) }.map(\.coord)
+                + store.areaNames.filter { said.contains($0.name) }.map(\.coord)
+            switch r {
+            case .several(let ss):
+                let near = ss.filter { s in at.contains { Geo.distance($0, s) <= 5_000 } }
+                if near.count == 1 { return .one(near[0]) }
+            case .none:
+                let again = HikeLocator.spots(pts.map { $0 + at })
+                if case .one = again { return again }
+            case .one: return r
+            }
+        }
+        return r
+    }
+
+    /// Apple's map search for a name: a few points, used only to place the hike, never as its route.
+    static func mapSearch(_ q: String) async -> [LonLat] {
+        let req = MKLocalSearch.Request()
+        req.naturalLanguageQuery = q
+        guard let res = try? await MKLocalSearch(request: req).start() else { return [] }
+        return res.mapItems.prefix(5).compactMap { i in
+            let c = i.placemark.coordinate
+            return c.latitude == 0 && c.longitude == 0 ? nil : LonLat(c.longitude, c.latitude)
+        }
+    }
+
+    static func town(_ p: LonLat) async -> String? {
+        let pm = try? await CLGeocoder().reverseGeocodeLocation(CLLocation(latitude: p.lat, longitude: p.lon)).first
+        return pm?.locality ?? pm?.subAdministrativeArea
     }
 
     static func geocode(_ q: String?) async -> LonLat? {
@@ -487,5 +549,39 @@ struct MatchChoiceSheet: View {
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
         }
         .presentationDetents([.large])
+    }
+}
+
+/// Her own web search keys (Tavily first, then Exa), pasted in Settings and kept in the Keychain. Each answer is
+/// read once for this one match and dropped (their terms bar keeping it); only names our own map confirms count.
+enum WebLookup {
+    static func query(_ page: AllTrailsPage) -> String {
+        "\(page.name) hike \(page.region ?? "") trailhead and trails"
+    }
+
+    static func tavily(_ page: AllTrailsPage) async -> String? {
+        guard let key = KeyStore.load(service: KeyStore.tavilyService), let u = URL(string: "https://api.tavily.com/search") else { return nil }
+        var req = URLRequest(url: u, timeoutInterval: 20)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: ["query": query(page), "max_results": 5, "include_answer": true, "search_depth": "basic"])
+        guard let (d, r) = try? await URLSession.shared.data(for: req), (r as? HTTPURLResponse)?.statusCode == 200,
+              let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { return nil }
+        let results = (o["results"] as? [[String: Any]] ?? []).compactMap { $0["content"] as? String }
+        return ([o["answer"] as? String ?? ""] + results).joined(separator: "\n")
+    }
+
+    static func exa(_ page: AllTrailsPage) async -> String? {
+        guard let key = KeyStore.load(service: KeyStore.exaService), let u = URL(string: "https://api.exa.ai/search") else { return nil }
+        var req = URLRequest(url: u, timeoutInterval: 20)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue(key, forHTTPHeaderField: "x-api-key")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: ["query": query(page), "numResults": 5,
+                                                                   "contents": ["text": ["maxCharacters": 1500]]])
+        guard let (d, r) = try? await URLSession.shared.data(for: req), (r as? HTTPURLResponse)?.statusCode == 200,
+              let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { return nil }
+        return (o["results"] as? [[String: Any]] ?? []).compactMap { $0["text"] as? String }.joined(separator: "\n")
     }
 }

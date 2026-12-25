@@ -572,9 +572,15 @@ public enum ProbableRoute {
 
     /// From our own trails near the page: for a loop page our loop through the trails it names; otherwise the
     /// trail whose name fits best, at the page's distance. Returns the new card and the trail it came from.
+    /// The page's climb against ours, with the builder's limits (70% less 10 m to 125% plus 10 m); no climb given fits.
+    public static func climbFits(_ page: AllTrailsPage, _ t: Trail) -> Bool {
+        guard let g = page.gainM, g > 0 else { return true }
+        return t.gainM >= 0.7 * g - 10 && t.gainM <= 1.25 * g + 10
+    }
+
     public static func fromOurTrails(_ page: AllTrailsPage, among trails: [Trail], id: String) -> (Trail, Trail)? {
         if page.routeType == nil || page.routeType == "Loop", let src = loopPick(page, among: trails), src.coords.count >= 2,
-           let t = walk(src.coords, heights(src.coords, profile: src.profile), page: page, id: id) {
+           let t = walk(src.coords, heights(src.coords, profile: src.profile), page: page, id: id), climbFits(page, t) {
             return (t, src)
         }
         let ranked = TrailMatcher.rank(page, among: trails).filter { $0.nameScore >= 0.5 && !$0.trail.isCombo }
@@ -588,9 +594,15 @@ public enum ProbableRoute {
             return reach(a.trail) < reach(b.trail)
         }
         guard let src = pick?.trail, src.coords.count >= 2 else { return nil }
+        // "X via Y": our trail has to carry Y's words too, or it's another hike of a like name
+        if let r = page.name.range(of: " via ", options: .caseInsensitive) {
+            let via = Set(TrailMatcher.tokens(String(page.name[r.upperBound...])).filter { !["trail", "trails", "the", "loop"].contains($0) && !$0.allSatisfy(\.isNumber) })
+            let ours = Set(([src.name] + (src.aka ?? [])).flatMap { TrailMatcher.tokens($0) })
+            if !via.isEmpty, TrailMatcher.common(via, ours) < via.count { return nil }
+        }
         let line = src.coords
         let eles = heights(line, profile: src.profile)
-        guard let t = walk(line, eles, page: page, id: id) else { return nil }
+        guard let t = walk(line, eles, page: page, id: id), climbFits(page, t) else { return nil }
         return (t, src)
     }
 
