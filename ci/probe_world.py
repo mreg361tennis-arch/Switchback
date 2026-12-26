@@ -13,6 +13,53 @@ def get(url, data=None, timeout=90):
     return body, time.time() - t
 
 
+if "stategain" in sys.argv[1:]:
+    # state trail layers (public-list states only are dumped; others only counted) and USGS layer 37, by map area
+    import base64, gzip
+    sys.stdout.reconfigure(line_buffering=True)
+    SRC = [
+        ("MO-routes", "https://gis.dnr.mo.gov/server/rest/services/sphs_trails/SPHS_trails_public/MapServer/3", "-92,36,-89.5,39.2", True),
+        ("MO-long", "https://gis.dnr.mo.gov/server/rest/services/sphs_trails/SPHS_trails_public/MapServer/7", "-92,36,-89.5,39.2", True),
+        ("MO-nondnr", "https://gis.dnr.mo.gov/server/rest/services/sphs_trails/SPHS_trails_public/MapServer/8", "-92,36,-89.5,39.2", True),
+        ("USGS-MO", "https://carto.nationalmap.gov/arcgis/rest/services/transportation/MapServer/37", "-92,36,-89.5,39.2", True),
+        ("SD", "https://ert.gfp.sd.gov/arcgis/rest/services/SD_Public/RecreationalTrails/MapServer/0", "-104.1,42.4,-96.4,46", False),
+        ("KS-rail", "https://kanplan.ksdot.gov/arcgis_web_adaptor/rest/services/Bike/Rail_Trails_of_Kansas/MapServer/0", "-102.1,36.9,-94.5,40.1", False),
+    ]
+    def J(url, tries=2):
+        for i in range(tries):
+            try:
+                return json.loads(get(url, timeout=60)[0])
+            except Exception as e:
+                print(f"   try {i+1} FAILED {str(e)[:150]}"); time.sleep(5)
+        return None
+    for name, u, bb, dump in SRC:
+        meta = J(u + "?f=json")
+        if not meta: print(f"SRC|{name}|UNREACHABLE"); continue
+        print(f"SRC|{name}|{meta.get('name')}|copyright={meta.get('copyrightText')}|fields={[f['name'] for f in meta.get('fields') or []]}")
+        common = {"where": "1=1", "geometry": bb, "geometryType": "esriGeometryEnvelope", "inSR": "4326", "spatialRel": "esriSpatialRelIntersects"}
+        c = J(u + "/query?" + urllib.parse.urlencode({**common, "returnCountOnly": "true", "f": "json"}))
+        print(f"COUNT|{name}|{c}")
+        if not dump or not c or not c.get("count"): continue
+        feats, off = [], 0
+        while off < c["count"] and off < 20000:
+            r = J(u + "/query?" + urllib.parse.urlencode({**common, "outFields": "*", "outSR": "4326", "returnGeometry": "true",
+                                                       "maxAllowableOffset": "0.00005", "resultOffset": str(off), "resultRecordCount": "1000", "f": "json"}))
+            if not r or not r.get("features"): break
+            for f in r["features"]:
+                paths = (f.get("geometry") or {}).get("paths") or []
+                feats.append({"a": f.get("attributes"), "p": [[[round(x, 5), round(y, 5)] for x, y, *_ in pth] for pth in paths]})
+            off += len(r["features"])
+            if not r.get("exceededTransferLimit") and len(r["features"]) < 1000: break
+        blob = base64.b64encode(gzip.compress(json.dumps(feats, separators=(",", ":")).encode())).decode()
+        print(f"DUMP|{name}|{len(feats)}|{len(blob)}")
+        for i in range(0, len(blob), 60000): print(f"B64|{name}|{i // 60000}|{blob[i:i + 60000]}")
+    # North Dakota's finished inventory on ArcGIS Online, if it is published
+    for q in ('"North Dakota" trails owner:NDGISHub', 'title:"North Dakota" trails inventory', 'North Dakota statewide trails'):
+        r = J("https://www.arcgis.com/sharing/rest/search?" + urllib.parse.urlencode({"q": q, "num": "8", "f": "json"}))
+        for it in (r or {}).get("results", []):
+            print("ND|" + json.dumps({k: it.get(k) for k in ("title", "owner", "type", "url", "licenseInfo", "modified")})[:500])
+    sys.exit(0)
+
 if "land" in sys.argv[1:]:
     # how PAD-US 4.0 (AZ) and Census TIGER 2024 American Indian areas code a few test points
     import os, subprocess, zipfile
