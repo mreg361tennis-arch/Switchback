@@ -13,6 +13,107 @@ def get(url, data=None, timeout=90):
     return body, time.time() - t
 
 
+if "gain2" in sys.argv[1:]:
+    # counts only: what a state layer adds beyond OSM ways, Forest Service and USGS trail lines, in sampled 0.1-degree tiles
+    import math, random, re as _re
+    sys.stdout.reconfigure(line_buffering=True)
+    def J(url, data=None):
+        for i in range(3):
+            try: return json.loads(get(url, data=data, timeout=120)[0])
+            except Exception as e: print(f"   FAILED {str(e)[:120]}"); time.sleep(8)
+        return None
+    def gd(a, b):
+        k = math.cos(math.radians((a[1] + b[1]) / 2)); return math.hypot((a[0] - b[0]) * k, a[1] - b[1]) * 111320
+    def find(q, must):
+        r = J("https://www.arcgis.com/sharing/rest/search?" + urllib.parse.urlencode({"q": q + ' type:"Feature Service"', "num": "15", "f": "json"}))
+        for it in (r or {}).get("results", []):
+            print("FOUND|" + json.dumps({k: it.get(k) for k in ("title", "owner", "url")}))
+        for it in (r or {}).get("results", []):
+            if it.get("url") and _re.search(must, (it.get("title") or "") + " " + (it.get("owner") or ""), _re.I):
+                svc = J(it["url"] + "?f=json") or {}
+                for L in svc.get("layers", []):
+                    if "line" in (L.get("geometryType") or "").lower(): return it["url"] + "/" + str(L["id"])
+        return None
+    def ags(u, bb, where="1=1"):
+        out, off = [], 0
+        while True:
+            r = J(u + "/query?" + urllib.parse.urlencode({"where": where, "geometry": bb, "geometryType": "esriGeometryEnvelope", "inSR": "4326",
+                  "spatialRel": "esriSpatialRelIntersects", "outFields": "*", "outSR": "4326", "returnGeometry": "true", "maxAllowableOffset": "0.00005",
+                  "resultOffset": str(off), "resultRecordCount": "1000", "f": "json"}))
+            fs = (r or {}).get("features") or []
+            out += [(f.get("attributes") or {}, (f.get("geometry") or {}).get("paths") or []) for f in fs]; off += len(fs)
+            if len(fs) < 1000 and not (r or {}).get("exceededTransferLimit"): return out
+            if off > 30000: return out
+    USFS = "https://apps.fs.usda.gov/arcx/rest/services/EDW/EDW_TrailNFSPublish_01/MapServer/0"
+    USGS = "https://carto.nationalmap.gov/arcgis/rest/services/transportation/MapServer/37"
+    BAD = _re.compile(r"snowmobil|\bohv\b|\borv\b|\batv\b|motor|jeep|4x4|water trail|canoe|kayak|paddl|enduro|equestrian only|bike only|ski", _re.I)
+    STATES = [("AZ", 'Arizona State Parks trails', r"arizona state parks|azstateparks", "-114.9,31.3,-109,37"),
+              ("UT", 'Utah trails pathways UGRC', r"ugrc|utah trails|trails and pathways", "-114.1,37,-109,42"),
+              ("CT", 'Connecticut DEEP trails', r"deep|connecticut", "-73.75,40.95,-71.78,42.06")]
+    random.seed(7)
+    for st, q, must, bb in STATES:
+        u = find(q, must)
+        print(f"STATE|{st}|layer={u}")
+        if not u: continue
+        meta = J(u + "?f=json") or {}
+        print(f"META|{st}|{meta.get('name')}|copyright={(meta.get('copyrightText') or '')[:200]}|fields={[f['name'] for f in meta.get('fields') or []]}")
+        feats = ags(u, bb)
+        hk = [f for f in (meta.get("fields") or []) if _re.search(r"hik|ped|foot|walk", f["name"], _re.I)]
+        keep = []
+        for a, paths in feats:
+            name = next((str(a[k]) for k in a if _re.search(r"name", k, _re.I) and a[k]), "")
+            if BAD.search(name): continue
+            if hk:
+                v = str(a.get(hk[0]["name"])).lower()
+                if v in ("n", "no", "0", "false"): continue
+            keep.append((name, paths))
+        print(f"FEATS|{st}|all={len(feats)}|hiking={len(keep)}|filter field={hk[0]['name'] if hk else None}")
+        tiles = {}
+        for name, paths in keep:
+            for pth in paths:
+                for a, b in zip(pth, pth[1:]):
+                    t = (math.floor(a[0] * 10), math.floor(a[1] * 10)); tiles.setdefault(t, []).append((name, a, b))
+        pick = random.sample(sorted(tiles), min(30, len(tiles)))
+        T = N = 0; newnames = {}; newm = {}
+        for t in pick:
+            tb = f"{t[0]/10},{t[1]/10},{(t[0]+1)/10},{(t[1]+1)/10}"
+            ov = J("https://overpass-api.de/api/interpreter", data=urllib.parse.urlencode({"data": f'[out:json][timeout:90];way["highway"]({t[1]/10},{t[0]/10},{(t[1]+1)/10},{(t[0]+1)/10});out tags geom;'}).encode())
+            if ov is None: print(f"TILE|{st}|{tb}|overpass failed"); continue
+            G = {}; names = set()
+            def add(pts):
+                for a, b in zip(pts, pts[1:]):
+                    n = max(1, int(gd(a, b) / 20))
+                    for i in range(n + 1):
+                        p = (a[0] + (b[0] - a[0]) * i / n, a[1] + (b[1] - a[1]) * i / n); G.setdefault((round(p[0] * 1000), round(p[1] * 1000)), []).append(p)
+            for w in ov.get("elements", []):
+                add([(g["lon"], g["lat"]) for g in w.get("geometry", [])])
+                for k in ("name", "alt_name", "official_name"):
+                    if w.get("tags", {}).get(k): names.add(w["tags"][k].lower())
+            for src in (USFS, USGS):
+                for a, paths in ags(src, tb):
+                    for pth in paths: add(pth)
+                    for k in a:
+                        if _re.search(r"name", k, _re.I) and a[k]: names.add(str(a[k]).lower())
+            def near(p):
+                x, y = round(p[0] * 1000), round(p[1] * 1000)
+                return any(gd(p, q) <= 30 for i in (-1, 0, 1) for j in (-1, 0, 1) for q in G.get((x + i, y + j), []))
+            tt = tn = 0
+            for name, a, b in tiles[t]:
+                L = gd(a, b); tt += L; m = ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
+                if not (near(a) or near(m) or near(b)):
+                    tn += L; newm[name] = newm.get(name, 0) + L
+                core = {w for w in _re.findall(r"[a-z0-9]+", name.lower()) if w not in ("trail", "trails", "loop", "the", "of")}
+                if core and not any(core <= set(_re.findall(r"[a-z0-9]+", o)) for o in names): newnames[name] = tb
+            T += tt; N += tn
+            print(f"TILE|{st}|{tb}|state {tt/1609:.1f} mi|new {tn/1609:.1f} mi")
+        print(f"GAIN|{st}|tiles {len(pick)} of {len(tiles)}|state {T/1609:.0f} mi|new beyond OSM+USFS+USGS {N/1609:.0f} mi ({100*N/max(T,1):.0f}%)")
+        print(f"NEWLINES|{st}|" + json.dumps(sorted(((k, round(v / 1609, 1)) for k, v in newm.items()), key=lambda x: -x[1])[:25]))
+        print(f"NEWNAMES|{st}|{len(newnames)}|" + json.dumps(sorted(newnames)[:40]))
+    # the two states left from the first run
+    print("ND|" + json.dumps((J("https://services3.arcgis.com/G9FKQ0xH9VagrUos/arcgis/rest/services/North_Dakota_Statewide_Trails/FeatureServer?f=json") or {}).get("layers")))
+    print("KS|" + json.dumps((J("https://kanplan.ksdot.gov/arcgis_web_adaptor/rest/services/Bike/Rail_Trails_of_Kansas/MapServer/layers?f=json") or {}).get("layers", [{}])[:5])[:800])
+    sys.exit(0)
+
 if "stategain" in sys.argv[1:]:
     # state trail layers (public-list states only are dumped; others only counted) and USGS layer 37, by map area
     import base64, gzip
