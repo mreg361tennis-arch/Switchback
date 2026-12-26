@@ -39,6 +39,14 @@ struct AllTrailsView: View {
             }
         }
         .onChange(of: app.allTrailsURL) { _, u in if let u { web.load(u); app.allTrailsURL = nil } }
+        .onAppear { if let u = app.lookUpAgainURL { web.matchWhenLoaded = true; web.load(u); app.lookUpAgainURL = nil } }
+        .onChange(of: app.lookUpAgainURL) { _, u in if let u { web.matchWhenLoaded = true; web.load(u); app.lookUpAgainURL = nil } }
+        // Look up again: once the trail page has loaded, the same steps as tapping Open in Switchback, afresh
+        .onChange(of: web.pageLoads) { _, _ in
+            guard web.matchWhenLoaded, web.trailURL != nil else { return }
+            web.matchWhenLoaded = false
+            Task { try? await Task.sleep(for: .seconds(2)); await web.openInSwitchback(store: store, app: app, fresh: true) }
+        }
     }
 
     /// One slim row: back and forward, the export on a trail page, and everything else in one menu.
@@ -157,6 +165,14 @@ final class AllTrailsBrowser: NSObject, ObservableObject, WKNavigationDelegate, 
     /// Two or three of our routes about as likely: she picks one on a map.
     @Published var choices: [Trail] = []
     var choicePage: AllTrailsPage?
+    /// set by Look up again: match as soon as the trail page loads
+    var matchWhenLoaded = false
+    @Published var pageLoads = 0
+    /// how this look-up placed the hike, kept on the card it opens (never the search text)
+    var lookup: LookupInfo?
+    var lookupStarted = Date()
+    /// Look up again: a new card even where one was made before
+    var freshLookup = false
     var lastPlace: LonLat?
     @Published private(set) var desktop = UserDefaults.standard.bool(forKey: "allTrailsDesktop")
     var onFile: ((Data) -> Void)?
@@ -327,6 +343,7 @@ final class AllTrailsBrowser: NSObject, ObservableObject, WKNavigationDelegate, 
 
     func webView(_ w: WKWebView, didFinish n: WKNavigation!) {
         refresh()
+        pageLoads += 1
         if let c = loadWaiter { loadWaiter = nil; c.resume() }
     }
     func webView(_ w: WKWebView, didCommit n: WKNavigation!) { refresh() }

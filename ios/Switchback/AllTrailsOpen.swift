@@ -35,10 +35,11 @@ extension AllTrailsBrowser {
         return (page, TrailMatcher.Hints(text: (o["desc"] ?? "") + "\n" + String(text.prefix(3000))))
     }
 
-    func openInSwitchback(store: DataStore, app: AppState) async {
+    func openInSwitchback(store: DataStore, app: AppState, fresh: Bool = false) async {
         guard !matching, !exporting else { return }
         matching = true; message = nil; details = nil; offerApp = false
         defer { matching = false }
+        lookupStarted = Date(); lookup = nil; freshLookup = fresh
         guard let read = await readTrailPage() else {
             message = "Switchback couldn't read a trail name on this page. Open a trail's own page, then tap again."
             return
@@ -54,9 +55,13 @@ extension AllTrailsBrowser {
         // where the trail is: the town the page names, else the spot where all the names in its title are found
         // together (our map, Apple's map search, then her web search keys); never the nearest name alone
         var place = await Self.geocode(page.near)
+        var by = place != nil ? "the page's town, on Apple's map" : ""
+        var webUsed = false
         if place == nil {
             message = "Finding where \(page.name) is…"
-            switch await locate(page, store: store) {
+            let found = await locate(page, store: store)
+            by = found.by; webUsed = found.web
+            switch found.result {
             case .one(let p): place = p; message = nil
             case .several(let ps):
                 var towns: [String] = []
@@ -64,10 +69,28 @@ extension AllTrailsBrowser {
                 message = "\(page.name) fits more than one place: near \(towns.joined(separator: " and near ")). Move the map to the one you mean, then tap again."
                 return
             case .none:
-                message = "Switchback couldn't tell where \(page.name) is: the page names no town, and its names weren't found together on our map or in map search. Use GPX puts AllTrails' exact route on a card."
+                message = "Switchback couldn't tell where \(page.name) is: the page names no town, and its names weren't found together on our map, in map search or on the web. Use GPX puts AllTrails' exact route on a card."
                 return
             }
         }
+        // a second check on the web, when she has it on (Settings › Hike look-up): the map's place stands unless the
+        // web points somewhere else where the title's names are also found; then she chooses
+        var web = webUsed ? "placed it" : "not checked (switched off)"
+        if !webUsed, UserDefaults.standard.object(forKey: LookupSettings.webEveryHike) as? Bool ?? true, let p = place {
+            message = "Checking \(page.name) on the web…"
+            switch await webSecondCheck(page, at: p, store: store) {
+            case .agreed: web = "agreed"
+            case .noKey: web = "not checked (no Tavily or Exa key)"
+            case .nothing: web = "not checked (no answer, or nothing to compare)"
+            case .failedChecks: web = "pointed elsewhere, but that place failed the checks, so the map's place stands"
+            case .elsewhere(let q):
+                let a = await Self.town(p) ?? "the map's place", b = await Self.town(q) ?? String(format: "%.3f, %.3f", q.lat, q.lon)
+                message = "Your map puts \(page.name) near \(a), but the web points near \(b), and its names fit both. Move the map to the one you mean, then tap again."
+                return
+            }
+            message = nil
+        }
+        lookup = LookupInfo(by: by, web: web, seconds: 0)
         if let p = place, let a = store.area(at: p) { await store.openArea(a.id) }
         let hits = store.areaNames.filter { !$0.trailId.isEmpty && TrailMatcher.nameScore(page.name, $0.name) >= 0.5 }
         // load the squares holding trails of this name near there (two at most)
@@ -155,7 +178,7 @@ extension AllTrailsBrowser {
                           offerBuilt: Bool = true) async {
         let id = "at-" + Self.hashId(page.url)
         // a card made earlier opens again only if it's where the hike is now placed (an earlier one may be wrong)
-        if let old = store.imports.first(where: { $0.id == id }), old.noRoute != true,
+        if !freshLookup, let old = store.imports.first(where: { $0.id == id }), old.noRoute != true,
            let p = place, Geo.distance(old.start, p) <= 25_000 { show(old.id, app: app); return }
         var card: Trail?
         var liveDown = false
@@ -234,6 +257,11 @@ extension AllTrailsBrowser {
 
     private func show(_ id: String, app: AppState) {
         message = nil
+        if var l = lookup {
+            l.seconds = Date().timeIntervalSince(lookupStarted)
+            LookupInfo.save(l, for: id)
+            lookup = nil
+        }
         app.openTrailId = id
         app.tab = .explore
     }
@@ -244,40 +272,94 @@ extension AllTrailsBrowser {
         return String(h, radix: 36)
     }
 
-    /// Where the hike is, from the names in its title, found together within a few km.
-    func locate(_ page: AllTrailsPage, store: DataStore) async -> HikeLocator.Result {
+    /// Where the hike is, from the names in its title, found together within a few km: our map, then Apple's map
+    /// search, then her web keys (a model reads only the names their text holds), then, with no web answer, the
+    /// model's own names as search terms only. Says what placed it.
+    func locate(_ page: AllTrailsPage, store: DataStore) async -> (result: HikeLocator.Result, by: String, web: Bool) {
         let parts = HikeLocator.parts(page.name)
-        guard !parts.isEmpty else { return .none }
+        guard !parts.isEmpty else { return (.none, "", false) }
         let loaded = store.matchPool(near: nil)
-        var pts: [[LonLat]] = parts.map { part in
-            loaded.filter { HikeLocator.fits(part, $0.name) }.map(\.start)
-                + store.places.filter { HikeLocator.fits(part, $0.name) }.map(\.coord)
-                + store.areaNames.filter { HikeLocator.fits(part, $0.name) }.map(\.coord)
-        }
+        var pts: [[LonLat]] = parts.map { ours($0, store: store, loaded: loaded) }
         var r = HikeLocator.spots(pts)
-        if case .one = r { return r }
+        if case .one = r { return (r, "your map", false) }
         // Apple's map search, near the page's park or state
         for (i, part) in parts.enumerated() { pts[i] += await Self.mapSearch(part + (page.region.map { ", \($0)" } ?? "")) }
         r = HikeLocator.spots(pts)
-        if case .one = r { return r }
-        // her web search keys: the answer's words name trails and places; our map places them; nothing is kept
-        let names = Array(Set(loaded.map(\.name) + store.places.map(\.name) + store.areaNames.map(\.name)))
-        for text in [await WebLookup.tavily(page), await WebLookup.exa(page)] {
-            guard let text else { continue }
-            let said = HikeLocator.mentioned(in: text, among: names)
-            let at = loaded.filter { said.contains($0.name) }.map(\.start) + store.places.filter { said.contains($0.name) }.map(\.coord)
-                + store.areaNames.filter { said.contains($0.name) }.map(\.coord)
+        if case .one = r { return (r, "Apple's map search", false) }
+        // her web search keys: a model pulls the names the answer's text holds; our map places them; nothing is kept
+        var answered = false
+        let keys: [(String, (AllTrailsPage) async -> String?)] = [("Tavily", WebLookup.tavily), ("Exa", WebLookup.exa)]
+        for (src, fetch) in keys {
+            guard let text = await fetch(page), !text.isEmpty else { continue }
+            answered = true
+            let at = await webPoints(text, page: page, store: store, loaded: loaded)
             switch r {
             case .several(let ss):
                 let near = ss.filter { s in at.contains { Geo.distance($0, s) <= 5_000 } }
-                if near.count == 1 { return .one(near[0]) }
+                if near.count == 1 { return (.one(near[0]), "the web (\(src)), checked on your map", true) }
             case .none:
                 let again = HikeLocator.spots(pts.map { $0 + at })
-                if case .one = again { return again }
-            case .one: return r
+                if case .one = again { return (again, "the web (\(src)), checked on your map", true) }
+            case .one: return (r, "Apple's map search", false)
             }
         }
-        return r
+        // no web answer: the model's own names, only as search terms; the title must still be found at that spot,
+        // and two such spots are hers to choose
+        if !answered, let names = await WebNames.recall(page) {
+            var cands: [LonLat] = []
+            for n in names.all {
+                cands += ours(n, store: store, loaded: loaded)
+                cands += await Self.mapSearch(n + (page.region.map { ", \($0)" } ?? ""))
+            }
+            let c = HikeLocator.confirmAt(cands, parts: pts)
+            if case .one = c { return (c, "the AI's search terms, checked on your map", false) }
+            if case .several = c { return (c, "", false) }
+        }
+        return (r, "", answered)
+    }
+
+    /// Where a name is on our map: loaded trails, map places and the name list.
+    private func ours(_ name: String, store: DataStore, loaded: [Trail]) -> [LonLat] {
+        loaded.filter { HikeLocator.fits(name, $0.name) }.map(\.start)
+            + store.places.filter { HikeLocator.fits(name, $0.name) }.map(\.coord)
+            + store.areaNames.filter { HikeLocator.fits(name, $0.name) }.map(\.coord)
+    }
+
+    /// The places a web answer's text names, placed on our map (and Apple's for a town or trailhead it names).
+    private func webPoints(_ text: String, page: AllTrailsPage, store: DataStore, loaded: [Trail]) async -> [LonLat] {
+        var at: [LonLat] = []
+        if let n = await WebNames.read(text, page: page) {
+            for name in n.trails + [n.trailhead].compactMap({ $0 }) { at += ours(name, store: store, loaded: loaded) }
+            for name in [n.trailhead, n.town].compactMap({ $0 }) { at += await Self.mapSearch(name + (page.region.map { ", \($0)" } ?? "")) }
+            if !at.isEmpty { return at }
+        }
+        // the model didn't answer: the names of ours the text mentions
+        let names = Array(Set(loaded.map(\.name) + store.places.map(\.name) + store.areaNames.map(\.name)))
+        let said = Set(HikeLocator.mentioned(in: text, among: names))
+        return loaded.filter { said.contains($0.name) }.map(\.start) + store.places.filter { said.contains($0.name) }.map(\.coord)
+            + store.areaNames.filter { said.contains($0.name) }.map(\.coord)
+    }
+
+    enum SecondCheck { case agreed, elsewhere(LonLat), failedChecks, nothing, noKey }
+
+    /// The web as a second check on a place the map gave: Tavily, Exa if Tavily fails. Offline or failing, the
+    /// map's answer stands.
+    func webSecondCheck(_ page: AllTrailsPage, at p: LonLat, store: DataStore) async -> SecondCheck {
+        guard WebLookup.hasKey else { return .noKey }
+        var answer = await WebLookup.tavily(page)
+        if answer == nil { answer = await WebLookup.exa(page) }
+        guard let text = answer, !text.isEmpty else { return .nothing }
+        let loaded = store.matchPool(near: nil)
+        let web = await webPoints(text, page: page, store: store, loaded: loaded)
+        switch HikeLocator.webCheck(p, web: web) {
+        case .agreed: return .agreed
+        case .nothing: return .nothing
+        case .elsewhere(let ws):
+            // only where every part of the title is also found does the web's place count
+            let pts = HikeLocator.parts(page.name).map { ours($0, store: store, loaded: loaded) }
+            if case .one(let q) = HikeLocator.confirmAt(ws, parts: pts), Geo.distance(q, p) > 10_000 { return .elsewhere(q) }
+            return .failedChecks
+        }
     }
 
     /// Apple's map search for a name: a few points, used only to place the hike, never as its route.
@@ -557,6 +639,8 @@ struct MatchChoiceSheet: View {
 /// Her own web search keys (Tavily first, then Exa), pasted in Settings and kept in the Keychain. Each answer is
 /// read once for this one match and dropped (their terms bar keeping it); only names our own map confirms count.
 enum WebLookup {
+    static var hasKey: Bool { KeyStore.load(service: KeyStore.tavilyService) != nil || KeyStore.load(service: KeyStore.exaService) != nil }
+
     static func query(_ page: AllTrailsPage) -> String {
         "\(page.name) hike \(page.region ?? "") trailhead and trails"
     }
@@ -585,5 +669,86 @@ enum WebLookup {
         guard let (d, r) = try? await URLSession.shared.data(for: req), (r as? HTTPURLResponse)?.statusCode == 200,
               let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { return nil }
         return (o["results"] as? [[String: Any]] ?? []).compactMap { $0["text"] as? String }.joined(separator: "\n")
+    }
+}
+
+
+/// Settings › Hike look-up switches.
+enum LookupSettings {
+    /// on: the web checks every new hike's place when online, even when the map found one spot
+    static let webEveryHike = "lookupWebEveryHike"
+    /// on: the card's small line on what placed the hike, whether the web agreed and the seconds taken
+    static let showDetails = "lookupShowDetails"
+}
+
+/// How a hike from an AllTrails page was placed: what placed it, what the web said, seconds taken. Kept per card,
+/// on this phone; never the search text.
+struct LookupInfo: Codable, Equatable {
+    var by: String
+    var web: String
+    var seconds: Double
+
+    var line: String { "Placed by \(by.isEmpty ? "the page" : by), \(String(format: "%.1f", seconds)) s" }
+    var detail: String {
+        "What placed it: \(by.isEmpty ? "the page" : by).\nThe web: \(web).\nLook-up took \(String(format: "%.1f", seconds)) seconds."
+    }
+
+    private static let key = "lookupInfo"
+    static func save(_ l: LookupInfo, for id: String) {
+        var d = UserDefaults.standard.dictionary(forKey: key) as? [String: Data] ?? [:]
+        d[id] = try? JSONEncoder().encode(l)
+        UserDefaults.standard.set(d, forKey: key)
+    }
+    static func load(for t: Trail) -> LookupInfo? {
+        let id = t.isReversed ? String(t.id.dropLast(Trail.reverseSuffix.count)) : t.id
+        return ((UserDefaults.standard.dictionary(forKey: key) as? [String: Data])?[id]).flatMap { try? JSONDecoder().decode(LookupInfo.self, from: $0) }
+    }
+}
+
+/// Her OpenRouter model, as a reader: it pulls names out of web results (it has no web of its own and can
+/// make things up, so a name counts only if the text holds it). With no web answer, its own names are only search
+/// terms. A short wait; no key, a timeout or an unreadable answer means going on without it.
+enum WebNames {
+    static var model: String {
+        let m = UserDefaults.standard.string(forKey: "summaryModel") ?? ""
+        return m.isEmpty ? OpenRouter.defaultModel : m
+    }
+
+    static func read(_ text: String, page: AllTrailsPage) async -> LookupNames? {
+        let prompt = """
+        Below are web search results about the hike "\(page.name)"\(page.region.map { " in \($0)" } ?? ""). Using ONLY the text below, \
+        reply with JSON only: {"town": string or null, "trailhead": string or null, "trails": [strings]}. town is the town or area \
+        the hike is near, trailhead is the name of the trailhead it starts from, trails are the names of the trails it uses. \
+        Copy names exactly as the text writes them. If the text doesn't say, use null or an empty list. No coordinates.
+
+        TEXT:
+        \(text.prefix(8_000))
+        """
+        guard let a = await ask(prompt) else { return nil }
+        return LookupNames.parse(a, sourceText: text)
+    }
+
+    static func recall(_ page: AllTrailsPage) async -> LookupNames? {
+        let prompt = """
+        For the hike "\(page.name)"\(page.region.map { " in \($0)" } ?? ""), reply with JSON only: {"town": string or null, \
+        "trailhead": string or null, "trails": [strings]}: the town or area it is near, the trailhead it starts from and the trails \
+        it uses. Use null or an empty list for anything you are not sure of. No coordinates.
+        """
+        guard let a = await ask(prompt) else { return nil }
+        return LookupNames.parse(a, sourceText: nil)
+    }
+
+    private static func ask(_ prompt: String) async -> String? {
+        guard let key = KeyStore.load(), let u = URL(string: "https://openrouter.ai/api/v1/chat/completions") else { return nil }
+        var req = URLRequest(url: u, timeoutInterval: 12)
+        req.httpMethod = "POST"
+        req.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("Switchback", forHTTPHeaderField: "X-Title")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: ["model": model, "messages": [["role": "user", "content": prompt]],
+                                                                   "temperature": 0, "max_tokens": 200, "reasoning": ["enabled": false]])
+        guard let (d, r) = try? await URLSession.shared.data(for: req), (r as? HTTPURLResponse)?.statusCode == 200,
+              let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { return nil }
+        return ((o["choices"] as? [[String: Any]])?.first?["message"] as? [String: Any])?["content"] as? String
     }
 }

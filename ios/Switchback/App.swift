@@ -12,6 +12,8 @@ final class AppState: ObservableObject {
     @Published var openTrailId: String?
     /// A page to show in the AllTrails tab (a trail's AllTrails page, from its card).
     @Published var allTrailsURL: URL?
+    /// "Look up again": open this AllTrails page and run Open in Switchback afresh once it loads.
+    @Published var lookUpAgainURL: URL?
     /// A plain message about a file that couldn't be opened.
     @Published var importNote: String?
 }

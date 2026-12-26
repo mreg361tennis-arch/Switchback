@@ -797,10 +797,10 @@ struct SettingsView: View {
     @AppStorage("reviewLoading") private var loadingMode = ReviewLoading.automatic.rawValue
     @AppStorage("recapSatellite") private var recapSatellite = true
     @AppStorage("downloadExtras") private var downloadExtras = true
-    @State private var keyField = ""
     @State private var masked = KeyStore.masked
-    @State private var npsField = ""
-    @State private var npsMasked = KeyStore.maskedKey(service: KeyStore.npsService)
+    @AppStorage(LookupSettings.webEveryHike) private var webEveryHike = true
+    @AppStorage(LookupSettings.showDetails) private var showLookupDetails = true
+    @State private var keysTick = 0
     @AppStorage("permissionsRowHidden") private var permissionsRowHidden = false
     @State private var locationAlways = true
     @State private var notificationsOn = true
@@ -863,51 +863,31 @@ struct SettingsView: View {
                     Text("Switchback map").tag(false)
                 }
             } footer: { Text("The map a hike's recap plays on. Satellite needs internet; without it the recap uses the Switchback map.") }
-            Section {
-                if let m = masked {
-                    HStack {
-                        Text("Saved key")
-                        Spacer()
-                        Text(m).foregroundStyle(.secondary).font(.body.monospaced())
-                    }
-                    Button("Delete key", role: .destructive) { KeyStore.delete(); masked = nil }
-                } else {
-                    SecureField("Paste your OpenRouter key", text: $keyField)
-                        .textInputAutocapitalization(.never).autocorrectionDisabled()
-                    Button("Save key") {
-                        let k = keyField.trimmingCharacters(in: .whitespacesAndNewlines)
-                        guard !k.isEmpty else { return }
-                        KeyStore.save(k); keyField = ""; masked = KeyStore.masked
-                    }
-                }
-                if masked != nil, let t = store.recentTrails.first(where: { !$0.isCombo && !$0.isCustom && !$0.isVia }) {
+            KeySection(title: "OpenRouter", service: KeyStore.openRouterService,
+                       note: "Kept only in this phone's Keychain. Used for review summaries you ask for, and to read names out of web results when a hike is looked up.",
+                       onChange: { masked = KeyStore.masked })
+            if masked != nil, let t = store.recentTrails.first(where: { !$0.isCombo && !$0.isCustom && !$0.isVia }) {
+                Section {
                     NavigationLink { CompareReviewsView(trail: t) } label: { Label("Time free summary models", systemImage: "stopwatch") }
                         .accessibilityIdentifier("compareReviews")
                 }
-            } header: { Text("OpenRouter") } footer: {
-                Text("Kept only in this phone's Keychain and used only for review summaries you ask for.")
             }
+            KeySection(title: "National Park Service alerts", service: KeyStore.npsService,
+                       note: "Kept only in this phone's Keychain. Used for closures and alerts on National Park Service trail pages.")
             Section {
-                if let m = npsMasked {
-                    HStack { Text("Saved key"); Spacer(); Text(m).foregroundStyle(.secondary).font(.body.monospaced()) }
-                    Button("Delete key", role: .destructive) { KeyStore.delete(service: KeyStore.npsService); npsMasked = nil }
-                } else {
-                    SecureField("Paste your NPS API key", text: $npsField)
-                        .textInputAutocapitalization(.never).autocorrectionDisabled()
-                    Button("Save key") {
-                        let k = npsField.trimmingCharacters(in: .whitespacesAndNewlines)
-                        guard !k.isEmpty else { return }
-                        KeyStore.save(k, service: KeyStore.npsService); npsField = ""
-                        npsMasked = KeyStore.maskedKey(service: KeyStore.npsService)
-                    }
-                }
-            } header: { Text("National Park Service alerts") } footer: {
-                Text("Kept only in this phone's Keychain. Used for closures and alerts on National Park Service trail pages.")
+                Toggle("Check every hike on the web", isOn: $webEveryHike)
+                    .accessibilityIdentifier("webEveryHike")
+                Toggle("Show lookup details", isOn: $showLookupDetails)
+                    .accessibilityIdentifier("showLookupDetails")
+            } header: { Text("Hike look-up") } footer: {
+                Text(WebLookup.hasKey || keysTick < 0
+                     ? "On: when you're online, Tavily (or Exa) checks where each new hike from an AllTrails page is, even when your map found it; if they disagree you choose. Off: the web only when your map and Apple's search can't place it. Details: a small line at the bottom of the card with what placed the hike and how long it took."
+                     : "Needs a Tavily or Exa key below. Details: a small line at the bottom of the card with what placed the hike and how long it took.")
             }
             KeySection(title: "Hike look-up: Tavily", service: KeyStore.tavilyService,
-                       note: "Optional. Used only when a hike's page names no town and our map and Apple's map search can't place it. Answers are read once and not kept.")
+                       note: "Optional. Answers are read once, for names only, and not kept.", onChange: { keysTick += 1 })
             KeySection(title: "Hike look-up: Exa", service: KeyStore.exaService,
-                       note: "Optional backup after Tavily, same use.")
+                       note: "Optional backup when Tavily doesn't answer, same use.", onChange: { keysTick += 1 })
         }
         .navigationTitle("Settings")
     }
@@ -966,28 +946,95 @@ enum AllTrailsMatch {
 }
 
 
-/// A Keychain key field for one service: paste and save, or see it masked and delete it.
+/// A Keychain key field for one service: paste and save (checked right away), or see it masked and delete it.
 struct KeySection: View {
     let title: String
     let service: String
     let note: String
+    var onChange: () -> Void = {}
     @State private var field = ""
     @State private var masked: String?
+    @State private var status: String?
+    @State private var checking = false
     var body: some View {
         Section {
             if let m = masked {
                 HStack { Text("Saved key"); Spacer(); Text(m).foregroundStyle(.secondary).font(.body.monospaced()) }
-                Button("Delete key", role: .destructive) { KeyStore.delete(service: service); masked = nil }
+                Button("Delete key", role: .destructive) { KeyStore.delete(service: service); masked = nil; status = nil; onChange() }
             } else {
                 SecureField("Paste your key", text: $field).textInputAutocapitalization(.never).autocorrectionDisabled()
-                Button("Save key") {
-                    let k = field.trimmingCharacters(in: .whitespacesAndNewlines)
-                    guard !k.isEmpty else { return }
-                    KeyStore.save(k, service: service); field = ""
-                    masked = KeyStore.maskedKey(service: service)
-                }
+                Button("Save key") { Task { await save() } }.disabled(checking)
             }
+            if checking { HStack { ProgressView(); Text("Checking…").foregroundStyle(.secondary) } }
+            else if let s = status { Text(s).font(.footnote).foregroundStyle(.secondary) }
         } header: { Text(title) } footer: { Text(note) }
         .onAppear { masked = KeyStore.maskedKey(service: service) }
+    }
+
+    private func save() async {
+        // spaces and line breaks that come along with a paste are never part of a key
+        let k = String(field.unicodeScalars.filter { !CharacterSet.whitespacesAndNewlines.contains($0) })
+        guard !k.isEmpty else { return }
+        KeyStore.save(k, service: service); field = ""
+        masked = KeyStore.maskedKey(service: service); onChange()
+        checking = true
+        let r = await KeyCheck.run(service: service, key: k)
+        checking = false
+        switch r {
+        case .works: status = "Saved! Key works."
+        case .rejected:
+            KeyStore.delete(service: service); masked = nil; onChange()
+            status = "That key didn't work. Check that no character is missing, then paste it again."
+        case .unchecked: status = "Saved. It couldn't be checked yet (no signal, or the service is busy), so it stays as saved."
+        }
+    }
+}
+
+/// The cheapest call that shows a key works. A refusal (401, 403) means the key is wrong; anything else (no signal,
+/// a busy service) only means it couldn't be checked. The key goes only to its own service and is never shown or logged.
+enum KeyCheck {
+    enum Result { case works, rejected, unchecked }
+
+    static func run(service: String, key: String) async -> Result {
+        switch service {
+        case KeyStore.npsService:
+            return await call("https://developer.nps.gov/api/v1/parks?parkCode=grca&limit=1", headers: ["X-Api-Key": key])
+        case KeyStore.openRouterService:
+            let r = await code("https://openrouter.ai/api/v1/key", headers: ["Authorization": "Bearer \(key)"])
+            if r == 404 { return await call("https://openrouter.ai/api/v1/auth/key", headers: ["Authorization": "Bearer \(key)"]) }
+            return result(r)
+        case KeyStore.tavilyService:
+            let r = await code("https://api.tavily.com/usage", headers: ["Authorization": "Bearer \(key)"])
+            if r == 404 || r == 405 {
+                return await call("https://api.tavily.com/search", headers: ["Authorization": "Bearer \(key)"],
+                                  body: ["query": "hiking trail", "max_results": 1, "search_depth": "basic"])
+            }
+            return result(r)
+        case KeyStore.exaService:
+            return await call("https://api.exa.ai/search", headers: ["x-api-key": key], body: ["query": "hiking trail", "numResults": 1])
+        default: return .unchecked
+        }
+    }
+
+    private static func result(_ code: Int?) -> Result {
+        guard let c = code else { return .unchecked }
+        if c == 200 { return .works }
+        if c == 401 || c == 403 { return .rejected }
+        return .unchecked
+    }
+    private static func call(_ url: String, headers: [String: String], body: [String: Any]? = nil) async -> Result {
+        result(await code(url, headers: headers, body: body))
+    }
+    private static func code(_ url: String, headers: [String: String], body: [String: Any]? = nil) async -> Int? {
+        guard let u = URL(string: url) else { return nil }
+        var req = URLRequest(url: u, timeoutInterval: 12)
+        for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
+        if let body {
+            req.httpMethod = "POST"
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        }
+        guard let (_, r) = try? await URLSession.shared.data(for: req) else { return nil }
+        return (r as? HTTPURLResponse)?.statusCode
     }
 }

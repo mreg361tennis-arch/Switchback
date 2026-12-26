@@ -81,6 +81,7 @@ struct TrailDetailView: View {
                             }
                             Text("Trail line from \(sourceName). Stats computed from USGS elevation data.")
                                 .font(.caption).foregroundStyle(.secondary)
+                            LookupLine(trail: trail)
                         }
                     }
                     .padding()
@@ -95,6 +96,16 @@ struct TrailDetailView: View {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 if let url = gpxURL {
                     ShareLink(item: url) { Image(systemName: "square.and.arrow.up") }.accessibilityLabel("Export GPX")
+                }
+                // a card opened from an AllTrails page: look the hike up again (to compare with the web check on or off)
+                if let page = store.matchPage(trail), let u = URL(string: page.url) {
+                    Menu {
+                        Button { app.lookUpAgainURL = u; app.tab = .alltrails } label: {
+                            Label("Look up again", systemImage: "arrow.triangle.2.circlepath")
+                        }
+                    } label: { Image(systemName: "ellipsis.circle") }
+                    .accessibilityLabel("More")
+                    .accessibilityIdentifier("trailMenu")
                 }
             }
         }
@@ -538,6 +549,25 @@ struct FullTrailMap: View {
             .buttonStyle(.plain)
             .foregroundStyle(.primary)
             .padding(.trailing, 14).padding(.top, 8)
+        }
+    }
+}
+
+
+/// One small gray line at the bottom of a card made from an AllTrails page: what placed the hike and how long it
+/// took; a tap shows whether the web agreed. Hidden with Settings › Hike look-up › Show lookup details.
+struct LookupLine: View {
+    let trail: Trail
+    @AppStorage(LookupSettings.showDetails) private var show = true
+    @State private var open = false
+    var body: some View {
+        if show, let l = LookupInfo.load(for: trail) {
+            Button { open.toggle() } label: {
+                Text(open ? l.detail : l.line).font(.caption2).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading).multilineTextAlignment(.leading)
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("lookupLine")
         }
     }
 }
