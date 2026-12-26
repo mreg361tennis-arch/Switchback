@@ -238,7 +238,7 @@ def main(argv=None):
     # extra official layers for a test build only (EXTRA_SOURCES=usgs,azsp,npspoi); never set for the live release
     extra_on = {x for x in os.environ.get("EXTRA_SOURCES", "").split(",") if x}
     extra = {}
-    for key, fn in (("usgs", "usgs_trails"), ("azsp", "az_state_parks_trails")):
+    for key, fn in (("usgs", "usgs_trails"), ("azsp", "az_state_parks_trails"), ("mosec", "mo_trail_sections")):
         if key in extra_on:
             try:
                 extra[key] = getattr(sources, fn)(grab)

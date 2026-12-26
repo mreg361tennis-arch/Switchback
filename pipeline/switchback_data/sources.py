@@ -247,3 +247,20 @@ def nps_pois(bbox) -> List[Tuple[Coord, str, str]]:
                 out.append((tuple(g["coordinates"][:2]), nm, kind))
         return out
     raise RuntimeError(f"NPS points of interest: no copy answered ({last})")
+
+
+MO_DNR_SECTIONS = "https://gis.dnr.mo.gov/server/rest/services/sphs_trails/SPHS_trails_public/MapServer/8/query"
+
+
+def mo_trail_sections(bbox) -> List[dict]:
+    """Missouri DNR's layer of trails outside state parks (mostly Ozark Trail sections), walking ones only."""
+    feats = arcgis_query(MO_DNR_SECTIONS, bbox, "TRAIL_NAME,TRAIL_USE,TRAIL_TYPE,TRAIL_ASSOC")
+    out = []
+    for f in feats:
+        p = f.get("properties") or {}
+        nm = (p.get("TRAIL_NAME") or "").strip()
+        use = str(p.get("TRAIL_USE") or "")
+        if not nm or _NOT_HIKING.search(nm) or (use and not re.search(r"hik|foot|ped|walk|multi", use, re.I)):
+            continue
+        out.append({"type": "Feature", "geometry": f.get("geometry"), "properties": {"name": nm, "org": p.get("TRAIL_ASSOC") or "Missouri DNR"}})
+    return out
