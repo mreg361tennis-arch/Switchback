@@ -319,3 +319,46 @@ def build_trails(chosen: Sequence[Candidate], sampler: TerrainSampler,
                 same_park = t["park_name"] and parks_seen.count(t["park_name"]) > 1
                 t["subtitle"] = t["locality"] if (same_park or not t["park_name"]) else t["park_name"]
     return out
+
+
+def fold_covered_extras(trails: List[dict], extra_sources: Iterable[str], within_m: float = 30.0,
+                        share: float = 0.7, step_m: float = 20.0) -> Tuple[List[dict], List[Tuple[str, str]]]:
+    """A trail from an extra official layer that lies mostly on one of our named trails is the same path under
+    another name, so it is not listed twice: it is dropped and its name is kept on that trail as `aka`.
+    Coverage counts only our named trails, so a layer line that names an unnamed path stays a trail."""
+    extra_sources = set(extra_sources)
+    base = [t for t in trails if t.get("source") not in extra_sources and len(t.get("coords") or []) > 1]
+    if not extra_sources or not base:
+        return trails, []
+    import shapely
+    lat0 = sum(t["coords"][0][1] for t in base) / len(base)
+    kx, ky = _deg_m(lat0), 111_320.0
+    geoms = [shapely.LineString([(x * kx, y * ky) for x, y in t["coords"]]) for t in base]
+    tree = shapely.STRtree(geoms)
+    keep, folded = [], []
+    for t in trails:
+        cs = t.get("coords") or []
+        if t.get("source") not in extra_sources or len(cs) < 2:
+            keep.append(t)
+            continue
+        line = shapely.LineString([(x * kx, y * ky) for x, y in cs])
+        n = max(2, int(line.length / step_m) + 1)
+        pts = [line.interpolate(i * line.length / (n - 1)) for i in range(n)]
+        hits: Dict[int, int] = defaultdict(int)
+        covered = 0
+        for p in pts:
+            idx = tree.query(p, predicate="dwithin", distance=within_m)
+            if len(idx):
+                covered += 1
+                best = min(idx, key=lambda i: geoms[i].distance(p))
+                hits[int(best)] += 1
+        if covered / n >= share:
+            owner = base[max(hits, key=hits.get)]
+            if name_key(t["name"]) != name_key(owner["name"]):
+                aka = owner.setdefault("aka", [])
+                if t["name"] not in aka:
+                    aka.append(t["name"])
+            folded.append((t["name"], owner["name"]))
+        else:
+            keep.append(t)
+    return keep, folded

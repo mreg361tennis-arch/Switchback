@@ -255,6 +255,9 @@ def main(argv=None):
     trails = trails_mod.build_trails(chosen, sampler, hints, parks, places=od.places)
     # keep only trails that start inside the region
     trails = [t for t in trails if owned(t["start"])]
+    if extra:
+        trails, folded = trails_mod.fold_covered_extras(trails, extra.keys())
+        log(f"extra layers: {len(folded)} trails already on our map under another name, kept as other names: {folded[:40]}")
     trails.sort(key=lambda t: t["name"])
     trails, aliases, merged = dedupe.dedupe(trails)
     log(f"merged {len(merged)} duplicate listings: {merged}")
