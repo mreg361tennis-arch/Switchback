@@ -44,7 +44,7 @@ final class MatchTests: XCTestCase {
     }
 
     func testPicksSameNameAtDistanceNotAViaRoute() {
-        let page = AllTrailsPage(name: "Wilson Canyon Trail", miles: 3.0, gainFeet: 500, routeType: "Out & back", near: nil, region: nil, url: "x")
+        let page = AllTrailsPage(name: "Wilson Canyon Trail", miles: 3.0, gainFeet: 350, routeType: "Out & back", near: nil, region: nil, url: "x")
         let plain = trail("Wilson Canyon Trail", oneWayM: 2400)
         let via = trail("Steamboat Rock via Wilson Canyon", oneWayM: 2400, kind: "via")
         XCTAssertEqual(TrailMatcher.best(page, among: [via, plain])?.trail.id, plain.id)
