@@ -13,6 +13,24 @@ def get(url, data=None, timeout=90):
     return body, time.time() - t
 
 
+if "mostarts2" in sys.argv[1:]:
+    sys.stdout.reconfigure(line_buffering=True)
+    base = "https://gis.dnr.mo.gov/server/rest/services/sphs_trails/SPHS_trails_public/MapServer"
+    for name, bb in {"castlewood": "-90.64,38.50,-90.51,38.57", "taumsauk": "-90.76,37.55,-90.70,37.60"}.items():
+        for lid in (2, 3):
+            q = {"where": "1=1", "geometry": bb, "geometryType": "esriGeometryEnvelope", "inSR": "4326", "spatialRel": "esriSpatialRelIntersects",
+                 "outFields": "*", "outSR": "4326", "returnGeometry": "true", "f": "json", "resultRecordCount": "200"}
+            d = json.loads(get(base + f"/{lid}/query?" + urllib.parse.urlencode(q), timeout=60)[0])
+            for f in d.get("features", []):
+                a = f.get("attributes") or {}; g = f.get("geometry") or {}
+                if lid == 2:
+                    print("P2|" + json.dumps({"area": name, "trail": a.get("TRAIL_NAME"), "type": a.get("PNT_TYPE"), "desc": a.get("DESCRIPT"),
+                                              "pt": [round(g.get("x", 0), 6), round(g.get("y", 0), 6)]}))
+                else:
+                    print("L3|" + json.dumps({"area": name, "trail": a.get("TRAIL_NAME"), "cls": a.get("TRAIL_CLASS"), "th": a.get("TH_NUM"),
+                                              "paths": [[[round(x, 6), round(y, 6)] for x, y in pth] for pth in g.get("paths", [])]}))
+    sys.exit(0)
+
 if "mostarts" in sys.argv[1:]:
     # Missouri DNR's own trailheads and trail routes near six test hikes (public, not the lines our routes use)
     sys.stdout.reconfigure(line_buffering=True)
