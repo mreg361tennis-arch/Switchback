@@ -13,6 +13,27 @@ def get(url, data=None, timeout=90):
     return body, time.time() - t
 
 
+if "npsapi" in sys.argv[1:]:
+    # NPS developer API with the public DEMO_KEY (small limits): which named places it gives, with coordinates
+    sys.stdout.reconfigure(line_buffering=True)
+    for park in ("grca", "pefo", "sagu", "chir", "orpi", "moca", "wupa"):
+        for ep in ("places", "parkinglots", "visitorcenters", "thingstodo"):
+            u = f"https://developer.nps.gov/api/v1/{ep}?" + urllib.parse.urlencode({"parkCode": park, "limit": "500", "api_key": "DEMO_KEY"})
+            try:
+                d = json.loads(get(u, timeout=60)[0])
+            except Exception as e:
+                print(f"NPSAPI|{park}|{ep}|FAILED {str(e)[:120]}"); continue
+            items = d.get("data") or []
+            print(f"NPSAPI|{park}|{ep}|total={d.get('total')}|got={len(items)}")
+            for it in items:
+                lat, lon = it.get("latitude"), it.get("longitude")
+                if not lat and isinstance(it.get("location"), dict): lat, lon = it["location"].get("latitude"), it["location"].get("longitude")
+                if not lat and it.get("latLong"): lat = it["latLong"]
+                tags = ",".join((it.get("tags") or [])[:6]) if isinstance(it.get("tags"), list) else ""
+                print("NPSITEM|" + json.dumps({"park": park, "ep": ep, "title": it.get("title") or it.get("name"), "lat": lat, "lon": lon, "tags": tags}))
+            time.sleep(1)
+    sys.exit(0)
+
 if "gain2" in sys.argv[1:]:
     # counts only: what a state layer adds beyond OSM ways, Forest Service and USGS trail lines, in sampled 0.1-degree tiles
     import math, random, re as _re
