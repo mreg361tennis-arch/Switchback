@@ -33,13 +33,33 @@ def pack(site, rid, base, out):
     print(rid, f"{len(raw) / 1e6:.1f} MB -> {len(packed) / 1e6:.2f} MB packed, {len(meta['names'])} names")
 
 
-def index(meta_dir, out):
+def region_names(site_url):
+    """Names from the older regions on Pages (Sedona), which the squares leave out: [name, kind, lon, lat, "", id, note].
+    The area id is empty because the app always holds those regions."""
+    import urllib.request
+    out = []
+    try:
+        idx = json.load(urllib.request.urlopen(site_url.rstrip("/") + "/data/regions.json", timeout=60))
+        for r in idx.get("regions", []):
+            b = json.load(urllib.request.urlopen(site_url.rstrip("/") + "/" + r["bundle"], timeout=120))
+            out += [[t["name"], "loop" if t.get("source") == "combo" else ("via" if t.get("source") == "via" else "trail"),
+                     t["start"][0], t["start"][1], "", t["id"], t.get("subtitle") or t.get("park_name") or t.get("city") or ""]
+                    for t in b.get("trails", [])]
+            print(f"region {r['id']}: {len(b.get('trails', []))} trail names added")
+    except Exception as e:
+        print("older regions' names not added:", e)
+    return out
+
+
+def index(meta_dir, out, site_url=""):
     os.makedirs(out, exist_ok=True)
     metas = [json.load(open(p)) for p in sorted(glob.glob(os.path.join(meta_dir, "*.meta.json")))]
     names = []
     for m in metas:
         for n in m.pop("names", []):
             names.append(n[:4] + [m["id"]] + n[4:])
+    if site_url:
+        names += region_names(site_url)
     json.dump({"schema": 1, "regions": metas}, open(os.path.join(out, "areas.json"), "w"), indent=1)
     c = zlib.compressobj(9, zlib.DEFLATED, -15)
     packed = c.compress(json.dumps(names, separators=(",", ":")).encode()) + c.flush()

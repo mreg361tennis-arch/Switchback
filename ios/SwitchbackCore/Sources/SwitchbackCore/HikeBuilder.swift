@@ -364,6 +364,8 @@ public enum HikeBuilder {
             var climbOK = climbs(t.gainM)
             // a loop can be walked either way: the page's climb may be the other direction's
             if !climbOK, c.turn == nil, !c.oneWay, climbs(t.lossM) { t = t.reversed(); climbOK = true }
+            // 1,000 ft or more off the page's climb is never offered as that hike, not even as a probable route
+            if G > 0, abs(t.gainM - G) * 3.28084 >= ClimbLimit.rejectFt { continue }
             let score = cov + 0.4 * share - 2 * le - (climbOK ? 0 : 0.35) + (place != nil ? 0.3 : 0)
             // the whole name on the route and the place it names reached: more room for distance (15%) and for
             // stretches the name doesn't give (half named); the card still says not verified and shows both distances

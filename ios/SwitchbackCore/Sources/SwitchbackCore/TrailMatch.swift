@@ -392,6 +392,8 @@ public enum TrailMatcher {
         case sure(Trail)
         /// one of our trails with AllTrails' name, but a different length: shown with that said plainly
         case lengthDiffers(Trail)
+        /// one of our trails with AllTrails' name and distance, but a climb 25% or 500 ft off: not verified
+        case climbDiffers(Trail)
         /// two or three about as likely: she picks, on a map
         case choose([Trail])
         /// nothing of ours with that name nearby
@@ -416,12 +418,15 @@ public enum TrailMatcher {
     public static let maxOff = 0.35
 
     public static func decide(_ page: AllTrailsPage, among trails: [Trail], hints: Hints? = nil) -> Decision {
-        let cs = rank(page, among: trails, hints: hints)
+        // 1,000 ft or more off AllTrails' climb is never that hike, in any answer
+        func climb(_ c: Candidate) -> ClimbLimit.Check { ClimbLimit.check(pageGainM: page.gainM, oursM: c.trail.gainM) }
+        func climbSure(_ c: Candidate) -> Bool { switch climb(c) { case .fits, .unknown: return true; default: return false } }
+        let cs = rank(page, among: trails, hints: hints).filter { if case .tooFar = climb($0) { return false }; return true }
         func lk(_ c: Candidate) -> Double { c.lengthError ?? 0 }
         // when the page names a park and some of our routes are in it, only those count
         func inPark(_ xs: [Candidate]) -> [Candidate] { xs.contains(where: \.inPark) ? xs.filter(\.inPark) : xs }
         let strong = inPark(distinct(cs.filter { $0.nameScore >= 0.85 }))
-        let fits = strong.filter { typeFits(page.routeType, $0.trail) && lk($0) <= 0.15 && ($0.gainError ?? 0) <= 0.6 }
+        let fits = strong.filter { typeFits(page.routeType, $0.trail) && lk($0) <= 0.15 && climbSure($0) }
         // a name that agrees only loosely counts only when nothing with the name itself fits
         let close = fits.contains { !$0.loose } ? fits.filter { !$0.loose } : fits
         let exact = close.filter(\.exact)
@@ -448,6 +453,10 @@ public enum TrailMatcher {
             if byCheck[0].checks >= 2 && cpv(byCheck[0]) - cpv(byCheck[1]) >= 1 { return .sure(byCheck[0].trail) }
             return .choose(close.sorted { lk($0) < lk($1) }.prefix(3).map(\.trail))
         }
+        // the name, kind and distance agree but the climb is 25% or 500 ft off (under 1,000): never sure, said plainly
+        let offClimb = strong.filter { typeFits(page.routeType, $0.trail) && lk($0) <= 0.15 && !climbSure($0) }
+        if offClimb.count == 1 { return .climbDiffers(offClimb[0].trail) }
+        if offClimb.count > 1 { return .choose(offClimb.prefix(3).map(\.trail)) }
         // never one of ours as "this hike, another length" when it's more than 35% off: that's another hike
         // (a short trail of the same name, or the whole trail a popular hike is part of); the page then gets
         // a route made to its distance instead. A name that agrees only loosely needs agreeing figures.
@@ -545,7 +554,10 @@ public enum ProbableRoute {
             es += es.dropLast().reversed()
         }
         let f = GPXFile(name: page.name, creator: "Switchback", points: pts, elevations: es, isRouteOnly: false)
-        return GPXImport.makeTrail(f, id: id)
+        guard let t = GPXImport.makeTrail(f, id: id) else { return nil }
+        // a route 1,000 ft or more off AllTrails' climb is never offered as that hike
+        if case .tooFar = ClimbLimit.check(pageGainM: page.gainM, oursM: t.gainM) { return nil }
+        return t
     }
 
     /// For a loop page naming several trails ("Seven Sacred Pools, Soldier Pass and Brins Mesa Loop"): our loop
@@ -575,6 +587,7 @@ public enum ProbableRoute {
     /// The page's climb against ours, with the builder's limits (70% less 10 m to 125% plus 10 m); no climb given fits.
     public static func climbFits(_ page: AllTrailsPage, _ t: Trail) -> Bool {
         guard let g = page.gainM, g > 0 else { return true }
+        if case .tooFar = ClimbLimit.check(pageGainM: g, oursM: t.gainM) { return false }
         return t.gainM >= 0.7 * g - 10 && t.gainM <= 1.25 * g + 10
     }
 
@@ -641,7 +654,13 @@ public extension ProbableRoute {
     static func compare(_ page: AllTrailsPage, _ t: Trail) -> String {
         let theirs = [page.miles.map { String(format: "%.1f mi", $0) }, page.gainFeet.map { "\(Int($0.rounded())) ft" }].compactMap { $0 }
         let ours = String(format: "%.1f mi", t.lengthM / 1609.344) + " · \(Int((t.gainM * 3.28084).rounded())) ft"
-        return (theirs.isEmpty ? "" : "AllTrails \(theirs.joined(separator: " · ")). ") + "Ours \(ours)."
+        var out = (theirs.isEmpty ? "" : "AllTrails \(theirs.joined(separator: " · ")). ") + "Ours \(ours)."
+        switch ClimbLimit.check(pageGainM: page.gainM, oursM: t.gainM) {
+        case .fits: break
+        case .unknown: out += " AllTrails' page gives no climb, so the climb isn't checked."
+        case .notVerified(let d), .tooFar(let d): out += " Climb not verified: \(d) ft apart."
+        }
+        return out
     }
 
     /// The card for a close match, a probable route, or a page with no route found: always says which.
@@ -809,9 +828,8 @@ public enum MatchCheck {
             || ([t.name] + (t.aka ?? [])).contains { words($0) == words(page.name) && !words($0).isEmpty }
         if !sameName { out.append("name") }
         if let L = page.lengthM { if abs(t.lengthM - L) / max(L, 1) > 0.10 { out.append("distance") } } else { out.append("distance unknown") }
-        // our climb reads low on steep hikes (Cathedral Rock via Baldwin: 826 against about 960 ft), so down to
-        // 70% of AllTrails' counts as agreeing
-        if let g = page.gainM { if t.gainM < 0.7 * g - 10 || t.gainM > 1.25 * g + 10 { out.append("climb") } } else { out.append("climb unknown") }
+        // "Matched" only within 25% and 500 ft of AllTrails' climb (100 ft allowed on a short, flat hike)
+        if page.gainM != nil { if ClimbLimit.check(pageGainM: page.gainM, oursM: t.gainM) != .fits { out.append("climb") } } else { out.append("climb unknown") }
         if !TrailMatcher.sameType(page.routeType, t) { out.append("route type") }
         return out
     }

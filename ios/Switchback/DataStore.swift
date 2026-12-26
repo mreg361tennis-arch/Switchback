@@ -468,7 +468,7 @@ final class DataStore: ObservableObject {
         let need = ws.allSatisfy { Search.joining.contains($0) } ? ws : ws.filter { !Search.joining.contains($0) }
         let hits = areaNames.filter { a in
             let n = a.name.lowercased()
-            return !loaded.contains(a.areaId) && need.allSatisfy { n.contains($0) }
+            return !a.areaId.isEmpty && !loaded.contains(a.areaId) && need.allSatisfy { n.contains($0) }   // empty: an older region the app always holds
         }
         return hits.sorted { a, b in
             let pa = a.name.lowercased().hasPrefix(k), pb = b.name.lowercased().hasPrefix(k)

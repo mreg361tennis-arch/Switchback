@@ -74,7 +74,7 @@ extension AllTrailsBrowser {
         if let p = place {
             var ids: [String] = []
             for h in hits.sorted(by: { Geo.distance(p, $0.coord) < Geo.distance(p, $1.coord) }) where Geo.distance(p, h.coord) <= 40_000 {
-                if !ids.contains(h.areaId) { ids.append(h.areaId) }
+                if !h.areaId.isEmpty, !ids.contains(h.areaId) { ids.append(h.areaId) }
                 if ids.count == 2 { break }
             }
             for a in ids { await store.openArea(a) }
@@ -105,6 +105,12 @@ extension AllTrailsBrowser {
             show(t.id, app: app)
         case .lengthDiffers(let t):
             store.setMatchNote("Our \(t.name) has AllTrails' name but not its distance, so AllTrails' route may start elsewhere or turn around sooner. "
+                               + ProbableRoute.compare(page, t), for: t.id)
+            store.setMatchPage(page, for: t.id)
+            if let u = URL(string: page.url) { AllTrailsMatch.pin(u, for: t) }
+            show(t.id, app: app)
+        case .climbDiffers(let t):
+            store.setMatchNote("Our \(t.name) has AllTrails' name and distance, but the climb doesn't agree, so it isn't verified as AllTrails' route. "
                                + ProbableRoute.compare(page, t), for: t.id)
             store.setMatchPage(page, for: t.id)
             if let u = URL(string: page.url) { AllTrailsMatch.pin(u, for: t) }

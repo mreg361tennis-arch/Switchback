@@ -148,5 +148,5 @@ jobs:
           mkdir -p /tmp/m && cd /tmp/m
           gh release download "$RELEASE" --pattern "*.meta.json" --clobber
           cd "$GITHUB_WORKSPACE/pipeline"
-          python -m switchback_data.area_publish index /tmp/m /tmp/out
+          python -m switchback_data.area_publish index /tmp/m /tmp/out "https://mreg361tennis-arch.github.io/Switchback"
           gh release upload "$RELEASE" /tmp/out/areas.json /tmp/out/names.json.deflate --clobber
