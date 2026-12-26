@@ -47,12 +47,16 @@ if "gain2" in sys.argv[1:]:
     USFS = "https://apps.fs.usda.gov/arcx/rest/services/EDW/EDW_TrailNFSPublish_01/MapServer/0"
     USGS = "https://carto.nationalmap.gov/arcgis/rest/services/transportation/MapServer/37"
     BAD = _re.compile(r"snowmobil|\bohv\b|\borv\b|\batv\b|motor|jeep|4x4|water trail|canoe|kayak|paddl|enduro|equestrian only|bike only|ski", _re.I)
-    STATES = [("AZ", 'Arizona State Parks trails', r"arizona state parks|azstateparks", "-114.9,31.3,-109,37"),
-              ("UT", 'Utah trails pathways UGRC', r"ugrc|utah trails|trails and pathways", "-114.1,37,-109,42"),
-              ("CT", 'Connecticut DEEP trails', r"deep|connecticut", "-73.75,40.95,-71.78,42.06")]
+    which = [a for a in sys.argv[1:] if a.startswith("st=")]
+    which = which[0][3:].split(",") if which else ["UT", "CT", "SD"]
+    STATES = [x for x in [
+              ("UT", "https://services1.arcgis.com/99lidPhWCzftIe9K/arcgis/rest/services/TrailsAndPathways/FeatureServer/0", None, "-114.1,37,-109,42"),
+              ("CT", 'Connecticut DEEP trails', r"deep|ctdeep|connecticut", "-73.75,40.95,-71.78,42.06"),
+              ("SD", "https://ert.gfp.sd.gov/arcgis/rest/services/SD_Public/RecreationalTrails/MapServer/0", None, "-104.1,42.4,-96.4,46"),
+              ("ND", "https://services3.arcgis.com/G9FKQ0xH9VagrUos/arcgis/rest/services/North_Dakota_Statewide_Trails/FeatureServer/0", None, "-104.1,45.9,-96.5,49")] if x[0] in which]
     random.seed(7)
     for st, q, must, bb in STATES:
-        u = find(q, must)
+        u = q if q.startswith("http") else find(q, must)
         print(f"STATE|{st}|layer={u}")
         if not u: continue
         meta = J(u + "?f=json") or {}
@@ -73,11 +77,11 @@ if "gain2" in sys.argv[1:]:
             for pth in paths:
                 for a, b in zip(pth, pth[1:]):
                     t = (math.floor(a[0] * 10), math.floor(a[1] * 10)); tiles.setdefault(t, []).append((name, a, b))
-        pick = random.sample(sorted(tiles), min(30, len(tiles)))
+        pick = random.sample(sorted(tiles), min(12, len(tiles)))
         T = N = 0; newnames = {}; newm = {}
         for t in pick:
             tb = f"{t[0]/10},{t[1]/10},{(t[0]+1)/10},{(t[1]+1)/10}"
-            ov = J("https://overpass-api.de/api/interpreter", data=urllib.parse.urlencode({"data": f'[out:json][timeout:90];way["highway"]({t[1]/10},{t[0]/10},{(t[1]+1)/10},{(t[0]+1)/10});out tags geom;'}).encode())
+            time.sleep(3); ov = J(random.choice(["https://overpass-api.de/api/interpreter", "https://overpass.private.coffee/api/interpreter"]), data=urllib.parse.urlencode({"data": f'[out:json][timeout:90];way["highway"]({t[1]/10},{t[0]/10},{(t[1]+1)/10},{(t[0]+1)/10});out tags geom;'}).encode())
             if ov is None: print(f"TILE|{st}|{tb}|overpass failed"); continue
             G = {}; names = set()
             def add(pts):
