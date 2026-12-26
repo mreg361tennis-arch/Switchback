@@ -13,6 +13,31 @@ def get(url, data=None, timeout=90):
     return body, time.time() - t
 
 
+if "mostarts" in sys.argv[1:]:
+    # Missouri DNR's own trailheads and trail routes near six test hikes (public, not the lines our routes use)
+    sys.stdout.reconfigure(line_buffering=True)
+    base = "https://gis.dnr.mo.gov/server/rest/services/sphs_trails/SPHS_trails_public/MapServer"
+    meta = json.loads(get(base + "?f=json", timeout=60)[0])
+    print("LAYERS|" + json.dumps([(l.get("id"), l.get("name")) for l in meta.get("layers", [])]))
+    spots = {"castlewood": "-90.58,38.53,-90.51,38.57", "taumsauk": "-90.76,37.55,-90.70,37.60", "alfoster": "-90.71,38.51,-90.60,38.56",
+             "rockwoods": "-90.70,38.54,-90.63,38.59"}
+    for name, bb in spots.items():
+        for lid in [l.get("id") for l in meta.get("layers", [])]:
+            q = {"where": "1=1", "geometry": bb, "geometryType": "esriGeometryEnvelope", "inSR": "4326", "spatialRel": "esriSpatialRelIntersects",
+                 "outFields": "*", "outSR": "4326", "returnGeometry": "true", "f": "json", "resultRecordCount": "60"}
+            try:
+                d = json.loads(get(base + f"/{lid}/query?" + urllib.parse.urlencode(q), timeout=60)[0])
+            except Exception as e:
+                print(f"MO|{name}|{lid}|FAILED {str(e)[:80]}"); continue
+            for f in d.get("features", [])[:60]:
+                a = f.get("attributes") or {}; g = f.get("geometry") or {}
+                pt = (g.get("x"), g.get("y")) if "x" in g else ((g.get("paths") or [[None]])[0][0] if g.get("paths") else None)
+                nm = a.get("TRAIL_NAME") or a.get("NAME") or a.get("POI_NAME") or a.get("TH_NAME") or a.get("FEATURE_NAME") or a.get("PARK_NAME")
+                print("MO|" + json.dumps({"area": name, "layer": lid, "name": nm, "park": a.get("PARK_NAME"), "type": a.get("POI_TYPE") or a.get("TYPE") or a.get("TRAIL_CLASS"),
+                                          "len_mi": round((a.get("shape.STLength()") or 0) / 1609.344, 2) if a.get("shape.STLength()") else None, "pt": pt,
+                                          "keys": [k for k in a if a[k] not in (None, "", " ")][:14]}))
+    sys.exit(0)
+
 if "npsapi" in sys.argv[1:]:
     # NPS developer API with the public DEMO_KEY (small limits): which named places it gives, with coordinates
     sys.stdout.reconfigure(line_buffering=True)
