@@ -54,7 +54,7 @@ if "gain2" in sys.argv[1:]:
               ("CT", 'Connecticut DEEP trails', r"deep|ctdeep|connecticut", "-73.75,40.95,-71.78,42.06"),
               ("SD", "https://ert.gfp.sd.gov/arcgis/rest/services/SD_Public/RecreationalTrails/MapServer/0", None, "-104.1,42.4,-96.4,46"),
               ("ND", "https://services3.arcgis.com/G9FKQ0xH9VagrUos/arcgis/rest/services/North_Dakota_Statewide_Trails/FeatureServer/0", None, "-104.1,45.9,-96.5,49")] if x[0] in which]
-    random.seed(7)
+    random.seed(int(next((a[5:] for a in sys.argv if a.startswith('seed=')), '7')))
     for st, q, must, bb in STATES:
         u = q if q.startswith("http") else find(q, must)
         print(f"STATE|{st}|layer={u}")
@@ -70,6 +70,8 @@ if "gain2" in sys.argv[1:]:
             if hk:
                 v = str(a.get(hk[0]["name"])).lower()
                 if v in ("n", "no", "0", "false"): continue
+            if str(a.get("MotorizedAllowed") or a.get("Motorized") or "").lower() in ("y", "yes", "1", "true"): continue
+            if _re.search(r"\broad\b|^tc\d|proposed|proposal", name, _re.I): continue
             keep.append((name, paths))
         print(f"FEATS|{st}|all={len(feats)}|hiking={len(keep)}|filter field={hk[0]['name'] if hk else None}")
         tiles = {}
@@ -77,7 +79,7 @@ if "gain2" in sys.argv[1:]:
             for pth in paths:
                 for a, b in zip(pth, pth[1:]):
                     t = (math.floor(a[0] * 10), math.floor(a[1] * 10)); tiles.setdefault(t, []).append((name, a, b))
-        pick = random.sample(sorted(tiles), min(12, len(tiles)))
+        pick = random.sample(sorted(tiles), min(int(next((a[6:] for a in sys.argv if a.startswith('tiles=')), '12')), len(tiles)))
         T = N = 0; newnames = {}; newm = {}
         for t in pick:
             tb = f"{t[0]/10},{t[1]/10},{(t[0]+1)/10},{(t[1]+1)/10}"
