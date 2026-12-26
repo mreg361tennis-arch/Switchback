@@ -26,3 +26,11 @@ def test_no_extra_layers_changes_nothing():
     ours = _t("Rim Trail", "osm", [(-111.0, 35.0), (-111.0, 35.01)])
     kept, folded = fold_covered_extras([ours], [])
     assert kept == [ours] and folded == []
+
+
+def test_lone_loop_keeps_its_edges_in_the_network():
+    from switchback_data import network
+    ring = [(-90.65, 38.55), (-90.64, 38.55), (-90.64, 38.56), (-90.65, 38.56), (-90.65, 38.55)]
+    net = network.build([{"name": "Loop", "start": ring[0], "coords": ring}])
+    assert len([e for e in net["edges"] if e[0] == 0]) == 2
+    assert 3900 < sum(e[5] for e in net["edges"]) < 4050

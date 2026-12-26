@@ -145,6 +145,12 @@ def build(trails: List[dict], connectors: Optional[List[List[Coord]]] = None) ->
     for i, li in enumerate(lines):
         cuts[i].append((0.0, li.xy[0]))
         cuts[i].append((li.length, li.xy[-1]))
+        if li.length > 4 * NODE_MERGE_M and math.dist(li.xy[0], li.xy[-1]) <= NODE_MERGE_M:
+            # a loop whose ends meet: a node half way round, so the loop keeps its edges when no other
+            # line touches it away from its start (otherwise both ends are one node and it drops out)
+            half = li.pcum[-1] / 2
+            mp = li.geom.interpolate(half)
+            cuts[i].append((float(np.interp(half, li.pcum, li.cum)), (mp.x, mp.y)))
         for j in tree.query(li.geom.buffer(END_SNAP_M)):
             j = int(j)
             if j <= i:
