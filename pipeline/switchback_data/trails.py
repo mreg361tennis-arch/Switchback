@@ -67,7 +67,7 @@ def _pieces(key: str, name: str, source: str, segs, meta) -> List[Candidate]:
 
 
 def collect_candidates(osm_named: Dict[str, List], osm_routes: Dict[str, List],
-                       nps: Sequence[dict], usfs: Sequence[dict]) -> List[Candidate]:
+                       nps: Sequence[dict], usfs: Sequence[dict], extra: Optional[Dict[str, Sequence[dict]]] = None) -> List[Candidate]:
     from .sources import lines_from_feature
 
     out: List[Candidate] = []
@@ -121,6 +121,16 @@ def collect_candidates(osm_named: Dict[str, List], osm_routes: Dict[str, List],
         groups[g] += lines_from_feature(f)
         names[g] = nm
         metas[g] = {"trail_no": p.get("trail_no"), "admin_org": p.get("admin_org")}
+    for src, feats in (extra or {}).items():
+        for f in feats:
+            nm = (f.get("properties") or {}).get("name")
+            k = name_key(nm) if nm else None
+            if not k:
+                continue
+            g = (src, k, "")
+            groups[g] += lines_from_feature(f)
+            names[g] = nm
+            metas[g] = {"org": (f.get("properties") or {}).get("org")}
     for g, segs in groups.items():
         src, k = g[0], g[1]
         if k:

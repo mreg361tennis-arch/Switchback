@@ -235,7 +235,17 @@ def main(argv=None):
         log(f"{' and '.join(gaps)} didn't answer; the live data has no trails only they give, so this goes ahead "
             "with fewer official-line checks")
 
-    cands = trails_mod.collect_candidates(od.named_ways, od.route_ways, nps, usfs)
+    # extra official layers for a test build only (EXTRA_SOURCES=usgs,azsp,npspoi); never set for the live release
+    extra_on = {x for x in os.environ.get("EXTRA_SOURCES", "").split(",") if x}
+    extra = {}
+    for key, fn in (("usgs", "usgs_trails"), ("azsp", "az_state_parks_trails")):
+        if key in extra_on:
+            try:
+                extra[key] = getattr(sources, fn)(grab)
+                log(f"extra {key}: {len(extra[key])} features")
+            except Exception as e:
+                log(f"extra {key} failed: {e}")
+    cands = trails_mod.collect_candidates(od.named_ways, od.route_ways, nps, usfs, extra)
     log(f"candidates: {len(cands)} ({Counter(c.source for c in cands)})")
     chosen = trails_mod.choose(cands)
     log(f"chosen: {len(chosen)} ({Counter(c.source for c in chosen)})")
@@ -562,6 +572,18 @@ def main(argv=None):
         extra_places += added
         log(f"GNIS names near trails: {len(added)} new of {len(gnis_near)} near ({len(gn)} in the area); kinds "
             f"{Counter(k for _, _, k in added).most_common()}")
+    if "npspoi" in extra_on and trails:
+        try:
+            pois = [x for x in sources.nps_pois(grab) if inside(x[0])]
+            lt = shapely.STRtree([shapely.LineString(t["coords"]) for t in trails if len(t.get("coords", [])) > 1])
+            near_poi = set(lt.query(shapely.points(np.array([x[0] for x in pois])), predicate="dwithin", distance=0.005)[0].tolist()) if pois else set()
+            known = {re.sub(r"[^a-z0-9]", "", n.lower()) for _, n, _ in list(od.landmarks) + extra_places if n}
+            add = [pois[i] for i in sorted(near_poi) if re.sub(r"[^a-z0-9]", "", pois[i][1].lower()) not in known]
+            extra_places += add
+            log(f"NPS points of interest: {len(add)} new of {len(near_poi)} near trails ({len(pois)} in the area); "
+                f"kinds {Counter(k for _, _, k in add).most_common()}")
+        except Exception as e:
+            log(f"NPS points of interest failed: {e}")
     for c, n, kind in list(od.landmarks) + [(c, n, "trailhead") for c, n in od.trailheads] + extra_places:
         if not n or not inside(c):
             continue

@@ -7,6 +7,7 @@ import subprocess
 import time
 from typing import Dict, List, Sequence, Tuple
 
+import re
 import requests
 
 from .geo import Coord
@@ -174,3 +175,75 @@ def usfs_trails_from_usgs(bbox) -> List[dict]:
                                    "trail_type": (p.get("trailtype") or "").upper(), "admin_org": "",
                                    "gis_miles": p.get("lengthmiles"), "via": "USGS National Map"}})
     return out
+
+
+# Extra official layers, used only when EXTRA_SOURCES names them (a test build to measure what they add).
+AZ_STATE_PARKS = ("https://services1.arcgis.com/KbxwQRRfWyEYLgp4/arcgis/rest/services/"
+                  "Arizona_State_Parks_and_Trails_Freedom_250/FeatureServer/62/query")
+NPS_POIS = ("https://mapservices.nps.gov/arcgis/rest/services/NationalDatasets/NPS_Public_POIs/FeatureServer/0/query",
+            "https://mapservices.nps.gov/arcgis/rest/services/NationalDatasets/NPS_Public_POIs_Geographic/FeatureServer/0/query")
+_NOT_HIKING = re.compile(r"snowmobil|\bohv\b|\borv\b|\batv\b|\butv\b|motor|jeep|4x4|water trail|canoe|kayak|paddl|"
+                         r"enduro|race|bike only|ski\b|road\b|\bproposed\b", re.I)
+
+
+def usgs_trails(bbox) -> List[dict]:
+    """USGS National Digital Trails (public domain) where walking is allowed, from originators other than the Park
+    Service and the Forest Service (their own services already give those)."""
+    feats = arcgis_query(USGS_TRAILS, bbox, "name,namealternate,trailnumber,hikerpedestrian,trailtype,sourceoriginator",
+                         where="hikerpedestrian IN ('Yes','Y') AND trailtype='Terra Trail'")
+    out = []
+    for f in feats:
+        p = f.get("properties") or {}
+        nm = (p.get("name") or "").strip()
+        org = (p.get("sourceoriginator") or "")
+        if not nm or _NOT_HIKING.search(nm) or org in ("National Park Service", "U.S. Forest Service"):
+            continue
+        out.append({"type": "Feature", "geometry": f.get("geometry"), "properties": {"name": nm, "org": org}})
+    return out
+
+
+def az_state_parks_trails(bbox) -> List[dict]:
+    feats = arcgis_query(AZ_STATE_PARKS, bbox, "TrailName,Foot,Motorized,PrimeUse,Manager")
+    out = []
+    for f in feats:
+        p = f.get("properties") or {}
+        nm = (p.get("TrailName") or "").strip()
+        if (not nm or _NOT_HIKING.search(nm) or str(p.get("Foot") or "").lower() in ("no", "n")
+                or str(p.get("Motorized") or "").lower() in ("yes", "y")):
+            continue
+        out.append({"type": "Feature", "geometry": f.get("geometry"), "properties": {"name": nm, "org": "Arizona State Parks"}})
+    return out
+
+
+_POI_KEEP = [(r"trailhead", "trailhead"), (r"overlook|viewpoint|vista|view", "viewpoint"), (r"peak|summit|mountain", "peak"),
+             (r"waterfall|falls", "waterfall"), (r"arch|bridge \(natural\)|natural bridge", "landmark"), (r"spring", "spring"),
+             (r"cave", "cave"), (r"junction|intersection", "junction"), (r"ruin|historic|cultural|petroglyph|archeolog", "landmark"),
+             (r"campground|campsite|backcountry", "campground"), (r"natural feature|point of interest|landmark|rock|canyon", "landmark")]
+_POI_DROP = re.compile(r"restroom|toilet|parking|picnic|ranger|information|visitor|food|lodg|gas|store|shuttle|entrance|"
+                       r"fee|water fill|drinking|trash|recycl|post office|bus|lot\b|amphitheat|telephone|atm", re.I)
+
+
+def nps_pois(bbox) -> List[Tuple[Coord, str, str]]:
+    """Named NPS points of interest people walk to, as (coord, name, kind); raises if no copy answers."""
+    last = None
+    for url in NPS_POIS:
+        try:
+            feats = arcgis_query(url, bbox, "*")
+        except Exception as e:
+            last = e
+            continue
+        out = []
+        for f in feats:
+            p = {k.lower(): v for k, v in (f.get("properties") or {}).items()}
+            g = f.get("geometry") or {}
+            if g.get("type") != "Point":
+                continue
+            nm = str(p.get("poiname") or p.get("name") or p.get("poi_name") or "").strip()
+            ty = " ".join(str(p.get(k) or "") for k in ("poitype", "type", "poi_type", "category", "maplabel"))
+            if not nm or _POI_DROP.search(ty + " " + nm):
+                continue
+            kind = next((k for pat, k in _POI_KEEP if re.search(pat, ty, re.I)), None)
+            if kind:
+                out.append((tuple(g["coordinates"][:2]), nm, kind))
+        return out
+    raise RuntimeError(f"NPS points of interest: no copy answered ({last})")
