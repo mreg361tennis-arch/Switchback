@@ -376,6 +376,16 @@ public enum HikeBuilder {
             let need = reached ? 0.5 : allUsed ? 0.4 : 0.7
             // and a fair part of the whole walk on trails the name gives, unless the name is only the place
             // starting elsewhere and joining a named trail with its own trailhead later is not the page's hike
+            // "A via B" doesn't start on A's own trail, walking to B and back (Cathedral Rock via Baldwin from Cathedral
+            // Rock's trailhead): that's another hike, not even a probable one. A via naming a trailhead is left to startOK.
+            if let r = page.name.range(of: #"\bvia\b"#, options: [.regularExpression, .caseInsensitive]) {
+                let core = { (s: Substring) in Set(TrailMatcher.tokens(String(s)).filter { !["trail", "trails", "the", "loop"].contains($0) && !$0.allSatisfy(\.isNumber) }) }
+                let aw = core(page.name[..<r.lowerBound]), vw = core(page.name[r.upperBound...])
+                let first = Set(TrailMatcher.tokens(c.edges.lazy.compactMap { b.trailInfo[net.edges[$0.k].line]?.name }.first ?? ""))
+                let viaIsStart = page.name[r.upperBound...].range(of: #"(?i)trail ?head|parking|\blot\b"#, options: .regularExpression) != nil
+                if !aw.isEmpty, !vw.isEmpty, !viaIsStart,
+                   aw.isSubset(of: first), !vw.isSubset(of: first) { continue }
+            }
             let fits = startOK(t.start, c.start) && cov >= 0.99 && share >= need && le <= (reached ? 0.15 : 0.07) && climbOK && (onlyPlace || st.namedM >= 0.3 * st.len)
                 && LandCheck.crossings(t.coords, nearLand).isEmpty
             let ks = Set(c.edges.map(\.k))
