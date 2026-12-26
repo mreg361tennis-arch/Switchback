@@ -87,4 +87,46 @@ final class LookupTests: XCTestCase {
         XCTAssertEqual(HikeLocator.webCheck(spot, web: [LonLat(-111.81, 34.82)]), .agreed)
         if case .elsewhere = HikeLocator.webCheck(spot, web: [LonLat(-110.9, 32.4)]) {} else { XCTFail("elsewhere") }
     }
+
+    // Places from the 0.7.4 check (Dec 26): our names alone put these in the wrong place.
+    let tucson = LonLat(-110.93, 32.25), sedona = LonLat(-111.77, 34.87), stLouis = LonLat(-90.6, 38.5)
+    func stateAt(_ p: LonLat) -> String? { p.lon < -109 ? "az" : "mo" }
+
+    func testStateCodes() {
+        XCTAssertEqual(USState.code("arizona"), "AZ")
+        XCTAssertEqual(USState.code("new-mexico"), "NM")
+        XCTAssertEqual(USState.code("South Carolina"), "SC")
+        XCTAssertEqual(USState.code("MO"), "MO")
+        XCTAssertNil(USState.code("costa-rica"))
+        XCTAssertNil(USState.code(nil))
+    }
+
+    func testOnlyPointsInThePagesStateCount() {
+        // Bell Mountain Loop is in Missouri; our only "Bell Mountain" near Tucson doesn't count
+        let bell = HikeLocator.inState([[tucson]], state: "missouri", stateAt: stateAt)
+        XCTAssertEqual(HikeLocator.spots(bell), .none)
+        XCTAssertEqual(HikeLocator.spots(HikeLocator.inState([[tucson, stLouis]], state: "missouri", stateAt: stateAt)), .one(stLouis))
+        // a hike from a state we don't cover ("Table Rock Trail", South Carolina) never lands on one of ours in Arizona
+        XCTAssertEqual(HikeLocator.spots(HikeLocator.inState([[sedona]], state: "south-carolina", stateAt: stateAt)), .none)
+        // a point whose state isn't known is dropped when the page names one
+        XCTAssertEqual(HikeLocator.inState([[sedona]], state: "arizona", stateAt: { _ in nil })[0], [])
+        // no state on the page: every point counts
+        XCTAssertEqual(HikeLocator.inState([[sedona]], state: nil, stateAt: stateAt)[0], [sedona])
+    }
+
+    func testOneSpotByNameAloneNeedsSomethingElse() {
+        // "Broken Arrow" (Sedona): our map's single spot 401 km off has no trail of that name and distance
+        let page = AllTrailsPage(name: "Broken Arrow Trail", miles: 3.0, gainFeet: 500, routeType: "Out & back", near: nil, region: "arizona", url: "x")
+        let wrongSpot = tucson
+        var here = trail("Broken Arrow Trail", gainFt: 500, oneWayM: 2400)
+        here.start = sedona
+        XCTAssertFalse(HikeLocator.trailFits(page, at: wrongSpot, trails: [here]))
+        XCTAssertTrue(HikeLocator.trailFits(page, at: sedona, trails: [here]))
+        // the name but twice the distance isn't that hike
+        var long = here; long.lengthM = 2 * 3.0 * 1609.344
+        XCTAssertFalse(HikeLocator.trailFits(page, at: sedona, trails: [long]))
+        // Apple or the web agreeing within 10 km is the other way to trust it
+        XCTAssertTrue(HikeLocator.agrees(sedona, [Geo.offset(sedona, east: 8_000, north: 0)]))
+        XCTAssertFalse(HikeLocator.agrees(sedona, [Geo.offset(sedona, east: 12_000, north: 0)]))
+    }
 }

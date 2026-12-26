@@ -105,3 +105,51 @@ extension HikeLocator {
         return .elsewhere(web)
     }
 }
+
+/// A U.S. state from an AllTrails address ("arizona", "new-mexico") as its two-letter code, so a hike is placed only
+/// in the state its page names.
+public enum USState {
+    public static let codes: [String: String] = [
+        "alabama": "AL", "alaska": "AK", "arizona": "AZ", "arkansas": "AR", "california": "CA", "colorado": "CO",
+        "connecticut": "CT", "delaware": "DE", "district of columbia": "DC", "florida": "FL", "georgia": "GA", "hawaii": "HI",
+        "idaho": "ID", "illinois": "IL", "indiana": "IN", "iowa": "IA", "kansas": "KS", "kentucky": "KY", "louisiana": "LA",
+        "maine": "ME", "maryland": "MD", "massachusetts": "MA", "michigan": "MI", "minnesota": "MN", "mississippi": "MS",
+        "missouri": "MO", "montana": "MT", "nebraska": "NE", "nevada": "NV", "new hampshire": "NH", "new jersey": "NJ",
+        "new mexico": "NM", "new york": "NY", "north carolina": "NC", "north dakota": "ND", "ohio": "OH", "oklahoma": "OK",
+        "oregon": "OR", "pennsylvania": "PA", "rhode island": "RI", "south carolina": "SC", "south dakota": "SD",
+        "tennessee": "TN", "texas": "TX", "utah": "UT", "vermont": "VT", "virginia": "VA", "washington": "WA",
+        "west virginia": "WV", "wisconsin": "WI", "wyoming": "WY"]
+
+    /// "new-mexico", "New Mexico" or "NM" -> "NM"; nil for anything else (a country, a park).
+    public static func code(_ s: String?) -> String? {
+        guard let s else { return nil }
+        let k = s.lowercased().replacingOccurrences(of: "-", with: " ").replacingOccurrences(of: "_", with: " ")
+            .trimmingCharacters(in: .whitespaces)
+        if let c = codes[k] { return c }
+        let up = k.uppercased()
+        return codes.values.contains(up) ? up : nil
+    }
+}
+
+extension HikeLocator {
+    /// Each part's points kept only where they're in the page's state; with no state on the page, all of them.
+    /// A point whose state isn't known is dropped when the page names one.
+    public static func inState(_ points: [[LonLat]], state want: String?, stateAt: (LonLat) -> String?) -> [[LonLat]] {
+        guard let want = USState.code(want) else { return points }
+        return points.map { $0.filter { USState.code(stateAt($0)) == want } }
+    }
+
+    /// Some point within `within` m of the spot.
+    public static func agrees(_ s: LonLat, _ pts: [LonLat], within: Double = 10_000) -> Bool {
+        pts.contains { Geo.distance($0, s) <= within }
+    }
+
+    /// One of our trails at the spot carries the page's name and a distance within 35% of it: enough on its own to
+    /// trust a spot our map gave.
+    public static func trailFits(_ page: AllTrailsPage, at s: LonLat, trails: [Trail], within: Double = 5_000) -> Bool {
+        trails.contains { t in
+            Geo.distance(t.start, s) <= within && TrailMatcher.nameScore(page.name, trail: t) >= 0.85
+                && (page.lengthM.map { abs(t.lengthM - $0) / max($0, 1) <= 0.35 } ?? true)
+        }
+    }
+}

@@ -8,6 +8,8 @@ public enum HikeLocator {
     public enum Result: Equatable, Sendable {
         case one(LonLat)
         case several([LonLat])
+        /// one spot, but only by name: nothing else agreed (a trail of that name and distance, Apple, the web)
+        case unconfirmed(LonLat)
         case none
     }
 
