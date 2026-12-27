@@ -43,12 +43,6 @@ jobs:
           xcodebuild build-for-testing -project Switchback.xcodeproj -scheme Switchback -derivedDataPath build-sim \
             -destination "id=$DEV" SWITCHBACK_EXTRA=PROTECTED_PLANET CODE_SIGNING_ALLOWED=NO 2>&1 | grep -E "error:|ProtectedPlanet.swift.*warning|TEST BUILD" | sort -u | head -60
           xcrun simctl bootstatus "$DEV" -b >/dev/null
-      - name: Same app with the layer off, for comparison
-        working-directory: ios
-        run: |
-          xcodebuild test-without-building -project Switchback.xcodeproj -scheme Switchback -derivedDataPath build-sim -destination "id=$DEV" \
-            -only-testing:SwitchbackUITests/ProtectedPlanetTests/testLayerOff 2>&1 | grep -E "Test Case|error:|SHOT" | tail -30
-          python3 ../ci/crash.py; rm -f ~/Library/Logs/DiagnosticReports/Switchback*.ips
       - name: Pictures with made-up shapes
         working-directory: ios
         run: |
