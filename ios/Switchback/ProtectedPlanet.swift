@@ -82,6 +82,9 @@ final class PPModel: ObservableObject {
     var visible: PPBox?
     /// Size and time of the last shapes read, for the timing test.
     var lastRead = ""
+    /// UI tests only: the credit as last shown and the drawing time (the map view hides its own labels from tests).
+    @Published var shownCredit = ""
+    @Published var timing = ""
 
     let service: any PPService = PPDemo.on ? PPDemo() : PPLive()
     private var store: PPStore?
@@ -283,7 +286,8 @@ final class PPOverlay {
     func rendered() {
         guard let d = drawn else { return }
         drawn = nil
-        credit.accessibilityValue = model.lastRead + String(format: ", on screen %.0f ms later", Date().timeIntervalSince(d) * 1000)
+        let note = model.lastRead + String(format: ", on screen %.0f ms later", Date().timeIntervalSince(d) * 1000)
+        if Config.isUITest { model.timing = note }
     }
 
     private func say(_ extra: String?, release: PPRelease?) {
@@ -291,6 +295,7 @@ final class PPOverlay {
         if let extra { t += "\n \(extra) " }
         credit.text = t
         credit.isHidden = false
+        if Config.isUITest { model.shownCredit = t }
     }
 
     private func refresh(wait: Double) {
@@ -361,6 +366,12 @@ struct PPSheet: ViewModifier {
     @ObservedObject private var model = PPModel.shared
     func body(content: Content) -> some View {
         content.sheet(isPresented: $model.showSheet) { PPRegionsView() }
+            .overlay(alignment: .topTrailing) {
+                if Config.isUITest, !model.shownCredit.isEmpty {
+                    Text(model.shownCredit + "\n" + model.timing).font(.system(size: 4)).opacity(0.02).allowsHitTesting(false)
+                        .accessibilityIdentifier("protectedCredit")
+                }
+            }
     }
 }
 

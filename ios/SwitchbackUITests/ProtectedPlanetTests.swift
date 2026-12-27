@@ -7,6 +7,13 @@ final class ProtectedPlanetTests: XCTestCase {
     func shot(_ app: XCUIApplication, _ name: String) {
         let a = XCTAttachment(screenshot: app.screenshot()); a.name = name; a.lifetime = .keepAlways; add(a)
     }
+    /// Explore opens on its full-screen list, with the map behind it.
+    private func openMap(_ app: XCUIApplication) {
+        let b = app.buttons["showMapButton"].firstMatch
+        XCTAssertTrue(b.waitForExistence(timeout: 60), "no Map button")
+        b.tap()
+        sleep(2)
+    }
     private func openSheet(_ app: XCUIApplication) throws {
         let layers = app.buttons["Map layers"].firstMatch
         XCTAssertTrue(layers.waitForExistence(timeout: 60))
@@ -27,6 +34,7 @@ final class ProtectedPlanetTests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-UITest"]
         app.launch()
+        openMap(app)
         XCTAssertTrue(app.buttons["Map layers"].firstMatch.waitForExistence(timeout: 60))
         sleep(25)
         XCTAssertEqual(app.state, .runningForeground, "the app stopped with the layer off")
@@ -37,6 +45,7 @@ final class ProtectedPlanetTests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-UITest", "-PPDemo", "-PPFresh", "-layerProtected", "YES"]
         app.launch()
+        openMap(app)
         XCTAssertTrue(says(app, "December 2026"), "no credit with the release on the map")
         sleep(3); shot(app, "pp-1-live")
         app.tabBars.buttons["Navigate"].tap(); sleep(5); shot(app, "pp-1b-navigate")
@@ -52,6 +61,7 @@ final class ProtectedPlanetTests: XCTestCase {
         // no signal at all: the saved region still draws
         app.launchArguments = ["-UITest", "-PPDemo", "-OfflineTest", "-layerProtected", "YES"]
         app.launch()
+        openMap(app)
         XCTAssertTrue(says(app, "Saved: Sedona"), "saved region not shown offline")
         sleep(3); shot(app, "pp-3-offline")
         app.terminate()
@@ -59,6 +69,7 @@ final class ProtectedPlanetTests: XCTestCase {
         // a month later: the old copy is marked, then replaced
         app.launchArguments = ["-UITest", "-PPDemo", "-layerProtected", "YES", "-ppDemoMonth", "January 2027"]
         app.launch()
+        openMap(app)
         try openSheet(app)
         let update = app.buttons["ppUpdate"]
         XCTAssertTrue(update.waitForExistence(timeout: 10), "newer release not offered")
@@ -72,7 +83,8 @@ final class ProtectedPlanetTests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-UITest", "-layerProtected", "YES"]
         app.launch()
-        func stat() -> String { app.staticTexts["protectedCredit"].firstMatch.value as? String ?? "" }
+        openMap(app)
+        func stat() -> String { app.staticTexts["protectedCredit"].firstMatch.label.components(separatedBy: "\n").last ?? "" }
         XCTAssertTrue(says(app, "UNEP-WCMC", 60))
         sleep(10)
         print("SHOT live view:", stat())
@@ -87,6 +99,7 @@ final class ProtectedPlanetTests: XCTestCase {
         app.terminate()
         app.launchArguments = ["-UITest", "-OfflineTest", "-layerProtected", "YES"]
         app.launch()
+        openMap(app)
         XCTAssertTrue(says(app, "Saved: Test"), "saved region not shown offline")
         sleep(4)
         print("SHOT saved view:", stat())

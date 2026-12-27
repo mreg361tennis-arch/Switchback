@@ -77,8 +77,8 @@ jobs:
                   src, name = a.get("exportedFileName"), a.get("suggestedHumanReadableName", "")
                   if src and os.path.exists(src): os.rename(src, (name.split("_")[0] + ".png") if name else src)
           PY
-          find . -type f ! -name '*.png' -delete || true
-          for f in *.png; do sips -Z 1300 "$f" >/dev/null; done; ls
+          find . -type f ! -name 'pp-*.png' -delete || true
+          for f in pp-*.png; do sips -Z 1300 "$f" >/dev/null || true; done; ls
           git init -q -b ci-shots-pp
           git -c user.name=ci -c user.email=ci@users.noreply.github.com add -A
           git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm "Made-up boundary pictures for ${GITHUB_SHA}" || exit 0
