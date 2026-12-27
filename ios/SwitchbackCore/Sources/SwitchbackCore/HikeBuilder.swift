@@ -397,7 +397,11 @@ public enum HikeBuilder {
                 || thNamed.contains { Geo.distance($0, net.nodes[st.node]) <= 300 } } + starts.filter { st in !(sameTH(web!.trailhead!, st.name)
                 || thNamed.contains { Geo.distance($0, net.nodes[st.node]) <= 300 }) }
             // walks from a real trailhead or car park only, not from where a trail's line happens to begin
-            for (s, sname, _) in firstStarts.filter({ !$0.name.hasSuffix(" start") }).prefix(12) {
+            // and only from within 500 m of where the hike was placed, or at the trailhead the web names: in the 0.7.5
+            // known-answer test, walks from car parks 1 km or more away were mostly another hike
+            let walkStarts = firstStarts.filter { st in !st.name.hasSuffix(" start") && (Geo.distance(net.nodes[st.node], here) <= 500
+                || (web?.trailhead.map { w in sameTH(w, st.name) || thNamed.contains { Geo.distance($0, net.nodes[st.node]) <= 300 } } ?? false)) }
+            for (s, sname, _) in walkStarts.prefix(12) {
                 if Date() > deadline { break }
                 for es in WalkSearch.run(input, start: s, length: L, oneWay: oneWay, maxRepeat: loop ? 0.1 : 0.2, deadline: deadline) {
                     var cur = s, r: [(k: Int, fwd: Bool)] = []
