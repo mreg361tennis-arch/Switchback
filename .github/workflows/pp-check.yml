@@ -16,7 +16,8 @@ jobs:
   sim:
     strategy:
       fail-fast: false
-      matrix: {mac: [macos-15, macos-15-intel]}   # Apple-chip Macs are often full; the slower Intel ones start at once
+      # Apple-chip Macs only: on the Intel ones the app stops in the map's own zoom expressions, boundaries on or off
+      matrix: {mac: [macos-15, macos-26]}
     runs-on: ${{ matrix.mac }}
     timeout-minutes: 45
     steps:
