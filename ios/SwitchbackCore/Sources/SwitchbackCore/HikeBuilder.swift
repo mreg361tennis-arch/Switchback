@@ -391,7 +391,11 @@ public enum HikeBuilder {
             let input = WalkSearch.Input(adj: b.adj, length: net.edges.map(\.length), edgeMask: em, edgeNamed: en, nodeMask: nm,
                                          blocked: blocked, ends: walkEnds)
             let deadline = t0.addingTimeInterval(timeLimit + 2)
-            for (s, sname, _) in starts.prefix(12) {
+            // the trailhead the web names is searched first
+            let firstStarts = web?.trailhead == nil ? starts : starts.filter { st in sameTH(web!.trailhead!, st.name)
+                || thNamed.contains { Geo.distance($0, net.nodes[st.node]) <= 300 } } + starts.filter { st in !(sameTH(web!.trailhead!, st.name)
+                || thNamed.contains { Geo.distance($0, net.nodes[st.node]) <= 300 }) }
+            for (s, sname, _) in firstStarts.prefix(12) {
                 if Date() > deadline { break }
                 for es in WalkSearch.run(input, start: s, length: L, oneWay: oneWay, maxRepeat: loop ? 0.3 : 0.2, deadline: deadline) {
                     var cur = s, r: [(k: Int, fwd: Bool)] = []
