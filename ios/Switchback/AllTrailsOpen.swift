@@ -205,6 +205,8 @@ extension AllTrailsBrowser {
                 guard let pl = plain, pl !== b else { return cut }
                 return HikeBuilder.merge(cut, HikeBuilder.build(page, at: p, places: ps, builder: pl, land: land, id: id))
             }.value
+            // a loop page: only routes that end where they start
+            let built = built.filter { !ProbableRoute.loopBroken(page, $0.trail) }
             let fits = built.filter(\.fits)
             if fits.count == 1 { card = fits[0].trail }
             if fits.count > 1 {
@@ -239,10 +241,16 @@ extension AllTrailsBrowser {
             case .none: break
             }
         }
+        // a loop page never gets a line that doesn't come back to its start, whichever way it was made
+        var noLoop = false
+        if let c = card, ProbableRoute.loopBroken(page, c) { card = nil; noLoop = true }
         // 3. no route found: AllTrails' figures, and Add route
         if card == nil, let p = place {
             var t = ProbableRoute.noRouteCard(page, at: p, id: id)
-            if liveDown {
+            if noLoop {
+                t.matchNote = "AllTrails lists this hike as a loop, and no loop through its trails was found on our map, so this card "
+                    + "has no route. The distance and climb are AllTrails' figures. Add a GPX file to put the route on this card."
+            } else if liveDown {
                 t.matchNote = "OpenStreetMap's live lookup isn't available right now, so this card has no route yet. "
                     + "Open the page again later, or use Add route."
             }

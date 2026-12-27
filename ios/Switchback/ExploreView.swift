@@ -523,7 +523,7 @@ struct ExploreView: View {
         .onChange(of: scenePhase) { _, p in if p != .active { preloader.stop() } }
         .onDisappear {
             preloader.stop()
-            TrailExtras.prune(keep: store.savedIds)
+            TrailExtras.prune(keep: store.keptIds)
         }
     }
 

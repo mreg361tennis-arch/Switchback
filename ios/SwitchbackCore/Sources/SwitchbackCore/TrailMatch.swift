@@ -541,22 +541,45 @@ public enum ProbableRoute {
         return (pts, es)
     }
 
+    /// A line whose two ends meet (within 60 m, or 2% of its length).
+    public static func closes(_ line: [LonLat]) -> Bool {
+        guard line.count >= 2 else { return false }
+        return Geo.distance(line[0], line[line.count - 1]) <= max(60, 0.02 * Geo.length(line))
+    }
+
+    /// A page AllTrails calls a loop: its route must end where it starts ("If it identifies as a loop, then the start
+    /// should be same place as end"). Every path that makes a card checks this; no loop = no route on the card.
+    public static func loopBroken(_ page: AllTrailsPage, _ t: Trail) -> Bool {
+        page.routeType == "Loop" && t.coords.count >= 2 && !closes(t.coords)
+    }
+
+    /// Note added to a card whose line was turned around at AllTrails' half distance: its distance agrees by design.
+    public static let turnedNote = " The route turns around at half AllTrails' distance, so the distance agrees by design; the climb is the real check."
+
     public static func walk(_ line: [LonLat], _ eles: [Double?], page: AllTrailsPage, id: String) -> Trail? {
         guard line.count >= 2, eles.count == line.count else { return nil }
         let (line, eles) = densify(line, eles)
         let length = Geo.length(line)
-        let closes = Geo.distance(line[0], line[line.count - 1]) <= max(60, 0.02 * length)
+        let isLoop = closes(line)
         var pts = line, es = eles
-        if !(closes && page.routeType != "Out & back") {
+        var turned = false
+        if page.routeType == "Loop" {
+            // a loop page never gets a doubled or cut line
+            guard isLoop else { return nil }
+        } else if page.routeType == "Point to point" {
+            if !isLoop, let w = page.lengthM, w < length { (pts, es) = cut(line, eles, oneWayM: w) }
+        } else if !(isLoop && page.routeType != "Out & back") {
             let target = page.lengthM.map { $0 / 2 } ?? length
             (pts, es) = cut(line, eles, oneWayM: min(target, length))
             pts += pts.dropLast().reversed()
             es += es.dropLast().reversed()
+            turned = page.lengthM != nil && target < length
         }
         let f = GPXFile(name: page.name, creator: "Switchback", points: pts, elevations: es, isRouteOnly: false)
-        guard let t = GPXImport.makeTrail(f, id: id) else { return nil }
+        guard var t = GPXImport.makeTrail(f, id: id) else { return nil }
         // a route 1,000 ft or more off AllTrails' climb is never offered as that hike
         if case .tooFar = ClimbLimit.check(pageGainM: page.gainM, oursM: t.gainM) { return nil }
+        if turned { t.matchNote = turnedNote }
         return t
     }
 
@@ -669,7 +692,8 @@ public extension ProbableRoute {
         t.source = "alltrails"
         t.subtitle = "Probable route"
         let how = src.map { "built from our \($0.name) at AllTrails' distance" } ?? (live ? "built from OpenStreetMap trails with this name" : "")
-        t.matchNote = "Probable route, not verified: \(how). Not AllTrails' own line. " + compare(page, t)
+        let turned = t.matchNote == turnedNote
+        t.matchNote = "Probable route, not verified: \(how). Not AllTrails' own line. " + compare(page, t) + (turned ? turnedNote : "")
     }
 
     /// A card with AllTrails' figures and no route yet, at the town the page names. Add route fills it.

@@ -797,7 +797,7 @@ extension DataStore {
     enum ImportResult { case opened(Trail, isNew: Bool), routeOnly(Int), unreadable }
 
     /// Opens a .gpx file as a full trail: its own line, climb, chart, turns where it follows trails we know.
-    /// The same file opened again opens the same trail. Every import is saved (Saved > Imported).
+    /// The same file opened again opens the same trail. Every import is kept in Saved > Imported; the heart is hers to set.
     func importGPX(_ data: Data) async -> ImportResult {
         guard let f = GPXFile.parse(data) else { return .unreadable }
         // a few route points rather than the walked line: drawing straight lines between them would mislead
@@ -810,7 +810,6 @@ extension DataStore {
         if t.parkName == nil { t.subtitle = f.fromAllTrails ? "Imported from AllTrails" : "Imported" }
         imports.insert(t, at: 0)
         saveImports()
-        savedIds.insert(t.id)
         return .opened(t, isNew: true)
     }
 
@@ -844,12 +843,15 @@ extension DataStore {
 
 extension DataStore {
     /// Adds or replaces a card made from an AllTrails page. Kept with the imports (Saved > Imported from AllTrails).
+    /// The heart stays as she left it: only her tap saves a card.
     func putCard(_ t: Trail) {
         imports.removeAll { $0.id == t.id }
         imports.insert(t, at: 0)
-        savedIds.insert(t.id)
         saveImports()
     }
+
+    /// Cards whose photos and extras are kept: her hearts and every imported card.
+    var keptIds: Set<String> { savedIds.union(imports.map(\.id)) }
 
     /// A GPX file's route on a card that came from an AllTrails page. Returns a message when the file can't be used.
     func attachRoute(_ data: Data, to card: Trail) async -> String? {
