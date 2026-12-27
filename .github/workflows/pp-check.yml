@@ -1,0 +1,97 @@
+# Compiles the app with Protected Planet boundaries for the simulator and runs their two tests. No IPA and no
+# app is uploaded. Pictures come only from the made-up shapes; the live test prints times and sizes, and its
+# result bundle is thrown away with the runner.
+name: Protected Planet app check
+on:
+  workflow_dispatch:
+  push:
+    branches: [protected-planet]
+    paths: ["ios/Switchback/**", "ios/SwitchbackUITests/ProtectedPlanetTests.swift", ".github/workflows/pp-check.yml", "ios/project.yml", "ci/check_ipa.sh"]
+permissions:
+  contents: write
+concurrency:
+  group: pp-check
+  cancel-in-progress: true
+jobs:
+  sim:
+    strategy:
+      fail-fast: false
+      # Apple-chip Macs only: on the Intel ones the app stops in the map's own zoom expressions, boundaries on or off
+      matrix: {mac: [macos-15, macos-26]}
+    runs-on: ${{ matrix.mac }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Project
+        working-directory: ios
+        run: |
+          X=$(ls -d /Applications/Xcode_*.app | grep -v -i beta | sort -V | tail -1)
+          sudo xcode-select -s "$X"; xcodebuild -version
+          # Homebrew takes 8 minutes on the Intel Macs; XcodeGen's own release file takes seconds
+          curl -sfL https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip -o "$RUNNER_TEMP/x.zip" && unzip -q "$RUNNER_TEMP/x.zip" -d "$RUNNER_TEMP"
+          "$RUNNER_TEMP/xcodegen/bin/xcodegen" generate
+      - name: Build with the boundaries
+        id: build
+        working-directory: ios
+        run: |
+          RT=$(xcrun simctl list runtimes -j | python3 -c "import json,sys;r=[x for x in json.load(sys.stdin)['runtimes'] if x['platform']=='iOS' and x['isAvailable']];print(r[-1]['identifier'])")
+          T=$(xcrun simctl list devicetypes -j | python3 -c "import json,sys;print(next(d['identifier'] for d in json.load(sys.stdin)['devicetypes'] if d['name']=='iPhone 16'))")
+          DEV=$(xcrun simctl create "CI iPhone 16" "$T" "$RT"); echo "DEV=$DEV" >> $GITHUB_ENV
+          for k in 1 2 3; do xcodebuild -resolvePackageDependencies -project Switchback.xcodeproj -scheme Switchback -derivedDataPath build-sim >/dev/null 2>&1 && break; sleep 10; done
+          xcrun simctl boot "$DEV"
+          set -o pipefail
+          xcodebuild build-for-testing -project Switchback.xcodeproj -scheme Switchback -derivedDataPath build-sim \
+            -destination "id=$DEV" SWITCHBACK_EXTRA=PROTECTED_PLANET CODE_SIGNING_ALLOWED=NO 2>&1 | grep -E "error:|ProtectedPlanet.swift.*warning|TEST BUILD" | sort -u | head -60
+          xcrun simctl bootstatus "$DEV" -b >/dev/null
+      - name: Pictures with made-up shapes
+        working-directory: ios
+        run: |
+          set -o pipefail
+          xcodebuild test-without-building -project Switchback.xcodeproj -scheme Switchback -derivedDataPath build-sim -destination "id=$DEV" \
+            -resultBundlePath "$RUNNER_TEMP/demo.xcresult" -only-testing:SwitchbackUITests/ProtectedPlanetTests/testDemoPictures 2>&1 | grep -E "Test Case|error:|SHOT" | tail -30
+      - name: Why it stopped, if it did
+        if: ${{ !cancelled() }}
+        run: sleep 5; python3 ci/crash.py
+      - name: Publish the made-up pictures (branch ci-shots-pp)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          mkdir -p shots && cd shots
+          xcrun xcresulttool export attachments --path "$RUNNER_TEMP/demo.xcresult" --output-path . 2>&1 | tail -2 || true
+          python3 - <<'PY' || true
+          import json, os
+          for m in json.load(open("manifest.json")):
+              for a in m.get("attachments", []):
+                  src, name = a.get("exportedFileName"), a.get("suggestedHumanReadableName", "")
+                  if src and os.path.exists(src): os.rename(src, (name.split("_")[0] + ".png") if name else src)
+          PY
+          find . -type f ! -name 'pp-*.png' -delete || true
+          for f in pp-*.png; do sips -Z 1300 "$f" >/dev/null || true; done; ls
+          git init -q -b ci-shots-pp
+          git -c user.name=ci -c user.email=ci@users.noreply.github.com add -A
+          git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm "Made-up boundary pictures for ${GITHUB_SHA}" || exit 0
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" ci-shots-pp
+
+  # The app as Codemagic builds it, with the boundaries and without, and that the IPA check tells them apart.
+  # Nothing is uploaded.
+  release:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build both ways and check
+        run: |
+          X=$(ls -d /Applications/Xcode_*.app | grep -v -i beta | sort -V | tail -1); sudo xcode-select -s "$X"
+          curl -sfL https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip -o "$RUNNER_TEMP/x.zip" && unzip -q "$RUNNER_TEMP/x.zip" -d "$RUNNER_TEMP"
+          cd ios && "$RUNNER_TEMP/xcodegen/bin/xcodegen" generate >/dev/null
+          for F in "" PROTECTED_PLANET; do
+            N="app-${F:-plain}"
+            xcodebuild -project Switchback.xcodeproj -scheme Switchback -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
+              -derivedDataPath build SWITCHBACK_EXTRA="$F" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build > log.txt 2>&1 \
+              || { grep -E "error:" log.txt | sort -u | head -20; exit 1; }
+            rm -rf Payload && mkdir Payload && cp -R build/Build/Products/Release-iphoneos/Switchback.app Payload/ && zip -qry "../$N.ipa" Payload
+          done
+          cd ..
+          echo "RESULT plain app, public build:";       bash ci/check_ipa.sh app-plain.ipa | tail -1
+          echo "RESULT boundaries, her build:";         SWITCHBACK_EXTRA=PROTECTED_PLANET bash ci/check_ipa.sh app-PROTECTED_PLANET.ipa | tail -1
+          if bash ci/check_ipa.sh app-PROTECTED_PLANET.ipa > out.txt; then echo "RESULT boundaries in a public build: NOT STOPPED"; exit 1; fi
+          echo "RESULT boundaries, public build:"; grep FAIL out.txt | head -2

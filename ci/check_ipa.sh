@@ -21,6 +21,11 @@ for ipa in "$@"; do
   exe=$(plutil -extract CFBundleExecutable raw -o - "$plist" 2>/dev/null || true)
   if [ -n "$exe" ] && [ -s "$app/$exe" ]; then echo "  program                      $(file -b "$app/$exe" | cut -c1-60)"
   else echo "  program                      MISSING"; fail=1; fi
+  # Protected Planet boundaries belong only in Sharon's own Codemagic build, never in a public file
+  if [ -n "$exe" ] && grep -q -a "data-gis.unep-wcmc.org" "$app/$exe"; then
+    echo "  Protected Planet             in this build"
+    [ "${SWITCHBACK_EXTRA:-}" = PROTECTED_PLANET ] || { echo "FAIL: Protected Planet boundaries are in a build that may become public"; fail=1; }
+  elif [ "${SWITCHBACK_EXTRA:-}" = PROTECTED_PLANET ]; then echo "FAIL: Protected Planet boundaries were asked for but are not in this build"; fail=1; fi
   icon=$(plutil -extract CFBundleIcons.CFBundlePrimaryIcon.CFBundleIconName raw -o - "$plist" 2>/dev/null || true)
   printf '  %-28s %s\n' "icon name" "${icon:-MISSING}"
   [ -n "$icon" ] && [ -f "$app/Assets.car" ] || { echo "  icon files                   MISSING"; fail=1; }

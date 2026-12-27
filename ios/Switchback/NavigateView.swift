@@ -78,6 +78,9 @@ struct NavigateView: View {
                             Toggle("Terrain shading", isOn: $hillshade)
                             Toggle("Contour lines", isOn: $contours)
                             Toggle("Satellite", isOn: $satellite)
+                            #if PROTECTED_PLANET
+                            PPMenuItems()
+                            #endif
                         } label: { icon("square.3.layers.3d") }
                         .accessibilityLabel("Map layers")
                         Divider().frame(width: 30)
@@ -216,6 +219,9 @@ struct NavigateView: View {
                             Toggle("Terrain shading", isOn: $hillshade)
                             Toggle("Contour lines", isOn: $contours)
                             Toggle("Satellite", isOn: $satellite)
+                            #if PROTECTED_PLANET
+                            PPMenuItems()
+                            #endif
                             Toggle("Spoken turns and alerts", isOn: $hike.voiceEnabled)
                         } label: { roundIcon("square.3.layers.3d") }
                         .accessibilityLabel("Map layers and voice")

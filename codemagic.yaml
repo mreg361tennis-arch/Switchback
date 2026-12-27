@@ -13,6 +13,9 @@ definitions:
     xcode: 26.6          # same Xcode as GitHub's build (26.6); "latest" was 27.2
     vars:
       SITE_URL: https://mreg361tennis-arch.github.io/Switchback
+      # Protected Planet boundaries: only in this workflow, whose files stay in Codemagic. Their terms bar
+      # redistribution, so never set this in the release workflow or in GitHub's (ci/check_ipa.sh stops it).
+      SWITCHBACK_EXTRA: PROTECTED_PLANET
   scripts:
     - &ship_data
       name: Ship current trail data inside the app
@@ -48,6 +51,7 @@ definitions:
         LOG="$CM_BUILD_DIR/logs/xcodebuild.log"
         if ! xcodebuild -project Switchback.xcodeproj -scheme Switchback -configuration Release \
             -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
+            SWITCHBACK_EXTRA="${SWITCHBACK_EXTRA:-}" \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build > "$LOG" 2>&1; then
           tail -15 "$LOG"
           echo

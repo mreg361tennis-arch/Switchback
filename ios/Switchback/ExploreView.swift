@@ -285,6 +285,9 @@ struct ExploreView: View {
                         Toggle("Terrain shading", isOn: $hillshade)
                         Toggle("Contour lines", isOn: $contours)
                         Toggle("Satellite", isOn: $satellite)
+                        #if PROTECTED_PLANET
+                        PPMenuItems()
+                        #endif
                     } label: { circleIcon("square.3.layers.3d") }
                     .accessibilityLabel("Map layers")
                     Divider().frame(width: 30)

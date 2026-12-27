@@ -1,0 +1,16 @@
+# Counts, sizes and times from UNEP-WCMC's official boundary service. Prints no protected-area data, keeps no file.
+name: Protected Planet service check
+on:
+  workflow_dispatch:
+  push:
+    branches: [protected-planet]
+    paths: ["ci/pp_probe.py"]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 ci/pp_probe.py
