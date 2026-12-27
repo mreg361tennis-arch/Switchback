@@ -23,6 +23,15 @@ final class ProtectedPlanetTests: XCTestCase {
         app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", t)).firstMatch.waitForExistence(timeout: wait)
     }
 
+    func testLayerOff() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-UITest"]
+        app.launch()
+        XCTAssertTrue(app.buttons["Map layers"].firstMatch.waitForExistence(timeout: 60))
+        sleep(25)
+        XCTAssertEqual(app.state, .runningForeground, "the app stopped with the layer off")
+    }
+
     func testDemoPictures() throws {
         continueAfterFailure = true
         let app = XCUIApplication()

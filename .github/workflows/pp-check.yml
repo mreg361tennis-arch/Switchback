@@ -14,7 +14,10 @@ concurrency:
   cancel-in-progress: true
 jobs:
   sim:
-    runs-on: macos-15-intel   # the Apple-chip Macs had no room for 15 minutes twice, Dec 27 2026
+    strategy:
+      fail-fast: false
+      matrix: {mac: [macos-15, macos-15-intel]}   # Apple-chip Macs are often full; the slower Intel ones start at once
+    runs-on: ${{ matrix.mac }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -38,6 +41,12 @@ jobs:
           xcodebuild build-for-testing -project Switchback.xcodeproj -scheme Switchback -derivedDataPath build-sim \
             -destination "id=$DEV" SWITCHBACK_EXTRA=PROTECTED_PLANET CODE_SIGNING_ALLOWED=NO 2>&1 | grep -E "error:|ProtectedPlanet.swift.*warning|TEST BUILD" | sort -u | head -60
           xcrun simctl bootstatus "$DEV" -b >/dev/null
+      - name: Same app with the layer off, for comparison
+        working-directory: ios
+        run: |
+          xcodebuild test-without-building -project Switchback.xcodeproj -scheme Switchback -derivedDataPath build-sim -destination "id=$DEV" \
+            -only-testing:SwitchbackUITests/ProtectedPlanetTests/testLayerOff 2>&1 | grep -E "Test Case|error:|SHOT" | tail -30
+          python3 ../ci/crash.py; rm -f ~/Library/Logs/DiagnosticReports/Switchback*.ips
       - name: Pictures with made-up shapes
         working-directory: ios
         run: |
@@ -51,6 +60,9 @@ jobs:
           set -o pipefail
           xcodebuild test-without-building -project Switchback.xcodeproj -scheme Switchback -derivedDataPath build-sim -destination "id=$DEV" \
             -resultBundlePath "$RUNNER_TEMP/live.xcresult" -only-testing:SwitchbackUITests/ProtectedPlanetTests/testLiveTimes 2>&1 | grep -E "Test Case|error:|SHOT" | tail -30
+      - name: Why it stopped, if it did
+        if: ${{ !cancelled() }}
+        run: sleep 5; python3 ci/crash.py
       - name: Publish the made-up pictures (branch ci-shots-pp)
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
