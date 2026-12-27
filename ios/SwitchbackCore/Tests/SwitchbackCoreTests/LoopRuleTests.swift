@@ -26,7 +26,7 @@ final class LoopRuleTests: XCTestCase {
     func testOutAndBackTurnedAroundSaysDistanceIsByDesign() {
         let t = ProbableRoute.walk(open, open.map { _ in 500.0 }, page: page("Out & back", miles: 1.0), id: "t")
         XCTAssertEqual(t?.matchNote, ProbableRoute.turnedNote)
-        XCTAssertTrue(ProbableRoute.closes(t!.coords))
+        XCTAssertEqual(t?.routeType, .outAndBack)
     }
 
     func testPointToPointIsNotDoubled() {

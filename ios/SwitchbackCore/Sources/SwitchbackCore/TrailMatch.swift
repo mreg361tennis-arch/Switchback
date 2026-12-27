@@ -550,7 +550,7 @@ public enum ProbableRoute {
     /// A page AllTrails calls a loop: its route must end where it starts ("If it identifies as a loop, then the start
     /// should be same place as end"). Every path that makes a card checks this; no loop = no route on the card.
     public static func loopBroken(_ page: AllTrailsPage, _ t: Trail) -> Bool {
-        page.routeType == "Loop" && t.coords.count >= 2 && !closes(t.coords)
+        page.routeType == "Loop" && t.coords.count >= 2 && (t.routeType == .outAndBack || !closes(t.coords))
     }
 
     /// Note added to a card whose line was turned around at AllTrails' half distance: its distance agrees by design.
