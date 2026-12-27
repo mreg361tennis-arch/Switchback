@@ -432,7 +432,13 @@ public enum HikeBuilder {
         cands = cands.filter { c in
             seenWalks.insert(c.start + "|" + c.edges.map(\.k).sorted().map(String.init).joined(separator: ",") + (c.turn.map { "|\($0)" } ?? "")).inserted
         }
-        for c in Array(cands.filter { !$0.walk }.prefix(40)) + Array(cands.filter(\.walk).prefix(40)) {
+        // each start's best walks get a place (6 each), so walks from the lot aren't crowded out by another start's
+        var perStart: [String: Int] = [:]
+        let walkCands = cands.filter(\.walk).filter { c in
+            perStart[c.start, default: 0] += 1
+            return perStart[c.start]! <= 6
+        }
+        for c in Array(cands.filter { !$0.walk }.prefix(40)) + walkCands {
             let st = stats(c.edges)
             var words = st.words
             var place: Place?, placeWords = Set<String>()
@@ -532,7 +538,10 @@ public enum HikeBuilder {
         // 0.7.5 known-answer test (56 loops): the walk search is a fallback. Used only when no other walk fits,
         // from real trailheads, with at most 10% walked twice: 14 right and 7 another hike, against 14 and 15 when mixed in
         // (an old-search fit only from where a trail's line begins doesn't count: a walk from a real trailhead stays)
-        if out.indices.contains(where: { !outWalk[$0] && out[$0].0.fits && !outStart[$0].hasSuffix(" start") }) {
+        // ...unless the walk search found a clearly better fit than the other search did
+        let oldBest = out.indices.filter { !outWalk[$0] && out[$0].0.fits && !outStart[$0].hasSuffix(" start") }.map { out[$0].0.score }.max()
+        let walkBest = out.indices.filter { outWalk[$0] && out[$0].0.fits }.map { out[$0].0.score }.max()
+        if let o = oldBest, o >= (walkBest ?? -.infinity) {
             for i in out.indices where outWalk[i] { out[i].0.fits = false }
         }
         var res: [Built] = out.map { $0.0 }
