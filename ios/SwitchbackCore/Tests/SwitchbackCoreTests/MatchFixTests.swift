@@ -190,4 +190,21 @@ final class MatchFixTests: XCTestCase {
         p.name = "Brins Mesa, Soldier Pass and Cibola Pass Loop"
         XCTAssertTrue(MatchCheck.verified(p, loop, others: [loop, jordan]))
     }
+
+    /// "Shut-Ins Trail" (Johnson's Shut-Ins) against our Mudlick Hike Only to Shut-Ins Loop in another park (Dec 27 2026):
+    /// a loop that adds a trail the hike doesn't name, or ours far from where the hike was placed while another of
+    /// our trails with its name is nearer, is never "Matched".
+    func testMatchedNeedsTheSamePlace() {
+        let combo = trail("Mudlick Hike Only to Shut-Ins Loop", oneWayM: 2000, kind: "combo", type: .loop,
+                          combo: ["Mudlick Hike Only Trail", "Shut-Ins Trail"], north: 40_000)
+        let miles = Geo.length(combo.coords) / 1609.344
+        let p = AllTrailsPage(name: "Shut-Ins Trail", miles: miles, gainFeet: 0, routeType: "Loop", near: nil, region: nil, url: "x")
+        XCTAssertTrue(MatchCheck.differences(p, combo).contains("route (it adds Mudlick Hike Only Trail)"))
+        var far = trail("Shut-Ins Trail", oneWayM: 2000, north: 40_000)
+        far.id = "far-shut-ins"
+        let near = trail("Shut-Ins Trail", oneWayM: 2000)
+        let here = near.start
+        XCTAssertTrue(MatchCheck.differences(p, far, others: [far, near], near: here).contains("place (our Shut-Ins Trail is nearer)"))
+        XCTAssertFalse(MatchCheck.differences(p, near, others: [far, near], near: here).contains { $0.hasPrefix("place") })
+    }
 }

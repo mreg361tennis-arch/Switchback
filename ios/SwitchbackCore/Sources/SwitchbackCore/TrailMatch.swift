@@ -842,8 +842,14 @@ extension RouteBuilder {
 /// our route, and the official line too where the trail has one. Anything else is "not verified".
 public enum MatchCheck {
     /// What disagrees, in words; empty when everything agrees.
-    public static func differences(_ page: AllTrailsPage, _ t: Trail, others: [Trail] = [], land: [LandArea] = []) -> [String] {
+    public static func differences(_ page: AllTrailsPage, _ t: Trail, others: [Trail] = [], land: [LandArea] = [],
+                                   near place: LonLat? = nil) -> [String] {
         var out: [String] = []
+        // a combined loop that adds a trail the hike doesn't name is another hike ("Shut-Ins Trail" against our
+        // Mudlick Hike Only to Shut-Ins Loop, in another park): never "Matched"
+        if let a = addedTrail(page, t) { out.append("route (it adds \(a))") }
+        // the place must agree: another of our trails with the hike's name, nearer where the hike was placed
+        if let p = place, let o = nearerNamesake(page, t, others: others, place: p) { out.append("place (our \(o) is nearer)") }
         // never "Matched" onto tribal or closed land
         if let c = LandCheck.crossings(t.coords, land).first { out.append("land (it enters \(c.area.name))") }
         if let m = missingTrail(page, t, others: others) { out.append("route (it doesn't include \(m))") }
@@ -857,8 +863,31 @@ public enum MatchCheck {
         if !TrailMatcher.sameType(page.routeType, t) { out.append("route type") }
         return out
     }
-    public static func verified(_ page: AllTrailsPage, _ t: Trail, others: [Trail] = [], land: [LandArea] = []) -> Bool {
-        differences(page, t, others: others, land: land).isEmpty
+    public static func verified(_ page: AllTrailsPage, _ t: Trail, others: [Trail] = [], land: [LandArea] = [],
+                                near place: LonLat? = nil) -> Bool {
+        differences(page, t, others: others, land: land, near: place).isEmpty
+    }
+
+    private static let generic: Set<String> = ["trail", "trails", "loop", "connector", "spur", "section", "path", "route"]
+
+    /// A part of our combined loop whose name shares no word with the hike's name.
+    static func addedTrail(_ page: AllTrailsPage, _ t: Trail) -> String? {
+        guard let parts = t.combo?.parts, !parts.isEmpty else { return nil }
+        let pw = TrailMatcher.tokens(page.name)
+        return parts.first { part in
+            let w = TrailMatcher.tokens(part).filter { !generic.contains($0) && !$0.allSatisfy(\.isNumber) }
+            return !w.isEmpty && !w.contains { a in pw.contains { TrailMatcher.near(a, $0) } }
+        }
+    }
+
+    /// Another of our own trails (not a loop we made) with the hike's name, starting 5 km or more nearer where
+    /// the hike was placed than ours does.
+    static func nearerNamesake(_ page: AllTrailsPage, _ t: Trail, others: [Trail], place: LonLat) -> String? {
+        let d = Geo.distance(place, t.start)
+        return others.first { o in
+            o.id != t.id && !o.isCombo && !o.isVia && !o.isCustom
+                && Geo.distance(place, o.start) + 5_000 < d && TrailMatcher.nameScore(page.name, trail: o) >= 0.85
+        }?.name
     }
 
     /// Another of our trails the page's name holds in full that our route doesn't: "Brins Mesa, Soldier Pass,
@@ -885,8 +914,9 @@ public enum MatchCheck {
     }
 
     /// The note on the card.
-    public static func note(_ page: AllTrailsPage, _ t: Trail, how: String, others: [Trail] = [], land: [LandArea] = []) -> String {
-        let d = differences(page, t, others: others, land: land)
+    public static func note(_ page: AllTrailsPage, _ t: Trail, how: String, others: [Trail] = [], land: [LandArea] = [],
+                            near place: LonLat? = nil) -> String {
+        let d = differences(page, t, others: others, land: land, near: place)
         if d.isEmpty {
             let off = t.official?.source.map { $0 == "nps" ? " and the Park Service's line" : " and the Forest Service's line" } ?? ""
             return "Matched: AllTrails' \(page.name) agrees with our route on name, distance, climb and route type\(off). "
