@@ -203,6 +203,14 @@ final class PPModel: ObservableObject {
     func delete(_ r: PPRegion) { store?.delete(r.id); reload() }
 }
 
+/// What the map's delegate calls. The map always calls it on the main thread, which the compiler can't see.
+final class PPHook {
+    @MainActor private lazy var overlay = PPOverlay()
+    func styleLoaded(_ map: MLNMapView, _ style: MLNStyle, explore: Bool) { MainActor.assumeIsolated { overlay.styleLoaded(map, style, explore: explore) } }
+    func moved() { MainActor.assumeIsolated { overlay.moved() } }
+    func rendered() { MainActor.assumeIsolated { overlay.rendered() } }
+}
+
 /// Draws the boundaries on one map. The map's own code only tells it when the style loads and when the map stops.
 @MainActor
 final class PPOverlay {

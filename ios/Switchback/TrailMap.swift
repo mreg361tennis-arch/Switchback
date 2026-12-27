@@ -192,7 +192,7 @@ struct TrailMap: UIViewRepresentable {
         }
         weak var map: MLNMapView?
         #if PROTECTED_PLANET
-        @MainActor lazy var boundaries = PPOverlay()
+        let boundaries = PPHook()
         #endif
         var styleLoaded = false
         var lastLocateToken = 0
