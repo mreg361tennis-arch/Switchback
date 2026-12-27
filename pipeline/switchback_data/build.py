@@ -254,10 +254,12 @@ def main(argv=None):
     hints = [t[0] for t in od.trailheads] + od.parking
     trails = trails_mod.build_trails(chosen, sampler, hints, parks, places=od.places)
     # keep only trails that start inside the region
-    trails = [t for t in trails if owned(t["start"])]
     if extra:
+        # before trails are kept by the square they start in: an Ozark Trail section lying on our line that starts in
+        # the next square is still caught (Courtois, Current River)
         trails, folded = trails_mod.fold_covered_extras(trails, extra.keys())
         log(f"extra layers: {len(folded)} trails already on our map under another name, kept as other names: {folded[:40]}")
+    trails = [t for t in trails if owned(t["start"])]
     trails.sort(key=lambda t: t["name"])
     trails, aliases, merged = dedupe.dedupe(trails)
     log(f"merged {len(merged)} duplicate listings: {merged}")
