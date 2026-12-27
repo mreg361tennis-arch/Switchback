@@ -7,6 +7,6 @@ let package = Package(
     products: [.library(name: "SwitchbackCore", targets: ["SwitchbackCore"])],
     targets: [
         .target(name: "SwitchbackCore"),
-        .testTarget(name: "SwitchbackCoreTests", dependencies: ["SwitchbackCore"]),
+        .testTarget(name: "SwitchbackCoreTests", dependencies: ["SwitchbackCore"], resources: [.copy("Fixtures")]),
     ]
 )
