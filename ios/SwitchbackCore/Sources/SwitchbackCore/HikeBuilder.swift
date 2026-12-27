@@ -288,7 +288,8 @@ public enum HikeBuilder {
             return (len, nm, lead, trail, words, nodes)
         }
         for (s, sname, _) in starts {
-            if Date().timeIntervalSince(t0) > timeLimit { break }
+            // a safety stop only: work is bounded by counts, so a busy phone or test machine gets the same answer
+            if Date().timeIntervalSince(t0) > 4 * timeLimit { break }
             for f in [0.25, 0.6] {
                 let maxW = L * (loop ? 0.75 : oneWay ? 1.15 : 0.62)
                 // Dijkstra on cost (named trails cheaper), walking distance kept beside it
@@ -391,7 +392,7 @@ public enum HikeBuilder {
             if oneWay { for (p, _) in goals { for i in net.nodes.indices where abs(net.nodes[i].lat - p.coord.lat) <= 0.005 && Geo.distance(net.nodes[i], p.coord) <= reach(p) { walkEnds.insert(i) } } }
             let input = WalkSearch.Input(adj: b.adj, length: net.edges.map(\.length), edgeMask: em, edgeNamed: en, nodeMask: nm,
                                          blocked: blocked, ends: walkEnds)
-            let deadline = t0.addingTimeInterval(timeLimit + 2)
+            let deadline = t0.addingTimeInterval(4 * timeLimit + 2)
             // the trailhead the web names is searched first
             let firstStarts = web?.trailhead == nil ? starts : starts.filter { st in sameTH(web!.trailhead!, st.name)
                 || thNamed.contains { Geo.distance($0, net.nodes[st.node]) <= 300 } } + starts.filter { st in !(sameTH(web!.trailhead!, st.name)
@@ -401,7 +402,14 @@ public enum HikeBuilder {
             // known-answer test, walks from car parks 1 km or more away were mostly another hike
             let walkStarts = firstStarts.filter { st in !st.name.hasSuffix(" start") && (Geo.distance(net.nodes[st.node], here) <= 500
                 || (web?.trailhead.map { w in sameTH(w, st.name) || thNamed.contains { Geo.distance($0, net.nodes[st.node]) <= 300 } } ?? false)) }
-            for (s, sname, _) in walkStarts.prefix(12) {
+            // nearest to where the hike was placed first (the web's trailhead first of all)
+            let ordered = walkStarts.enumerated().sorted { a, b in
+                let wa = web?.trailhead.map { sameTH($0, a.element.name) } ?? false, wb = web?.trailhead.map { sameTH($0, b.element.name) } ?? false
+                if wa != wb { return wa }
+                let da = Geo.distance(net.nodes[a.element.node], here), db = Geo.distance(net.nodes[b.element.node], here)
+                return da != db ? da < db : a.offset < b.offset
+            }.map(\.element)
+            for (s, sname, _) in ordered.prefix(12) {
                 if Date() > deadline { break }
                 for es in WalkSearch.run(input, start: s, length: L, oneWay: oneWay, maxRepeat: loop ? 0.1 : 0.2, deadline: deadline) {
                     var cur = s, r: [(k: Int, fwd: Bool)] = []
