@@ -519,7 +519,8 @@ public enum HikeBuilder {
                 && o.1.intersection(ks).sorted().reduce(0.0) { $0 + net.edges[$1].length } >= 0.85 * total }
             // of two copies the one that fits wins, and of two that both fit (or both don't), the higher score:
             // never whichever came first, which can turn on a rounding difference
-            if out.contains(where: { o in dup(o) && ((o.0.fits && !fits) || (o.0.fits == fits && o.0.score >= score)) }) { continue }
+            if out.contains(where: { o in dup(o) && ((o.0.fits && !fits) || (o.0.fits == fits && (o.0.score > score
+                || (o.0.score == score && Geo.distance(o.0.trail.start, here) <= Geo.distance(t.start, here))))) }) { continue }
             let keep = out.map { !dup($0) }
             outWalk = zip(outWalk, keep).filter(\.1).map(\.0)
             outStart = zip(outStart, keep).filter(\.1).map(\.0)

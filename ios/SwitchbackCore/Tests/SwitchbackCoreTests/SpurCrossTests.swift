@@ -42,6 +42,8 @@ final class SpurCrossTests: XCTestCase {
         let r = try build("Spur Cross, Metate, Boca Grande, and Dragonfly Loop", miles: 4.9, feet: 433, web: web)
         let fits = r.filter(\.fits)
         XCTAssertFalse(fits.isEmpty)
-        XCTAssertLessThan(Geo.distance(fits[0].trail.start, LonLat(-111.952015, 33.886241)), 300, "\(r.map { ($0.trail.start, $0.fits, $0.score, $0.trail.lengthM / 1609.344, String(($0.trail.matchNote ?? "").prefix(160))) })")
+        // the walk starts at the lot the web names; its line may begin where the lot's road meets the trail
+        XCTAssertTrue((fits[0].trail.matchNote ?? "").contains("from Spur Cross Trail Trailhead"), "\(fits[0].trail.matchNote ?? "")")
+        XCTAssertLessThan(Geo.distance(fits[0].trail.start, LonLat(-111.952015, 33.886241)), 400, "\(r.map { ($0.trail.start, $0.fits, $0.score, $0.trail.lengthM / 1609.344, String(($0.trail.matchNote ?? "").prefix(160))) })")
     }
 }
