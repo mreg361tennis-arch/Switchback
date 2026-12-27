@@ -258,6 +258,8 @@ def main(argv=None):
         # before trails are kept by the square they start in: an Ozark Trail section lying on our line that starts in
         # the next square is still caught (Courtois, Current River)
         trails, folded = trails_mod.fold_covered_extras(trails, extra.keys(), bbox=grab)
+        trails, unlisted = trails_mod.drop_unlisted_extras(trails, extra.keys())
+        log(f"extra layers: {len(unlisted)} lines left out (number or code names, roads, hunting): {unlisted[:20]}")
         log(f"extra layers: {len(folded)} trails already on our map under another name, kept as other names: {folded[:40]}")
     trails = [t for t in trails if owned(t["start"])]
     trails.sort(key=lambda t: t["name"])

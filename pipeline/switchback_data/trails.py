@@ -321,6 +321,35 @@ def build_trails(chosen: Sequence[Candidate], sampler: TerrainSampler,
     return out
 
 
+# extra-layer lines she approved as another name for one of our trails, though less than 70% of the line lies on it
+# (Dec 27 2026 list: River's Edge lies on Riverside Trail and the official Confluence line)
+APPROVED_MERGES = {"river's edge trail": "riverside trail"}
+
+_GENERIC = {"trail", "trails", "tr", "loop", "spur", "path", "connector", "the", "of", "and", "to", "a", "untitled", "unnamed"}
+_ROAD = re.compile(r"\b(road|rd|jeep|ohv|atv|utv|4wd|4x4|motorcycle|motorized|highway|hwy|fr|fs|two[- ]track|powerline|pipeline)\b", re.I)
+
+
+def extra_name_ok(name: str) -> bool:
+    """An extra-layer line is listed only under a real hiking-trail name: not a number or code ("6620e1 Trail",
+    "Lh4005d Trail"), not a road or motorized route, nothing named for hunting (her rules, Dec 24 and 26 2026)."""
+    n = (name or "").strip()
+    toks = re.findall(r"[a-z0-9']+", n.lower())
+    if not [t for t in toks if t not in _GENERIC and len(t) > 1 and not re.search(r"[0-9]", t)]:
+        return False
+    return not _ROAD.search(n) and not re.search(r"\bhunt", n, re.I)
+
+
+def drop_unlisted_extras(trails: List[dict], extra_sources: Iterable[str]) -> Tuple[List[dict], List[str]]:
+    extra_sources = set(extra_sources)
+    keep, dropped = [], []
+    for t in trails:
+        if t.get("source") in extra_sources and not extra_name_ok(t.get("name", "")):
+            dropped.append(t.get("name", ""))
+        else:
+            keep.append(t)
+    return keep, dropped
+
+
 def fold_covered_extras(trails: List[dict], extra_sources: Iterable[str], within_m: float = 30.0,
                         share: float = 0.7, step_m: float = 20.0,
                         bbox: Optional[List[float]] = None) -> Tuple[List[dict], List[Tuple[str, str]]]:
@@ -359,6 +388,12 @@ def fold_covered_extras(trails: List[dict], extra_sources: Iterable[str], within
                 covered += 1
                 best = min(idx, key=lambda i: geoms[i].distance(p))
                 hits[int(best)] += 1
+        want = APPROVED_MERGES.get((t.get("name") or "").lower())
+        if want and covered / n >= 0.5:
+            named = [i for i in hits if (base[i].get("name") or "").lower() == want]
+            if named:
+                hits = {i: hits[i] for i in named}
+                covered = n
         if covered / n >= share:
             owner = base[max(hits, key=hits.get)]
             if name_key(t["name"]) != name_key(owner["name"]):

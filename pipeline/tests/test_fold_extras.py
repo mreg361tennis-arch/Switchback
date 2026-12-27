@@ -90,3 +90,20 @@ def test_long_section_measured_inside_the_area_only():
     assert sec in keep
     keep, folded = fold_covered_extras([ours, sec], ["mosec"], bbox=[-91.01, 36.99, -90.9895, 37.01])
     assert sec not in keep and folded == [("Current River Section Trail", "Ozark Trail")]
+
+
+def test_extra_names_kept_only_when_real_hiking_names():
+    from switchback_data.trails import extra_name_ok
+    for n in ["6620e1 Trail", "Lh4005d Trail", "4455aa Trail", "Untitled Path", "Slough Log Rd Trail", "Schoolhouse Hunting Trail"]:
+        assert not extra_name_ok(n), n
+    for n in ["Katy Trail", "River's Edge Trail", "Child's Mountain Trail", "Fire Wave/ Seven Wonders Loop", "ADA Trail"]:
+        assert extra_name_ok(n), n
+
+
+def test_approved_merge_below_seventy_percent():
+    ours = {"name": "Riverside Trail", "source": "osm", "coords": [[-90.2, 38.8], [-90.19, 38.8]], "start": [-90.2, 38.8]}
+    edge = {"name": "River's Edge Trail", "source": "usgs",
+            "coords": [[-90.2, 38.8], [-90.19, 38.8], [-90.19, 38.806]], "start": [-90.2, 38.8]}
+    keep, folded = fold_covered_extras([ours, edge], ["usgs"])
+    assert edge not in keep and folded == [("River's Edge Trail", "Riverside Trail")]
+    assert "River's Edge Trail" in ours["aka"]

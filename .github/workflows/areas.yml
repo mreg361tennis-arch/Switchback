@@ -12,6 +12,9 @@ on:
       publish:
         description: "yes = put the squares in the live release; no = keep them as run artifacts only (a test build)"
         default: "yes"
+      usgs:
+        description: "yes = add the approved named USGS trails (test builds only; ignored when publishing)"
+        default: "no"
   schedule:
     - cron: "47 9 * * 1"   # Mondays, after the Sedona data run
   push:
@@ -102,6 +105,8 @@ jobs:
         env:
           # a test build never reaches the app, so a government service that's down doesn't stop it
           ALLOW_SHRINK: ${{ (github.event_name == 'push' || github.event.inputs.publish == 'no') && '1' || '' }}
+          # USGS trails only in a test build she asked for; never in the live release from this switch
+          EXTRA_SOURCES: ${{ (github.event_name == 'workflow_dispatch' && github.event.inputs.publish == 'no' && github.event.inputs.usgs == 'yes') && 'usgs' || '' }}
         run: |
           R="${{ matrix.cell }}"; ID=$(basename "$R" .json)
           python -m switchback_data.build --region "$R" --out ../site --cache .cache --skip-tiles
