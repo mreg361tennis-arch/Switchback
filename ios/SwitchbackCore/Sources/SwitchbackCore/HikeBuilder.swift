@@ -419,7 +419,7 @@ public enum HikeBuilder {
             }
         }
         // ties broken by start and stretches, never by memory order: the same hike gives the same routes every run
-        cands.sort { a, b in
+        cands.sort { (a: Cand, b: Cand) -> Bool in
             if a.cheap != b.cheap { return a.cheap > b.cheap }
             if a.start != b.start { return a.start < b.start }
             if a.edges.count != b.edges.count { return a.edges.count < b.edges.count }
@@ -530,9 +530,11 @@ public enum HikeBuilder {
         if out.indices.contains(where: { !outWalk[$0] && out[$0].0.fits && !outStart[$0].hasSuffix(" start") }) {
             for i in out.indices where outWalk[i] { out[i].0.fits = false }
         }
-        var res = out.map(\.0).sorted { a, b in
-            a.score != b.score ? a.score > b.score
-                : a.trail.start.lon != b.trail.start.lon ? a.trail.start.lon < b.trail.start.lon : a.trail.lengthM < b.trail.lengthM
+        var res: [Built] = out.map { $0.0 }
+        res.sort { (a: Built, b: Built) -> Bool in
+            if a.score != b.score { return a.score > b.score }
+            if a.trail.start.lon != b.trail.start.lon { return a.trail.start.lon < b.trail.start.lon }
+            return a.trail.lengthM < b.trail.lengthM
         }
         if let top = res.first(where: \.fits)?.score {
             for i in res.indices where res[i].fits && res[i].score < top - 0.15 { res[i].fits = false }
