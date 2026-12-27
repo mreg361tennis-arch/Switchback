@@ -375,6 +375,10 @@ struct TrailMap: UIViewRepresentable {
             applyFit()
         }
 
+        #if PROTECTED_PLANET
+        func mapViewDidBecomeIdle(_ mapView: MLNMapView) { boundaries.rendered() }
+        #endif
+
         func mapView(_ mapView: MLNMapView, didChange mode: MLNUserTrackingMode, animated: Bool) {
             let following = mode != .none, report = parent.onFollowChange
             DispatchQueue.main.async { report(following) }
