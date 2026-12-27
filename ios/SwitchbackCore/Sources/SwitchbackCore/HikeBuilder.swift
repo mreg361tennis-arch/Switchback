@@ -108,7 +108,8 @@ public enum HikeBuilder {
     }
 
     public static func build(_ page: AllTrailsPage, at here: LonLat, places: [Place], builder b: RouteBuilder,
-                             routes: [OsmRoute] = [], land: [LandArea] = [], id: String, timeLimit: TimeInterval = 3) -> [Built] {
+                             routes: [OsmRoute] = [], land: [LandArea] = [], id: String, timeLimit: TimeInterval = 3,
+                             web: LookupNames? = nil) -> [Built] {
         guard let L = page.lengthM, L > 200 else { return [] }
         let oneWay = page.routeType == "Point to point"
         let t0 = Date()
@@ -246,6 +247,25 @@ public enum HikeBuilder {
                 let e = net.edges[sp.edge]
                 ends.insert(abs(sp.along - e.a0) <= abs(sp.along - e.a1) ? e.n0 : e.n1)
             }
+        }
+        // what the web's text named: the trailhead counts most (the research's strongest extra fact), the order of the
+        // trails only breaks ties; a name only counts where our own map has it
+        // a mapped trailhead can carry several names ("Spur Cross Trail Trailhead;Metate Trail Trailhead")
+        func sameTH(_ w: String, _ n: String) -> Bool { n.split(separator: ";").contains { TrailMatcher.nameScore(w, String($0)) >= 0.6 } }
+        let thNamed: [LonLat] = web?.trailhead.map { w in
+            places.filter { $0.kind == "trailhead" && sameTH(w, $0.name) }.map(\.coord) } ?? []
+        func webBonus(_ start: String, _ at: LonLat?, _ names: [String]) -> Double {
+            guard let web else { return 0 }
+            var bonus = 0.0
+            if let w = web.trailhead, sameTH(w, start) || (at.map { a in thNamed.contains { Geo.distance($0, a) <= 300 } } ?? false) {
+                bonus += 0.25
+            }
+            let wanted = web.trails.filter { w in names.contains { TrailMatcher.nameScore(w, $0) >= 0.6 } }
+            if wanted.count >= 2 {
+                let at = wanted.compactMap { w in names.firstIndex { TrailMatcher.nameScore(w, $0) >= 0.6 } }
+                if at == at.sorted() || at == at.sorted(by: >) { bonus += 0.05 }
+            }
+            return bonus
         }
         var cands: [Cand] = []
         func stats(_ es: [(k: Int, fwd: Bool)]) -> (len: Double, namedM: Double, lead: Double, trail: Double, words: Set<String>, nodes: [Int]) {
@@ -433,6 +453,7 @@ public enum HikeBuilder {
             let rep = c.turn == nil ? max(0, 1 - uniqueM / max(1, st.len)) : 0
             let score = cov + 0.4 * share - 2 * le - (climbOK ? 0 : 0.35) + (place != nil ? 0.3 : 0)
                 - 0.5 * (1 - min(1, share)) - 0.4 * max(0, rep - 0.1)
+                + webBonus(c.start, t.start, b.namesInOrder(pieces))
             // the whole name on the route and the place it names reached: more room for distance (15%) and for
             // stretches the name doesn't give (half named); the card still says not verified and shows both distances
             // a loop that uses every named trail the name gives near the start: less of it has to be on them

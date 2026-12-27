@@ -12,11 +12,11 @@ final class SpurCrossTests: XCTestCase {
         return try JSONDecoder().decode(Fixture.self, from: Data(contentsOf: url))
     }
 
-    func build(_ name: String, miles: Double, feet: Double) throws -> [HikeBuilder.Built] {
+    func build(_ name: String, miles: Double, feet: Double, web: LookupNames? = nil) throws -> [HikeBuilder.Built] {
         let f = try fixture()
         let b = RouteBuilder(network: f.network, trails: f.trails, places: f.places)
         let page = AllTrailsPage(name: name, miles: miles, gainFeet: feet, routeType: "Loop", near: "Cave Creek", region: "Arizona", url: "x")
-        return HikeBuilder.build(page, at: LonLat(-111.9520, 33.8862), places: f.places, builder: b, id: "spur", timeLimit: 10)
+        return HikeBuilder.build(page, at: LonLat(-111.9520, 33.8862), places: f.places, builder: b, id: "spur", timeLimit: 10, web: web)
     }
 
     func testFourTrailLoopIsBuilt() throws {
@@ -34,5 +34,14 @@ final class SpurCrossTests: XCTestCase {
         let fit = try XCTUnwrap(r.first(where: \.fits))
         XCTAssertEqual(fit.trail.lengthM / 1609.344, 3.8, accuracy: 0.3)
         XCTAssertTrue(ProbableRoute.closes(fit.trail.coords))
+    }
+
+    /// The web's text names the trailhead: the walk from that trailhead comes first, and it is the one fit offered.
+    func testWebTrailheadComesFirst() throws {
+        let web = LookupNames(town: "Cave Creek", trailhead: "Spur Cross Trailhead", trails: ["Spur Cross Trail", "Metate Trail", "Boca Grande Trail", "Dragonfly Trail"])
+        let r = try build("Spur Cross, Metate, Boca Grande, and Dragonfly Loop", miles: 4.9, feet: 433, web: web)
+        let fits = r.filter(\.fits)
+        XCTAssertFalse(fits.isEmpty)
+        XCTAssertLessThan(Geo.distance(fits[0].trail.start, LonLat(-111.952015, 33.886241)), 300, "\(fits.map { ($0.trail.start, $0.score) })")
     }
 }

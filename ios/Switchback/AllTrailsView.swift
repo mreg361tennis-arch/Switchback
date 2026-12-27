@@ -174,6 +174,8 @@ final class AllTrailsBrowser: NSObject, ObservableObject, WKNavigationDelegate, 
     /// Look up again: a new card even where one was made before
     var freshLookup = false
     var lastPlace: LonLat?
+    /// what the web's text named for this hike (trailhead, trails in walking order): only names, read once, never kept
+    var webNames: LookupNames?
     @Published private(set) var desktop = UserDefaults.standard.bool(forKey: "allTrailsDesktop")
     var onFile: ((Data) -> Void)?
 

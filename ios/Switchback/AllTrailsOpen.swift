@@ -39,7 +39,7 @@ extension AllTrailsBrowser {
         guard !matching, !exporting else { return }
         matching = true; message = nil; details = nil; offerApp = false
         defer { matching = false }
-        lookupStarted = Date(); lookup = nil; freshLookup = fresh
+        lookupStarted = Date(); lookup = nil; freshLookup = fresh; webNames = nil
         guard let read = await readTrailPage() else {
             message = "Switchback couldn't read a trail name on this page. Open a trail's own page, then tap again."
             return
@@ -195,15 +195,16 @@ extension AllTrailsBrowser {
             let ps = store.places.filter { Geo.distance($0.coord, p) <= 40_000 }
             let land = store.landAreas
             let plain = store.routeBuilder(at: p)
+            let web = webNames
             let built = await Task.detached(priority: .userInitiated) {
-                let cut = HikeBuilder.build(page, at: p, places: ps, builder: b, land: land, id: id).map { r in
+                let cut = HikeBuilder.build(page, at: p, places: ps, builder: b, land: land, id: id, web: web).map { r in
                     var r = r
                     if let pl = plain, let pcs = r.trail.pieces { r.trail.pieces = pl.renumber(pcs) }   // the data's own edge numbers
                     return r
                 }
                 // and on the data's own network, so no hike that fit before is lost
                 guard let pl = plain, pl !== b else { return cut }
-                return HikeBuilder.merge(cut, HikeBuilder.build(page, at: p, places: ps, builder: pl, land: land, id: id))
+                return HikeBuilder.merge(cut, HikeBuilder.build(page, at: p, places: ps, builder: pl, land: land, id: id, web: web))
             }.value
             // a loop page: only routes that end where they start
             let kept = built.filter { !ProbableRoute.loopBroken(page, $0.trail) }
@@ -380,6 +381,7 @@ extension AllTrailsBrowser {
         func mine(_ ps: [LonLat]) -> [LonLat] { HikeLocator.inState([ps], state: page.region, stateAt: stateAt)[0] }
         var at: [LonLat] = []
         if let n = await WebNames.read(text, page: page) {
+            webNames = n
             for name in n.trails + [n.trailhead].compactMap({ $0 }) { at += mine(ours(name, store: store, loaded: loaded)) }
             for name in [n.trailhead, n.town].compactMap({ $0 }) {
                 at += await Self.mapSearch(name + (page.region.map { ", \($0)" } ?? ""), state: page.region)
