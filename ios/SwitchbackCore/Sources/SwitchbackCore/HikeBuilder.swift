@@ -485,7 +485,7 @@ public enum HikeBuilder {
             // 1,000 ft or more off the page's climb is never offered as that hike, not even as a probable route
             if G > 0, abs(t.gainM - G) * 3.28084 >= ClimbLimit.rejectFt { continue }
             // stretches walked twice on a loop or one-way walk count against it (0.7.5 ranking: few extra or repeated stretches)
-            let uniqueM = Set(c.edges.map(\.k)).reduce(0.0) { $0 + net.edges[$1].length }
+            let uniqueM = Set(c.edges.map(\.k)).sorted().reduce(0.0) { $0 + net.edges[$1].length }
             let rep = c.turn == nil ? max(0, 1 - uniqueM / max(1, st.len)) : 0
             let score = cov + 0.4 * share - 2 * le - (climbOK ? 0 : 0.35) + (place != nil ? 0.3 : 0)
                 - 0.5 * (1 - min(1, share)) - 0.4 * max(0, rep - 0.1)
@@ -512,12 +512,14 @@ public enum HikeBuilder {
             let fits = startOK(t.start, c.start) && cov >= 0.99 && share >= need && le <= (reached ? 0.15 : 0.07) && climbOK && (onlyPlace || st.namedM >= 0.3 * st.len)
                 && LandCheck.crossings(t.coords, nearLand).isEmpty
             let ks = Set(c.edges.map(\.k))
-            let total = ks.reduce(0.0) { $0 + net.edges[$1].length }
+            let total = ks.sorted().reduce(0.0) { $0 + net.edges[$1].length }
             // a near copy of a route already kept: skipped, unless this one fits and the kept one doesn't
             // (from a start 300 m or more away it is another choice of start, which she picks between)
             let dup = { (o: (Built, Set<Int>)) in Geo.distance(o.0.trail.start, t.start) < 300
-                && o.1.intersection(ks).reduce(0.0) { $0 + net.edges[$1].length } >= 0.85 * total }
-            if out.contains(where: dup), !fits || out.contains(where: { dup($0) && $0.0.fits }) { continue }
+                && o.1.intersection(ks).sorted().reduce(0.0) { $0 + net.edges[$1].length } >= 0.85 * total }
+            // of two copies the one that fits wins, and of two that both fit (or both don't), the higher score:
+            // never whichever came first, which can turn on a rounding difference
+            if out.contains(where: { o in dup(o) && ((o.0.fits && !fits) || (o.0.fits == fits && o.0.score >= score)) }) { continue }
             let keep = out.map { !dup($0) }
             outWalk = zip(outWalk, keep).filter(\.1).map(\.0)
             outStart = zip(outStart, keep).filter(\.1).map(\.0)
