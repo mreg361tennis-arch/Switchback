@@ -14,7 +14,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   sim:
-    runs-on: macos-15
+    runs-on: macos-26   # a macos-15 job waited 15 minutes and was dropped, Dec 27 2026
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
