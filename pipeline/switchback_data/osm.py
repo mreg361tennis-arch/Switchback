@@ -47,6 +47,9 @@ class OsmData:
     debug_named: List[list] = field(default_factory=list)
     # every street and road, for the scenic score's "near streets" part (never listed or routed on)
     streets: List[List[Coord]] = field(default_factory=list)
+    # longer streets and drivable tracks open to walkers: cut into short road links where a trailhead has no
+    # path to its trail (never listed, never routed on beyond the cut)
+    long_roads: List[List[Coord]] = field(default_factory=list)
     # "good to know" tags of each named trail's ways (surface, dog, wheelchair, fee), with each way's length
     way_info: Dict[str, List[Tuple[dict, float]]] = field(default_factory=lambda: defaultdict(list))
     # toilets, drinking water and fee/pass tags at trailheads and car parks: (coord, kind, value)
@@ -320,6 +323,10 @@ class _Main(osmium.SimpleHandler):
         if not t.get("name") and not routes and t.get("access") not in ("private", "no") and t.get("foot") not in ("private", "no") \
                 and (_usable_trail(t) or (t.get("highway") == "service" and t.get("service") == "parking_aisle")):
             self.data.connectors.append(coords)
+        if t.get("highway") in STREETS | {"track"} and t.get("access") not in ("private", "no") and t.get("foot") not in ("private", "no") \
+                and t.get("service") not in ("driveway", "drive-through", "parking_aisle") \
+                and sum(_seg_m(a, b) for a, b in zip(coords, coords[1:])) >= 600:
+            self.data.long_roads.append(coords)
         if t.get("highway") in STREETS and t.get("access") not in ("private", "no") and t.get("foot") not in ("private", "no") \
                 and t.get("service") not in ("driveway", "drive-through", "parking_aisle") \
                 and sum(_seg_m(a, b) for a, b in zip(coords, coords[1:])) < 600:

@@ -34,3 +34,28 @@ def test_lone_loop_keeps_its_edges_in_the_network():
     net = network.build([{"name": "Loop", "start": ring[0], "coords": ring}])
     assert len([e for e in net["edges"] if e[0] == 0]) == 2
     assert 3900 < sum(e[5] for e in net["edges"]) < 4050
+
+
+def test_trail_pieces_left_out_of_the_walking_line_join_the_network():
+    from switchback_data import network
+    main = [(-111.95, 33.88), (-111.95, 33.885)]
+    branch = [(-111.95, 33.883), (-111.945, 33.883)]          # about 460 m off the main line
+    t = {"name": "Dragonfly Trail", "source": "osm", "start": main[0], "coords": main, "display": [main, branch]}
+    ps = network.trail_pieces([t])
+    assert len(ps) == 1 and ps[0][0] == "Dragonfly Trail"
+    assert 400 < sum(network.haversine_m(a, b) for a, b in zip(ps[0][1], ps[0][1][1:])) < 480
+
+
+def test_road_link_from_a_trailhead_no_path_reaches():
+    from switchback_data import network
+    trail = [(-111.95, 33.89), (-111.95, 33.895)]
+    road = [(-111.96, 33.888), (-111.95, 33.888), (-111.94, 33.888)]   # passes 220 m south of the trail's start
+    th = (-111.9515, 33.8881)
+    links = network.road_links([trail], [th], [road])
+    assert len(links) == 0          # the road never comes within 25 m of the trail
+    road2 = [(-111.9515, 33.888), (-111.9515, 33.890), (-111.95, 33.890)]  # runs north, then east onto the trail
+    links = network.road_links([trail], [th], [road2])
+    assert len(links) == 1
+    L = sum(network.haversine_m(a, b) for a, b in zip(links[0], links[0][1:]))
+    assert 250 < L < 400
+    assert network.haversine_m(links[0][0], th) < 30

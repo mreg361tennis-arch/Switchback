@@ -269,6 +269,18 @@ def main(argv=None):
         sys.exit(3)
     links = [simplify_m(c, 2.0) for c in network.useful_connectors(trails, od.connectors)]
     log(f"unnamed link paths: {len(links)} of {len(od.connectors)} touch the trails")
+    # every drawn piece of a trail joins the walking network as a link with the trail's name, and short road cuts
+    # join trailheads no path reaches (shown on a card as road, never listed as trails)
+    pieces = network.trail_pieces(trails)
+    th_pts = [c for c, _ in od.trailheads] + list(od.parking) + [c for c, _ in od.public_parking]
+    roads = [simplify_m(c, 2.0) for c in network.road_links([t["coords"] for t in trails] + [c for _, c in pieces] + links,
+                                                              th_pts, getattr(od, "long_roads", []))]
+    n_plain = len(links)
+    links = links + [simplify_m(c, 2.0) for _, c in pieces] + roads
+    link_names = [""] * n_plain + [n for n, _ in pieces] + ["road"] * len(roads)
+    link_eles = [[] for _ in range(n_plain)] + [[round(sampler.sample(x, y), 1) for x, y in c] for c in links[n_plain:]]
+    log(f"trail pieces joined to the network: {len(pieces)} ({sum(line_length_m(c) for _, c in pieces) / 1609.344:.0f} mi); "
+        f"road links: {len(roads)} ({sum(line_length_m(c) for c in roads):.0f} m)")
     net = network.build(trails, links)
     log(f"network: {len(net['nodes'])} junctions, {len(net['edges'])} trail stretches")
     loops = combos.build(trails, net, sampler, parks, od.places, log=log,
@@ -282,6 +294,8 @@ def main(argv=None):
     nt = len(trails)
     network_out = {"nodes": net["nodes"],
                    "connectors": [[[round(x, 6), round(y, 6)] for x, y in c] for c in links],
+                   "connector_names": link_names,
+                   "connector_eles": link_eles,
                    "edges": [[trails[ti]["id"] if ti < nt else f"c{ti - nt}", a0, a1, n0, n1, ln]
                              for ti, a0, a1, n0, n1, ln in net["edges"]]}
     for lp in loops:

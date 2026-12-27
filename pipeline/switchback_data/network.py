@@ -21,6 +21,7 @@ from typing import Dict, List, Optional, Sequence, Tuple
 import numpy as np
 from shapely import STRtree
 from shapely.geometry import LineString, MultiLineString, MultiPoint, Point, GeometryCollection
+from shapely.ops import linemerge, unary_union
 
 from .geo import haversine_m
 
@@ -560,3 +561,82 @@ def max_downhill_grade(dists, eles, window: float = 150.0) -> float:
             break
         worst = max(worst, (eles[i] - eles[j]) / max(1.0, dists[j] - dists[i]))
     return worst
+
+
+# MARK: pieces and road links for the walking network
+
+PIECE_MIN_M = 25.0
+ROAD_LINK_M = 400.0     # trailhead to trail along a road
+ROAD_NEAR_M = 40.0      # a trailhead this close to a road uses it
+ROAD_TOUCH_M = 25.0     # a road this close to a trail meets it
+
+
+def trail_pieces(trails: List[dict]) -> List[Tuple[str, List[Coord]]]:
+    """Drawn pieces of each trail that its walking line (`coords`) leaves out: branches and parts past a gap.
+    They join the walking network as named links, so a hike can use every piece of a trail."""
+    out: List[Tuple[str, List[Coord]]] = []
+    for t in trails:
+        if t.get("source") in ("combo", "via") or len(t.get("coords") or []) < 2:
+            continue
+        ds = [d for d in (t.get("display") or []) if len(d) > 1]
+        if not ds:
+            continue
+        proj = _Proj(t["start"][1])
+        main = LineString(proj.fwd(t["coords"])).buffer(6)
+        left = [g for g in (LineString(proj.fwd(d)).difference(main) for d in ds) if not g.is_empty]
+        if not left:
+            continue
+        u = unary_union(left)
+        if u.geom_type == "MultiLineString":
+            u = linemerge(u)
+        for g in getattr(u, "geoms", [u]):
+            if g.geom_type != "LineString" or g.length < PIECE_MIN_M:
+                continue
+            out.append((t["name"], [proj.inv(c) for c in g.coords]))
+    return out
+
+
+def road_links(lines: List[List[Coord]], points: List[Coord], roads: List[List[Coord]]) -> List[List[Coord]]:
+    """Short cuts of roads from a trailhead or car park that no path reaches (nothing within 30 m) to the nearest
+    place along that road where it meets a trail, at most ROAD_LINK_M away. Marked as road on the card."""
+    if not lines or not points or not roads:
+        return []
+    proj = _Proj(float(np.mean([p[1] for p in points])))
+    lgeo = [LineString(proj.fwd(c)) for c in lines if len(c) > 1]
+    ltree = STRtree(lgeo)
+    rgeo = [LineString(proj.fwd(c)) for c in roads if len(c) > 1]
+    rtree = STRtree(rgeo)
+    out: List[List[Coord]] = []
+    seen = set()
+    for p in points:
+        pt = Point(proj.fwd([p])[0])
+        if len(ltree.query(pt, predicate="dwithin", distance=30)):
+            continue
+        best = None
+        for j in rtree.query(pt, predicate="dwithin", distance=ROAD_NEAR_M):
+            r = rgeo[int(j)]
+            a0 = r.project(pt)
+            lo, hi = max(0.0, a0 - ROAD_LINK_M), min(r.length, a0 + ROAD_LINK_M)
+            n = max(2, int((hi - lo) / 10) + 1)
+            for k in range(n):
+                a = lo + (hi - lo) * k / (n - 1)
+                q = r.interpolate(a)
+                if len(ltree.query(q, predicate="dwithin", distance=ROAD_TOUCH_M)):
+                    d = abs(a - a0)
+                    if best is None or d < best[0]:
+                        best = (d, int(j), a0, a)
+        if best is None or best[0] < 5:
+            continue
+        _, j, a0, a = best
+        key = (j, round(min(a0, a) / 20), round(max(a0, a) / 20))
+        if key in seen:
+            continue
+        seen.add(key)
+        r = rgeo[j]
+        lo, hi = min(a0, a), max(a0, a)
+        cut = [r.interpolate(lo)] + [Point(c) for c in r.coords if lo < r.project(Point(c)) < hi] + [r.interpolate(hi)]
+        xy = [(c.x, c.y) for c in cut]
+        if a < a0:
+            xy = xy[::-1]   # from the trailhead
+        out.append([proj.inv(c) for c in xy])
+    return out
