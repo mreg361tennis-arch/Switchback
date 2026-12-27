@@ -481,7 +481,7 @@ public enum HikeBuilder {
             let rep = c.turn == nil ? max(0, 1 - uniqueM / max(1, st.len)) : 0
             let score = cov + 0.4 * share - 2 * le - (climbOK ? 0 : 0.35) + (place != nil ? 0.3 : 0)
                 - 0.5 * (1 - min(1, share)) - 0.4 * max(0, rep - 0.1)
-                + webBonus(c.start, t.start, b.namesInOrder(pieces))
+                + webBonus(c.start, c.edges.first.map { e in net.nodes[e.fwd ? net.edges[e.k].n0 : net.edges[e.k].n1] } ?? t.start, b.namesInOrder(pieces))
             // the whole name on the route and the place it names reached: more room for distance (15%) and for
             // stretches the name doesn't give (half named); the card still says not verified and shows both distances
             // a loop that uses every named trail the name gives near the start: less of it has to be on them
