@@ -36,6 +36,7 @@ jobs:
           RT=$(xcrun simctl list runtimes -j | python3 -c "import json,sys;r=[x for x in json.load(sys.stdin)['runtimes'] if x['platform']=='iOS' and x['isAvailable']];print(r[-1]['identifier'])")
           T=$(xcrun simctl list devicetypes -j | python3 -c "import json,sys;print(next(d['identifier'] for d in json.load(sys.stdin)['devicetypes'] if d['name']=='iPhone 16'))")
           DEV=$(xcrun simctl create "CI iPhone 16" "$T" "$RT"); echo "DEV=$DEV" >> $GITHUB_ENV
+          for k in 1 2 3; do xcodebuild -resolvePackageDependencies -project Switchback.xcodeproj -scheme Switchback -derivedDataPath build-sim >/dev/null 2>&1 && break; sleep 10; done
           xcrun simctl boot "$DEV"
           set -o pipefail
           xcodebuild build-for-testing -project Switchback.xcodeproj -scheme Switchback -derivedDataPath build-sim \

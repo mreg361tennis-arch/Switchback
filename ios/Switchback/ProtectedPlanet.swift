@@ -220,7 +220,7 @@ final class PPOverlay {
     private var task: Task<Void, Never>?
     private var fetching: PPView?
     private var watch: Set<AnyCancellable> = []
-    private var shown: ObjectIdentifier?
+    private var shown: MLNShape?
     private var isExplore = false
     private var drawn: Date?
     private let model = PPModel.shared
@@ -273,9 +273,8 @@ final class PPOverlay {
     func moved() { refresh(wait: 0.4) }
 
     private func draw(_ s: MLNShape?) {
-        let id = s.map(ObjectIdentifier.init)
-        guard id != shown, let src = map?.style?.source(withIdentifier: "sb-protected") as? MLNShapeSource else { return }
-        shown = id
+        guard s !== shown, let src = map?.style?.source(withIdentifier: "sb-protected") as? MLNShapeSource else { return }
+        shown = s
         src.shape = s
         drawn = s == nil ? nil : Date()
     }
