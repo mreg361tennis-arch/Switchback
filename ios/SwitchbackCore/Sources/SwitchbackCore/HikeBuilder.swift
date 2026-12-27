@@ -128,7 +128,7 @@ public enum HikeBuilder {
 
         // named trails: their words, kept only when no other named trail's words hold them
         var named: [String: Set<String>] = [:]
-        for (lid, t) in b.trailInfo where Geo.distance(t.start, here) <= area {
+        for (lid, t) in b.trailInfo.sorted(by: { $0.key < $1.key }) where Geo.distance(t.start, here) <= area {
             for n in [t.name] + (t.aka ?? []) {
                 if let w = accounts(n, in: pw), w.count > (named[lid]?.count ?? 0) { named[lid] = w }
             }
@@ -197,7 +197,7 @@ public enum HikeBuilder {
             if d <= near, !starts.contains(where: { $0.node == n }) { starts.append((n, p.name, d)) }
         }
         // and the car park of each trail the name gives (some trailheads have no road of their own)
-        for lid in named.keys {
+        for lid in named.keys.sorted() {
             guard let pk = b.trailInfo[lid]?.parking, let sp = b.snap(pk.coord, within: 300) else { continue }
             let e = net.edges[sp.edge]
             let n = abs(sp.along - e.a0) <= abs(sp.along - e.a1) ? e.n0 : e.n1
@@ -205,11 +205,11 @@ public enum HikeBuilder {
             let d = targets.prefix(2000).map { Geo.distance($0, net.nodes[n]) }.min() ?? .infinity
             if d <= near { starts.append((n, pk.name.isEmpty ? "the \(b.trailInfo[lid]!.name) car park" : pk.name, d)) }
         }
-        starts.sort { $0.d < $1.d }
+        starts.sort { $0.d != $1.d ? $0.d < $1.d : $0.node < $1.node }
         starts.removeAll { blocked.contains($0.node) }
         starts = Array(starts.prefix(30))
         // a named trail with no trailhead or car park of ours (Shaw Peak #251): its own start, tried after the real ones
-        for lid in named.keys {
+        for lid in named.keys.sorted() {
             guard let t = b.trailInfo[lid], Geo.distance(t.start, here) <= area,
                   !starts.contains(where: { Geo.distance(net.nodes[$0.node], t.start) <= 1500 }),
                   let sp = b.snap(t.start, within: 100) else { continue }
@@ -242,7 +242,7 @@ public enum HikeBuilder {
                 let e = net.edges[sp.edge]
                 ends.insert(abs(sp.along - e.a0) <= abs(sp.along - e.a1) ? e.n0 : e.n1)
             }
-            for lid in named.keys {
+            for lid in named.keys.sorted() {
                 guard let pk = b.trailInfo[lid]?.parking, let sp = b.snap(pk.coord, within: 300) else { continue }
                 let e = net.edges[sp.edge]
                 ends.insert(abs(sp.along - e.a0) <= abs(sp.along - e.a1) ? e.n0 : e.n1)
@@ -281,7 +281,7 @@ public enum HikeBuilder {
                 by[e.line, default: 0] += e.length
                 if let w = relEdges[k] { by["rel:" + w.sorted().joined(separator: " "), default: 0] += e.length }
             }
-            for (l, m) in by where m >= 100 {
+            for (l, m) in by.sorted(by: { $0.key < $1.key }) where m >= 100 {
                 if l.hasPrefix("rel:") { words.formUnion(l.dropFirst(4).split(separator: " ").map(String.init)) }
                 else if let w = named[l] { words.formUnion(w) }
             }
@@ -311,7 +311,7 @@ public enum HikeBuilder {
                 }
                 if loop {
                     var seen = Set<Int>()
-                    for u in walk.keys {
+                    for u in walk.keys.sorted() {
                         for (v, k) in b.adj[u] where !seen.contains(k) {
                             seen.insert(k)
                             guard let wu = walk[u], let wv = walk[v], prev[u]?.k != k, prev[v]?.k != k else { continue }
@@ -331,7 +331,7 @@ public enum HikeBuilder {
                     }
                 } else if oneWay {
                     // one way: to another trailhead or car park, or to a place the name gives
-                    for (v, w) in walk where abs(w - L) <= 0.15 * L && v != s {
+                    for (v, w) in walk.sorted(by: { $0.key < $1.key }) where abs(w - L) <= 0.15 * L && v != s {
                         let atGoal = goals.contains { Geo.distance(net.nodes[v], $0.0.coord) <= reach($0.0) }
                         guard ends.contains(v) || atGoal else { continue }
                         let r = path(to: v), st = stats(r)
@@ -341,7 +341,7 @@ public enum HikeBuilder {
                         cands.append(Cand(start: sname, edges: r, turn: nil, cheap: cov + 0.4 * st.namedM / max(1, st.len) - 2 * abs(w - L) / L, oneWay: true))
                     }
                 } else {
-                    for (v, w) in walk where abs(2 * w - L) <= 0.15 * L {
+                    for (v, w) in walk.sorted(by: { $0.key < $1.key }) where abs(2 * w - L) <= 0.15 * L {
                         let r = path(to: v), st = stats(r)
                         var words = st.words
                         for (p, pw) in goals where Geo.distance(net.nodes[v], p.coord) <= reach(p) {
@@ -418,7 +418,13 @@ public enum HikeBuilder {
                 }
             }
         }
-        cands.sort { $0.cheap > $1.cheap }
+        // ties broken by start and stretches, never by memory order: the same hike gives the same routes every run
+        cands.sort { a, b in
+            if a.cheap != b.cheap { return a.cheap > b.cheap }
+            if a.start != b.start { return a.start < b.start }
+            if a.edges.count != b.edges.count { return a.edges.count < b.edges.count }
+            return a.edges.map(\.k).lexicographicallyPrecedes(b.edges.map(\.k))
+        }
         var out: [(Built, Set<Int>)] = []
         var outWalk: [Bool] = [], outStart: [String] = []     // which out entries the walk search found, and their starts
         for c in Array(cands.filter { !$0.walk }.prefix(40)) + Array(cands.filter(\.walk).prefix(40)) {
@@ -501,14 +507,14 @@ public enum HikeBuilder {
             t.routeType = c.turn != nil ? .outAndBack : .loop     // a one-way route reads as point to point by its ends
             // a mapped route the name gives says more than the trail names its stretches carry
             let relM = c.edges.reduce(into: [String: Double]()) { m, e in if let n = relName[e.k] { m[n, default: 0] += net.edges[e.k].length } }
-            let mainRel = relM.max { $0.value < $1.value }.flatMap { $0.value >= 0.3 * st.len ? $0.key : nil }
+            let mainRel = relM.max { $0.value != $1.value ? $0.value < $1.value : $0.key > $1.key }.flatMap { $0.value >= 0.3 * st.len ? $0.key : nil }
             let along = mainRel.map { "the \($0) route as mapped on OpenStreetMap" } ?? b.namesInOrder(pieces).joined(separator: " and ")
             t.subtitle = "Built to match"
             // where to drive: the trailhead or car park it starts at, when that has a road (else the card finds the nearest)
             if let pk = places.first(where: { $0.kind == "trailhead" && $0.drivable == true && Geo.distance($0.coord, t.start) <= 150 }) {
                 let at = pk.driveTo ?? pk.coord
                 t.parking = TrailParking(name: pk.name, coord: at, distM: Geo.distance(at, t.start))
-            } else if let pk = named.keys.compactMap({ b.trailInfo[$0]?.parking }).first(where: { Geo.distance($0.coord, t.start) <= 300 }) {
+            } else if let pk = named.keys.sorted().compactMap({ b.trailInfo[$0]?.parking }).first(where: { Geo.distance($0.coord, t.start) <= 300 }) {
                 t.parking = pk
             }
             t.matchNote = "Built to match, not verified: no route of ours has this name, so Switchback built one from \(c.start)"
@@ -524,7 +530,10 @@ public enum HikeBuilder {
         if out.indices.contains(where: { !outWalk[$0] && out[$0].0.fits && !outStart[$0].hasSuffix(" start") }) {
             for i in out.indices where outWalk[i] { out[i].0.fits = false }
         }
-        var res = out.map(\.0).sorted { $0.score > $1.score }
+        var res = out.map(\.0).sorted { a, b in
+            a.score != b.score ? a.score > b.score
+                : a.trail.start.lon != b.trail.start.lon ? a.trail.start.lon < b.trail.start.lon : a.trail.lengthM < b.trail.lengthM
+        }
         if let top = res.first(where: \.fits)?.score {
             for i in res.indices where res[i].fits && res[i].score < top - 0.15 { res[i].fits = false }
         }
