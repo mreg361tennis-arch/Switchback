@@ -251,7 +251,8 @@ public enum HikeBuilder {
         // what the web's text named: the trailhead counts most (the research's strongest extra fact), the order of the
         // trails only breaks ties; a name only counts where our own map has it
         // a mapped trailhead can carry several names ("Spur Cross Trail Trailhead;Metate Trail Trailhead")
-        func sameTH(_ w: String, _ n: String) -> Bool { n.split(separator: ";").contains { TrailMatcher.nameScore(w, String($0)) >= 0.6 } }
+        // where a trail's line begins ("the Spur Cross Trail start") is no trailhead, whatever its words
+        func sameTH(_ w: String, _ n: String) -> Bool { !n.hasSuffix(" start") && n.split(separator: ";").contains { TrailMatcher.nameScore(w, String($0)) >= 0.6 } }
         let thNamed: [LonLat] = web?.trailhead.map { w in
             places.filter { $0.kind == "trailhead" && sameTH(w, $0.name) }.map(\.coord) } ?? []
         func webBonus(_ start: String, _ at: LonLat?, _ names: [String]) -> Double {
@@ -415,7 +416,7 @@ public enum HikeBuilder {
         }
         cands.sort { $0.cheap > $1.cheap }
         var out: [(Built, Set<Int>)] = []
-        var outWalk: [Bool] = []     // which out entries the walk search found
+        var outWalk: [Bool] = [], outStart: [String] = []     // which out entries the walk search found, and their starts
         for c in Array(cands.filter { !$0.walk }.prefix(40)) + Array(cands.filter(\.walk).prefix(40)) {
             let st = stats(c.edges)
             var words = st.words
@@ -490,6 +491,7 @@ public enum HikeBuilder {
             if out.contains(where: dup), !fits || out.contains(where: { dup($0) && $0.0.fits }) { continue }
             let keep = out.map { !dup($0) }
             outWalk = zip(outWalk, keep).filter(\.1).map(\.0)
+            outStart = zip(outStart, keep).filter(\.1).map(\.0)
             out.removeAll(where: dup)
             t.source = "alltrails"
             t.routeType = c.turn != nil ? .outAndBack : .loop     // a one-way route reads as point to point by its ends
@@ -508,13 +510,14 @@ public enum HikeBuilder {
             t.matchNote = "Built to match, not verified: no route of ours has this name, so Switchback built one from \(c.start)"
                 + (along.isEmpty ? "" : " on \(along)") + (place.map { c.oneWay ? ", ending at \($0.name)" : ", turning around at \($0.name)" } ?? "")
                 + ". Not AllTrails' own line. " + ProbableRoute.compare(page, t)
-            outWalk.append(c.walk)
+            outWalk.append(c.walk); outStart.append(c.start)
             out.append((Built(trail: t, fits: fits, score: score, coverage: cov, namedShare: share), ks))
         }
         // a fitting walk far behind the best fitting one isn't offered as a second choice: the clearly better one stands
         // 0.7.5 known-answer test (56 loops): the walk search is a fallback. Used only when no other walk fits,
         // from real trailheads, with at most 10% walked twice: 14 right and 7 another hike, against 14 and 15 when mixed in
-        if out.indices.contains(where: { !outWalk[$0] && out[$0].0.fits }) {
+        // (an old-search fit only from where a trail's line begins doesn't count: a walk from a real trailhead stays)
+        if out.indices.contains(where: { !outWalk[$0] && out[$0].0.fits && !outStart[$0].hasSuffix(" start") }) {
             for i in out.indices where outWalk[i] { out[i].0.fits = false }
         }
         var res = out.map(\.0).sorted { $0.score > $1.score }
