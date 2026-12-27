@@ -30,6 +30,8 @@ final class ProtectedPlanetTests: XCTestCase {
         app.launch()
         XCTAssertTrue(says(app, "December 2026"), "no credit with the release on the map")
         sleep(3); shot(app, "pp-1-live")
+        app.tabBars.buttons["Navigate"].tap(); sleep(5); shot(app, "pp-1b-navigate")
+        app.tabBars.buttons["Explore"].tap(); sleep(1)
         try openSheet(app)
         XCTAssertTrue(text(app, "3 protected areas on the map"))
         app.textFields["ppName"].tap(); app.textFields["ppName"].typeText("Sedona\n")
