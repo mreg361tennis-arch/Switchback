@@ -640,6 +640,15 @@ def road_links(lines: List[List[Coord]], points: List[Coord], roads: List[List[C
         xy = [(c.x, c.y) for c in cut]
         if a < a0:
             xy = xy[::-1]   # from the trailhead
+        # end exactly on the trail: the road only comes within ROAD_TOUCH_M of it, more than the 15 m at which lines
+        # are joined (the Spur Cross lot's road stopped 20 m short of Spur Cross Trail, so it joined nothing)
+        tip = Point(xy[-1])
+        near = [lgeo[int(i)] for i in ltree.query(tip, predicate="dwithin", distance=ROAD_TOUCH_M + 1)]
+        if near:
+            g = min(near, key=lambda h: h.distance(tip))
+            q = g.interpolate(g.project(tip))
+            if q.distance(tip) > 0.5:
+                xy.append((q.x, q.y))
         out.append([proj.inv(c) for c in xy])
     # trailhead to trailhead along one road, up to ROAD_PAIR_M (the Spur Cross lot to the Dragon Fly trailhead);
     # trailheads only, not every car park (a town's lots would join each other by the hundred)

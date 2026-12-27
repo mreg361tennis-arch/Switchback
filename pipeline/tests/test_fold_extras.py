@@ -70,3 +70,12 @@ def test_road_link_between_two_trailheads_on_one_road():
     assert len(links) == 1
     L = sum(network.haversine_m(p, q) for p, q in zip(links[0], links[0][1:]))
     assert 380 < L < 450
+
+
+def test_road_link_ends_on_the_trail_it_meets():
+    from switchback_data import network
+    trail = [(-111.95, 33.89), (-111.95, 33.895)]
+    road = [(-111.9515, 33.8900), (-111.9515, 33.8915), (-111.9502, 33.8915)]   # stops about 18 m short of the trail
+    links = network.road_links([trail], [(-111.9515, 33.8901)], [road])
+    assert len(links) == 1
+    assert abs(links[0][-1][0] - (-111.95)) < 1e-6           # its last point lies on the trail line
