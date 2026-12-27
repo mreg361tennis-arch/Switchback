@@ -332,6 +332,46 @@ public enum HikeBuilder {
                 }
             }
         }
+        // 0.7.5: walks that collect every name the page gives (loops and one-way hikes); the search above can't
+        if loop || oneWay {
+            let orderW = Array(order.prefix(30))
+            func bits(_ ws: Set<String>) -> UInt32 {
+                var m: UInt32 = 0
+                for (i, o) in orderW.enumerated() where ws.contains(where: { TrailMatcher.near($0, o) }) { m |= 1 << UInt32(i) }
+                for i in 0..<max(0, min(29, orderW.count - 1)) where ws.contains(orderW[i] + orderW[i + 1]) { m |= 3 << UInt32(i) }
+                return m
+            }
+            var lineBits: [String: UInt32] = [:]
+            for (l, w) in named { lineBits[l] = bits(w) }
+            var em = [UInt32](repeating: 0, count: net.edges.count), en = [Bool](repeating: false, count: net.edges.count)
+            for (k, e) in net.edges.enumerated() {
+                if let m = lineBits[e.line] { em[k] = m; en[k] = true }
+                if let w = relEdges[k] { em[k] |= bits(w); en[k] = true }
+            }
+            var nm = [UInt32](repeating: 0, count: net.nodes.count)
+            for (p, w) in goals where !(loop && ["canyon", "creek", "tank", "lake"].contains(p.kind)) {
+                let r = loop ? 200 : reach(p), m = bits(w)
+                for i in net.nodes.indices where abs(net.nodes[i].lat - p.coord.lat) <= r / 111_195 && Geo.distance(net.nodes[i], p.coord) <= r { nm[i] |= m }
+            }
+            var walkEnds = ends
+            if oneWay { for (p, _) in goals { for i in net.nodes.indices where abs(net.nodes[i].lat - p.coord.lat) <= 0.005 && Geo.distance(net.nodes[i], p.coord) <= reach(p) { walkEnds.insert(i) } } }
+            let input = WalkSearch.Input(adj: b.adj, length: net.edges.map(\.length), edgeMask: em, edgeNamed: en, nodeMask: nm,
+                                         blocked: blocked, ends: walkEnds)
+            let deadline = t0.addingTimeInterval(timeLimit + 2)
+            for (s, sname, _) in starts.prefix(12) {
+                if Date() > deadline { break }
+                for es in WalkSearch.run(input, start: s, length: L, oneWay: oneWay, maxRepeat: loop ? 0.3 : 0.2, deadline: deadline) {
+                    var cur = s, r: [(k: Int, fwd: Bool)] = []
+                    for k in es { let e = net.edges[k]; let f = e.n0 == cur; r.append((k, f)); cur = f ? e.n1 : e.n0 }
+                    let st = stats(r)
+                    var words = st.words
+                    for (p, pw) in goals where passes(p, st.nodes) { words.formUnion(pw) }
+                    let cov = Double(covered(words, page: order)) / Double(order.count)
+                    cands.append(Cand(start: sname, edges: r, turn: nil, cheap: cov + 0.4 * st.namedM / max(1, st.len) - 2 * abs(st.len - L) / L,
+                                      oneWay: oneWay))
+                }
+            }
+        }
         cands.sort { $0.cheap > $1.cheap }
         var out: [(Built, Set<Int>)] = []
         for c in cands.prefix(40) {
