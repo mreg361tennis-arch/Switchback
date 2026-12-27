@@ -79,3 +79,14 @@ def test_road_link_ends_on_the_trail_it_meets():
     links = network.road_links([trail], [(-111.9515, 33.8901)], [road])
     assert len(links) == 1
     assert abs(links[0][-1][0] - (-111.95)) < 1e-6           # its last point lies on the trail line
+
+
+def test_long_section_measured_inside_the_area_only():
+    # a section that runs far beyond the area: inside it lies on our trail, so it is folded
+    ours = {"name": "Ozark Trail", "source": "osm", "coords": [[-91.0, 37.0], [-90.99, 37.0]], "start": [-91.0, 37.0]}
+    sec = {"name": "Current River Section Trail", "source": "mosec",
+           "coords": [[-91.0, 37.0], [-90.99, 37.0], [-90.9, 37.1], [-90.8, 37.2]], "start": [-91.0, 37.0]}
+    keep, folded = fold_covered_extras([ours, sec], ["mosec"])
+    assert sec in keep
+    keep, folded = fold_covered_extras([ours, sec], ["mosec"], bbox=[-91.01, 36.99, -90.9895, 37.01])
+    assert sec not in keep and folded == [("Current River Section Trail", "Ozark Trail")]

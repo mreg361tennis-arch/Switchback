@@ -322,10 +322,13 @@ def build_trails(chosen: Sequence[Candidate], sampler: TerrainSampler,
 
 
 def fold_covered_extras(trails: List[dict], extra_sources: Iterable[str], within_m: float = 30.0,
-                        share: float = 0.7, step_m: float = 20.0) -> Tuple[List[dict], List[Tuple[str, str]]]:
+                        share: float = 0.7, step_m: float = 20.0,
+                        bbox: Optional[List[float]] = None) -> Tuple[List[dict], List[Tuple[str, str]]]:
     """A trail from an extra official layer that lies mostly on one of our named trails is the same path under
     another name, so it is not listed twice: it is dropped and its name is kept on that trail as `aka`.
-    Coverage counts only our named trails, so a layer line that names an unnamed path stays a trail."""
+    Coverage counts only our named trails, so a layer line that names an unnamed path stays a trail.
+    With `bbox` (the area this build read), only the part of the layer line inside it is measured: a 60 mi
+    Ozark Trail section runs far beyond the OpenStreetMap lines one square reads."""
     extra_sources = set(extra_sources)
     base = [t for t in trails if t.get("source") not in extra_sources and len(t.get("coords") or []) > 1]
     if not extra_sources or not base:
@@ -344,6 +347,10 @@ def fold_covered_extras(trails: List[dict], extra_sources: Iterable[str], within
         line = shapely.LineString([(x * kx, y * ky) for x, y in cs])
         n = max(2, int(line.length / step_m) + 1)
         pts = [line.interpolate(i * line.length / (n - 1)) for i in range(n)]
+        if bbox:
+            inside = [p for p in pts if bbox[0] <= p.x / kx <= bbox[2] and bbox[1] <= p.y / ky <= bbox[3]]
+            if len(inside) >= 2:
+                pts, n = inside, len(inside)
         hits: Dict[int, int] = defaultdict(int)
         covered = 0
         for p in pts:
