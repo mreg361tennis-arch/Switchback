@@ -257,7 +257,7 @@ final class PPOverlay {
             credit.font = .systemFont(ofSize: 9.5, weight: .medium)
             credit.textColor = color
             credit.backgroundColor = UIColor.white.withAlphaComponent(0.8)
-            credit.numberOfLines = 2
+            credit.numberOfLines = 3   // the note on its own line, then a credit that can take two
             credit.isHidden = true
             credit.accessibilityIdentifier = "protectedCredit"
             credit.translatesAutoresizingMaskIntoConstraints = false
@@ -291,8 +291,7 @@ final class PPOverlay {
     }
 
     private func say(_ extra: String?, release: PPRelease?) {
-        var t = " Protected areas: UNEP-WCMC and IUCN, \(release?.label ?? "release unknown"), protectedplanet.net "
-        if let extra { t += "\n \(extra) " }
+        let t = (extra.map { $0 + "\n" } ?? "") + "Protected areas: UNEP-WCMC and IUCN, \(release?.label ?? "release unknown"), protectedplanet.net"
         credit.text = t
         credit.isHidden = false
         if Config.isUITest { model.shownCredit = t }

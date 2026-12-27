@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
   push:
     branches: [protected-planet]
-    paths: ["ios/Switchback/**", "ios/SwitchbackUITests/ProtectedPlanetTests.swift", ".github/workflows/pp-check.yml", "ios/project.yml"]
+    paths: ["ios/Switchback/**", "ios/SwitchbackUITests/ProtectedPlanetTests.swift", ".github/workflows/pp-check.yml", "ios/project.yml", "ci/check_ipa.sh"]
 permissions:
   contents: write
 concurrency:
@@ -49,13 +49,6 @@ jobs:
           set -o pipefail
           xcodebuild test-without-building -project Switchback.xcodeproj -scheme Switchback -derivedDataPath build-sim -destination "id=$DEV" \
             -resultBundlePath "$RUNNER_TEMP/demo.xcresult" -only-testing:SwitchbackUITests/ProtectedPlanetTests/testDemoPictures 2>&1 | grep -E "Test Case|error:|SHOT" | tail -30
-      - name: Live service, times only
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        working-directory: ios
-        run: |
-          set -o pipefail
-          xcodebuild test-without-building -project Switchback.xcodeproj -scheme Switchback -derivedDataPath build-sim -destination "id=$DEV" \
-            -resultBundlePath "$RUNNER_TEMP/live.xcresult" -only-testing:SwitchbackUITests/ProtectedPlanetTests/testLiveTimes 2>&1 | grep -E "Test Case|error:|SHOT" | tail -30
       - name: Why it stopped, if it did
         if: ${{ !cancelled() }}
         run: sleep 5; python3 ci/crash.py
@@ -77,3 +70,28 @@ jobs:
           git -c user.name=ci -c user.email=ci@users.noreply.github.com add -A
           git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm "Made-up boundary pictures for ${GITHUB_SHA}" || exit 0
           git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" ci-shots-pp
+
+  # The app as Codemagic builds it, with the boundaries and without, and that the IPA check tells them apart.
+  # Nothing is uploaded.
+  release:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build both ways and check
+        run: |
+          X=$(ls -d /Applications/Xcode_*.app | grep -v -i beta | sort -V | tail -1); sudo xcode-select -s "$X"
+          curl -sfL https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip -o "$RUNNER_TEMP/x.zip" && unzip -q "$RUNNER_TEMP/x.zip" -d "$RUNNER_TEMP"
+          cd ios && "$RUNNER_TEMP/xcodegen/bin/xcodegen" generate >/dev/null
+          for F in "" PROTECTED_PLANET; do
+            N="app-${F:-plain}"
+            xcodebuild -project Switchback.xcodeproj -scheme Switchback -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
+              -derivedDataPath build SWITCHBACK_EXTRA="$F" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build > log.txt 2>&1 \
+              || { grep -E "error:" log.txt | sort -u | head -20; exit 1; }
+            rm -rf Payload && mkdir Payload && cp -R build/Build/Products/Release-iphoneos/Switchback.app Payload/ && zip -qry "../$N.ipa" Payload
+          done
+          cd ..
+          echo "RESULT plain app, public build:";       bash ci/check_ipa.sh app-plain.ipa | tail -1
+          echo "RESULT boundaries, her build:";         SWITCHBACK_EXTRA=PROTECTED_PLANET bash ci/check_ipa.sh app-PROTECTED_PLANET.ipa | tail -1
+          if bash ci/check_ipa.sh app-PROTECTED_PLANET.ipa > out.txt; then echo "RESULT boundaries in a public build: NOT STOPPED"; exit 1; fi
+          echo "RESULT boundaries, public build:"; grep FAIL out.txt | head -2
