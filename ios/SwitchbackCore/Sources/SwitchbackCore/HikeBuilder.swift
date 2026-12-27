@@ -538,14 +538,14 @@ public enum HikeBuilder {
         // 0.7.5 known-answer test (56 loops): the walk search is a fallback. Used only when no other walk fits,
         // from real trailheads, with at most 10% walked twice: 14 right and 7 another hike, against 14 and 15 when mixed in
         // (an old-search fit only from where a trail's line begins doesn't count: a walk from a real trailhead stays)
-        // ...unless the walk search found a clearly better fit than the other search did
-        let oldBest = out.indices.filter { !outWalk[$0] && out[$0].0.fits && !outStart[$0].hasSuffix(" start") }.map { out[$0].0.score }.max()
-        let walkBest = out.indices.filter { outWalk[$0] && out[$0].0.fits }.map { out[$0].0.score }.max()
-        if let o = oldBest, o >= (walkBest ?? -.infinity) {
+        // (letting a higher-scoring walk fit win instead gave more wrong hikes on the 56 known loops: 8 against 7)
+        if out.indices.contains(where: { !outWalk[$0] && out[$0].0.fits && !outStart[$0].hasSuffix(" start") }) {
             for i in out.indices where outWalk[i] { out[i].0.fits = false }
         }
         var res: [Built] = out.map { $0.0 }
+        // fits first, so the four kept always hold the fits there are
         res.sort { (a: Built, b: Built) -> Bool in
+            if a.fits != b.fits { return a.fits }
             if a.score != b.score { return a.score > b.score }
             if a.trail.start.lon != b.trail.start.lon { return a.trail.start.lon < b.trail.start.lon }
             return a.trail.lengthM < b.trail.lengthM
