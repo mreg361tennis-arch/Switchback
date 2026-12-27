@@ -348,6 +348,19 @@ public enum HikeBuilder {
                 if let m = lineBits[e.line] { em[k] = m; en[k] = true }
                 if let w = relEdges[k] { em[k] |= bits(w); en[k] = true }
             }
+            // a stretch two trails share (Spur Cross and Maricopa Trail on one path) counts for both names: each copy
+            // carries the words of all
+            var same: [String: [Int]] = [:], namedMate: [Int: Int] = [:]
+            for (k, e) in net.edges.enumerated() where e.n0 != e.n1 { same["\(min(e.n0, e.n1))-\(max(e.n0, e.n1))", default: []].append(k) }
+            for ks in same.values where ks.count > 1 {
+                for k in ks {
+                    let mates = ks.filter { abs(net.edges[$0].length - net.edges[k].length) <= 0.1 * max(net.edges[k].length, 20) }
+                    em[k] = mates.reduce(em[k]) { $0 | em[$1] }
+                    if mates.contains(where: { en[$0] }) { en[k] = true }
+                    // walked on the copy the name gives, so the card and the checks see that trail
+                    if named[net.edges[k].line] == nil, let m = mates.first(where: { named[net.edges[$0].line] != nil }) { namedMate[k] = m }
+                }
+            }
             var nm = [UInt32](repeating: 0, count: net.nodes.count)
             for (p, w) in goals where !(loop && ["canyon", "creek", "tank", "lake"].contains(p.kind)) {
                 let r = loop ? 200 : reach(p), m = bits(w)
@@ -362,7 +375,10 @@ public enum HikeBuilder {
                 if Date() > deadline { break }
                 for es in WalkSearch.run(input, start: s, length: L, oneWay: oneWay, maxRepeat: loop ? 0.3 : 0.2, deadline: deadline) {
                     var cur = s, r: [(k: Int, fwd: Bool)] = []
-                    for k in es { let e = net.edges[k]; let f = e.n0 == cur; r.append((k, f)); cur = f ? e.n1 : e.n0 }
+                    for k0 in es {
+                        let k = namedMate[k0] ?? k0
+                        let e = net.edges[k]; let f = e.n0 == cur; r.append((k, f)); cur = f ? e.n1 : e.n0
+                    }
                     let st = stats(r)
                     var words = st.words
                     for (p, pw) in goals where passes(p, st.nodes) { words.formUnion(pw) }
