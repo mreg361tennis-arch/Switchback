@@ -412,7 +412,11 @@ public enum HikeBuilder {
             if !climbOK, c.turn == nil, !c.oneWay, climbs(t.lossM) { t = t.reversed(); climbOK = true }
             // 1,000 ft or more off the page's climb is never offered as that hike, not even as a probable route
             if G > 0, abs(t.gainM - G) * 3.28084 >= ClimbLimit.rejectFt { continue }
+            // stretches walked twice on a loop or one-way walk count against it (0.7.5 ranking: few extra or repeated stretches)
+            let uniqueM = Set(c.edges.map(\.k)).reduce(0.0) { $0 + net.edges[$1].length }
+            let rep = c.turn == nil ? max(0, 1 - uniqueM / max(1, st.len)) : 0
             let score = cov + 0.4 * share - 2 * le - (climbOK ? 0 : 0.35) + (place != nil ? 0.3 : 0)
+                - 0.5 * (1 - min(1, share)) - 0.4 * max(0, rep - 0.1)
             // the whole name on the route and the place it names reached: more room for distance (15%) and for
             // stretches the name doesn't give (half named); the card still says not verified and shows both distances
             // a loop that uses every named trail the name gives near the start: less of it has to be on them
@@ -461,6 +465,11 @@ public enum HikeBuilder {
                 + ". Not AllTrails' own line. " + ProbableRoute.compare(page, t)
             out.append((Built(trail: t, fits: fits, score: score, coverage: cov, namedShare: share), ks))
         }
-        return out.map(\.0).sorted { $0.score > $1.score }.prefix(4).map { $0 }
+        // a fitting walk far behind the best fitting one isn't offered as a second choice: the clearly better one stands
+        var res = out.map(\.0).sorted { $0.score > $1.score }
+        if let top = res.first(where: \.fits)?.score {
+            for i in res.indices where res[i].fits && res[i].score < top - 0.15 { res[i].fits = false }
+        }
+        return Array(res.prefix(4))
     }
 }
