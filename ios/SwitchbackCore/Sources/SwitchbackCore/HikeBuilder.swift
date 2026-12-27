@@ -136,6 +136,12 @@ public enum HikeBuilder {
         // a trail whose words sit inside another's is left out ("Mesa Trail" beside "Brins Mesa Trail"), unless the
         // other only adds land words: the same trail by another name ("Romero Trail", "Romero Canyon Trail")
         named = named.filter { _, w in !sets.contains { w.isStrictSubset(of: $0) && !$0.subtracting(w).isSubset(of: landWords) } }
+        // drawn pieces of a named trail that its walking line leaves out (branches, parts past a gap) count as that trail
+        if let cn = net.connectorNames {
+            var byName: [String: Set<String>] = [:]
+            for (lid, w) in named { if let n = b.trailInfo[lid]?.name { byName[n] = w } }
+            for (i, n) in cn.enumerated() where !n.isEmpty && n != "road" { if let w = byName[n] { named["c\(i)"] = w } }
+        }
         // routes the name gives: their stretches count as named, their members too
         var relEdges: [Int: Set<String>] = [:], relName: [Int: String] = [:]
         for r in routes where Geo.distance(r.start, here) <= area || Geo.distance(r.end, here) <= area {

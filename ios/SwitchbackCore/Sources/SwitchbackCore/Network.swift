@@ -34,8 +34,18 @@ public struct TrailNetwork: Codable, Sendable {
     public var nodes: [LonLat]
     public var connectors: [[LonLat]]
     public var edges: [NetEdge]
-    public init(nodes: [LonLat], connectors: [[LonLat]], edges: [NetEdge]) {
+    /// For each connector: "" for an unnamed path, a trail's name for a drawn piece of that trail that its walking
+    /// line leaves out, "road" for a short road link from a trailhead. Older data has none.
+    public var connectorNames: [String]?
+    /// Heights (m) at each point of a connector, where the data gives them (pieces and road links).
+    public var connectorEles: [[Double]]?
+    enum CodingKeys: String, CodingKey {
+        case nodes, connectors, edges
+        case connectorNames = "connector_names", connectorEles = "connector_eles"
+    }
+    public init(nodes: [LonLat], connectors: [[LonLat]], edges: [NetEdge], connectorNames: [String]? = nil, connectorEles: [[Double]]? = nil) {
         self.nodes = nodes; self.connectors = connectors; self.edges = edges
+        self.connectorNames = connectorNames; self.connectorEles = connectorEles
     }
 }
 
@@ -230,7 +240,17 @@ public final class RouteBuilder: @unchecked Sendable {
             let plen = t.routeType == .outAndBack ? t.oneWayM : t.lengthM
             if pd.count > 1, pl.length > 0 { profiles[t.id] = (pd, pe, (pd.last ?? plen) / pl.length) }
         }
-        for (i, c) in network.connectors.enumerated() { lines["c\(i)"] = Polyline(c); names["c\(i)"] = "" }
+        for (i, c) in network.connectors.enumerated() {
+            let pl = Polyline(c)
+            lines["c\(i)"] = pl
+            // a drawn piece of a trail keeps the trail's name, so a hike can count it; a road link reads "road"
+            names["c\(i)"] = network.connectorNames.flatMap { i < $0.count ? $0[i] : nil } ?? ""
+            if let es = network.connectorEles, i < es.count, es[i].count == c.count, c.count > 1, pl.length > 0 {
+                var d = [0.0]
+                for j in 1..<c.count { d.append(d[j - 1] + Geo.distance(c[j - 1], c[j])) }
+                profiles["c\(i)"] = (d, es[i], (d.last ?? pl.length) / pl.length)
+            }
+        }
         let network = places.isEmpty ? network : RouteBuilder.split(network, lines: lines, at: places)
         self.network = network
         self.lines = lines; self.names = names; self.profiles = profiles; self.trailInfo = info
