@@ -17,6 +17,7 @@ enum KeyStore {
     static let npsService = "io.github.mreg361tennis-arch.switchback.nps"
     static let tavilyService = "io.github.mreg361tennis-arch.switchback.tavily"
     static let exaService = "io.github.mreg361tennis-arch.switchback.exa"
+    static let privateDataService = "io.github.mreg361tennis-arch.switchback.privatedata"
 
     static func save(_ key: String, service: String = openRouterService) {
         delete(service: service)
@@ -888,6 +889,12 @@ struct SettingsView: View {
                        note: "Optional. Answers are read once, for names only, and not kept.", onChange: { keysTick += 1 })
             KeySection(title: "Hike look-up: Exa", service: KeyStore.exaService,
                        note: "Optional backup when Tavily doesn't answer, same use.", onChange: { keysTick += 1 })
+            KeySection(title: "Private trail data", service: KeyStore.privateDataService,
+                       note: "A read-only GitHub key for your private trail data (the state and USGS trails you approved). Kept only in this phone's Keychain and sent only to GitHub. Without it, the public trail data is used.",
+                       onChange: { Task { await store.refreshPrivateData() } })
+            if let s = store.privateDataStatus {
+                Section { Text(s).font(.footnote).foregroundStyle(.secondary) }
+            }
         }
         .navigationTitle("Settings")
     }
@@ -985,6 +992,8 @@ struct KeySection: View {
         case .rejected:
             KeyStore.delete(service: service); masked = nil; onChange()
             status = "That key didn't work. Check that no character is missing, then paste it again."
+        case .noAccess:
+            status = "Saved! The key works, but it can't read the private trail data yet: on GitHub, give it read access to the contents of switchback-state-data."
         case .unchecked: status = "Saved. It couldn't be checked yet (no signal, or the service is busy), so it stays as saved."
         }
     }
@@ -993,7 +1002,7 @@ struct KeySection: View {
 /// The cheapest call that shows a key works. A refusal (401, 403) means the key is wrong; anything else (no signal,
 /// a busy service) only means it couldn't be checked. The key goes only to its own service and is never shown or logged.
 enum KeyCheck {
-    enum Result { case works, rejected, unchecked }
+    enum Result { case works, rejected, noAccess, unchecked }
 
     static func run(service: String, key: String) async -> Result {
         switch service {
@@ -1012,6 +1021,13 @@ enum KeyCheck {
             return result(r)
         case KeyStore.exaService:
             return await call("https://api.exa.ai/search", headers: ["x-api-key": key], body: ["query": "hiking trail", "numResults": 1])
+        case KeyStore.privateDataService:
+            switch await PrivateData.repoVisible(key: key) {
+            case .notThere: return .works
+            case .keyRejected: return .rejected
+            case .noAccess: return .noAccess
+            default: return .unchecked
+            }
         default: return .unchecked
         }
     }

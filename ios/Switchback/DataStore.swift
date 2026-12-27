@@ -316,6 +316,12 @@ final class DataStore: ObservableObject {
     /// Trail and place names in all squares, for search.
     @Published private(set) var areaNames: [AreaName] = []
     @Published private(set) var loadingAreas: Set<String> = []
+    /// What happened with her private trail data (nil when there's no key or nothing to say).
+    @Published private(set) var privateDataStatus: String?
+    /// Squares published in her private trail data, by id, with their checksum.
+    private var privateSquares: [String: String] = UserDefaults.standard.dictionary(forKey: "privateSquares") as? [String: String] ?? [:]
+    /// The copy a square should have: her private one when there is one, else the public one.
+    private func wantedSha(_ e: RegionIndexEntry) -> String { privateSquares[e.id].map { "private-" + $0 } ?? e.bundleSha1 }
     /// The map she's looking at, widened: the squares there stay loaded.
     private var activeBox: [Double]? = UserDefaults.standard.array(forKey: "lastVisibleBox") as? [Double]
     /// Squares opened from search or a saved trail, kept loaded too (newest first).
@@ -386,8 +392,9 @@ final class DataStore: ObservableObject {
         }
         loadAreaLists()
         // squares on the phone that were rebuilt: fetch the new copy
+        await loadPrivateIndex()
         let stale = areas.filter { fm.fileExists(atPath: areaFile($0.id).path)
-            && UserDefaults.standard.string(forKey: "bundleSha1-\($0.id)") != $0.bundleSha1 }
+            && UserDefaults.standard.string(forKey: "bundleSha1-\($0.id)") != wantedSha($0) }
         for e in stale { _ = await fetchArea(e) }
         cleanOldAreas()
         loadLocal()
@@ -401,6 +408,15 @@ final class DataStore: ObservableObject {
         if loadingAreas.contains(e.id) { return false }
         loadingAreas.insert(e.id)
         defer { loadingAreas.remove(e.id) }
+        // her private copy first (the public square plus her approved trails); the public one if that fails
+        if let sha = privateSquares[e.id] {
+            if case .got(let d) = await PrivateData.fetch("squares/\(e.id).json.deflate"),
+               (try? (d as NSData).decompressed(using: .zlib)) != nil {
+                try? d.write(to: areaFile(e.id), options: .atomic)
+                UserDefaults.standard.set("private-" + sha, forKey: "bundleSha1-\(e.id)")
+                return true
+            }
+        }
         var req = URLRequest(url: e.bundleURL, timeoutInterval: 120)
         req.setValue(Config.userAgent, forHTTPHeaderField: "User-Agent")
         guard let (d, r) = try? await URLSession.shared.data(for: req), (r as? HTTPURLResponse)?.statusCode == 200,
@@ -408,6 +424,27 @@ final class DataStore: ObservableObject {
         try? d.write(to: areaFile(e.id), options: .atomic)
         UserDefaults.standard.set(e.bundleSha1, forKey: "bundleSha1-\(e.id)")
         return true
+    }
+
+    /// Which squares her private trail data has. Offline it keeps the last list; a missing, refused or
+    /// expired key empties it, so the public squares come back.
+    private func loadPrivateIndex() async {
+        let (sq, status) = await PrivateData.index()
+        if let sq {
+            privateSquares = sq
+            UserDefaults.standard.set(sq, forKey: "privateSquares")
+        }
+        if sq != nil || status != nil { privateDataStatus = status }
+    }
+
+    /// The key was saved or deleted: read the list again and swap the squares on the phone to the right copy.
+    func refreshPrivateData() async {
+        if Config.isOfflineTest { return }
+        await loadPrivateIndex()
+        let swap = areas.filter { fm.fileExists(atPath: areaFile($0.id).path)
+            && UserDefaults.standard.string(forKey: "bundleSha1-\($0.id)") != wantedSha($0) }
+        for e in swap { _ = await fetchArea(e) }
+        if !swap.isEmpty { loadLocal() }
     }
 
     /// The map moved: keep the squares on screen loaded, and download the ones she hasn't got.
