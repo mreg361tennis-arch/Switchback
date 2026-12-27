@@ -704,9 +704,19 @@ struct MatchChoiceSheet: View {
 enum WebLookup {
     static var hasKey: Bool { KeyStore.load(service: KeyStore.tavilyService) != nil || KeyStore.load(service: KeyStore.exaService) != nil }
 
+    /// "Spur Cross, Metate, Boca Grande, and Dragonfly Loop, Cave Creek, Arizona: 4.9 mile loop hike. Trailhead, parking,
+    /// and order of trails walked". Only the page's name, its town and state, distance and type: never its description.
     static func query(_ page: AllTrailsPage) -> String {
-        "\(page.name) hike \(page.region ?? "") trailhead and trails"
+        var q = page.name
+        for part in [page.near, page.region].compactMap({ $0 }) where !part.isEmpty && !q.localizedCaseInsensitiveContains(part) { q += ", " + part }
+        let type = page.routeType.map { $0 == "Out & back" ? "out-and-back" : $0.lowercased() } ?? ""
+        let len = page.miles.map { String(format: "%.1f mile ", $0) } ?? ""
+        return q + ": \(len)\(type.isEmpty ? "" : type + " ")hike. Trailhead, parking, and order of trails walked"
     }
+
+    /// Land managers first (their pages name trailheads and trails as signed); a general search when they say nothing.
+    static let managers = ["nps.gov", "fs.usda.gov", "blm.gov", "usgs.gov", "recreation.gov", "azstateparks.com", "mostateparks.com",
+                           "stateparks.utah.gov", "mdc.mo.gov", "maricopacountyparks.net", "pima.gov", "stlouiscountymo.gov"]
 
     static func tavily(_ page: AllTrailsPage) async -> String? {
         guard let key = KeyStore.load(service: KeyStore.tavilyService), let u = URL(string: "https://api.tavily.com/search") else { return nil }
@@ -714,11 +724,21 @@ enum WebLookup {
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
-        req.httpBody = try? JSONSerialization.data(withJSONObject: ["query": query(page), "max_results": 5, "include_answer": true, "search_depth": "basic"])
-        guard let (d, r) = try? await URLSession.shared.data(for: req), (r as? HTTPURLResponse)?.statusCode == 200,
-              let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { return nil }
-        let results = (o["results"] as? [[String: Any]] ?? []).compactMap { $0["content"] as? String }
-        return ([o["answer"] as? String ?? ""] + results).joined(separator: "\n")
+        func ask(_ domains: [String]?) async -> [String]? {
+            var body: [String: Any] = ["query": query(page), "max_results": 5, "include_answer": domains == nil, "search_depth": "basic"]
+            if let domains { body["include_domains"] = domains }
+            req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+            guard let (d, r) = try? await URLSession.shared.data(for: req), (r as? HTTPURLResponse)?.statusCode == 200,
+                  let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { return nil }
+            let results = (o["results"] as? [[String: Any]] ?? []).compactMap { $0["content"] as? String }
+            return [o["answer"] as? String ?? ""].filter { !$0.isEmpty } + results
+        }
+        // one credit each: the land managers' pages, then the whole web only when they don't mention the hike's name
+        let words = Set(TrailMatcher.tokens(page.name).filter { $0.count >= 4 && !["trail", "loop", "hike"].contains($0) })
+        if let m = await ask(managers), m.contains(where: { r in words.contains { r.lowercased().contains($0) } }) {
+            return m.joined(separator: "\n")
+        }
+        return await ask(nil)?.joined(separator: "\n")
     }
 
     static func exa(_ page: AllTrailsPage) async -> String? {
@@ -781,7 +801,8 @@ enum WebNames {
         let prompt = """
         Below are web search results about the hike "\(page.name)"\(page.region.map { " in \($0)" } ?? ""). Using ONLY the text below, \
         reply with JSON only: {"town": string or null, "trailhead": string or null, "trails": [strings]}. town is the town or area \
-        the hike is near, trailhead is the name of the trailhead it starts from, trails are the names of the trails it uses. \
+        the hike is near, trailhead is the name of the trailhead or parking area it starts from, trails are the names of the trails \
+        it uses, in the order they are walked from the trailhead. \
         Copy names exactly as the text writes them. If the text doesn't say, use null or an empty list. No coordinates.
 
         TEXT:
