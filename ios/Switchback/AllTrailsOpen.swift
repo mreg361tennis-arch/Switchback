@@ -206,15 +206,15 @@ extension AllTrailsBrowser {
                 return HikeBuilder.merge(cut, HikeBuilder.build(page, at: p, places: ps, builder: pl, land: land, id: id))
             }.value
             // a loop page: only routes that end where they start
-            let built = built.filter { !ProbableRoute.loopBroken(page, $0.trail) }
-            let fits = built.filter(\.fits)
+            let kept = built.filter { !ProbableRoute.loopBroken(page, $0.trail) }
+            let fits = kept.filter { $0.fits }
             if fits.count == 1 { card = fits[0].trail }
             if fits.count > 1 {
                 message = nil
                 choicePage = page; choices = fits.prefix(3).enumerated().map { i, f in var t = f.trail; t.id = id + "-\(i)"; return t }
                 return
             }
-            partial = built.first { $0.coverage >= 0.5 }
+            partial = kept.first { $0.coverage >= 0.5 }
         }
         // 3. a probable route: to a place the name gives, from our trails, a partly fitting built one, else live
         if card != nil {
