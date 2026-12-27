@@ -569,6 +569,7 @@ PIECE_MIN_M = 25.0
 ROAD_LINK_M = 400.0     # trailhead to trail along a road
 ROAD_NEAR_M = 40.0      # a trailhead this close to a road uses it
 ROAD_TOUCH_M = 25.0     # a road this close to a trail meets it
+ROAD_PAIR_M = 600.0     # trailhead to trailhead along a road
 
 
 def trail_pieces(trails: List[dict]) -> List[Tuple[str, List[Coord]]]:
@@ -639,4 +640,25 @@ def road_links(lines: List[List[Coord]], points: List[Coord], roads: List[List[C
         if a < a0:
             xy = xy[::-1]   # from the trailhead
         out.append([proj.inv(c) for c in xy])
+    # trailhead to trailhead along one road, up to ROAD_PAIR_M (the Spur Cross lot to the Dragon Fly trailhead)
+    pts = [Point(q) for q in proj.fwd(points)]
+    for i, pa in enumerate(pts):
+        for j in range(i + 1, len(pts)):
+            pb = pts[j]
+            if not (30 < pa.distance(pb) <= ROAD_PAIR_M):
+                continue
+            for k in rtree.query(pa, predicate="dwithin", distance=ROAD_NEAR_M):
+                r = rgeo[int(k)]
+                if r.distance(pb) > ROAD_NEAR_M:
+                    continue
+                a0, a1 = sorted((r.project(pa), r.project(pb)))
+                if a1 - a0 > 1.4 * ROAD_PAIR_M or a1 - a0 < 30:
+                    continue
+                key = (int(k), round(a0 / 20), round(a1 / 20))
+                if key in seen:
+                    continue
+                seen.add(key)
+                cut = [r.interpolate(a0)] + [Point(c) for c in r.coords if a0 < r.project(Point(c)) < a1] + [r.interpolate(a1)]
+                out.append([proj.inv((c.x, c.y)) for c in cut])
+                break
     return out

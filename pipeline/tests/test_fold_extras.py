@@ -59,3 +59,14 @@ def test_road_link_from_a_trailhead_no_path_reaches():
     L = sum(network.haversine_m(a, b) for a, b in zip(links[0], links[0][1:]))
     assert 250 < L < 400
     assert network.haversine_m(links[0][0], th) < 30
+
+
+def test_road_link_between_two_trailheads_on_one_road():
+    from switchback_data import network
+    trail = [(-111.90, 33.90), (-111.90, 33.905)]           # far away: no trailhead-to-trail link
+    road = [(-111.96, 33.888), (-111.95, 33.888), (-111.94, 33.888)]
+    a, b = (-111.952, 33.8881), (-111.9475, 33.8879)         # about 415 m apart, both on the road
+    links = network.road_links([trail], [a, b], [road])
+    assert len(links) == 1
+    L = sum(network.haversine_m(p, q) for p, q in zip(links[0], links[0][1:]))
+    assert 380 < L < 450
