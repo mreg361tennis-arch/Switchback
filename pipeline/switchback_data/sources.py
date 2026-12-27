@@ -36,9 +36,18 @@ def download(url: str, path: str) -> str:
                 os.replace(tmp, path)
             return path
         except Exception as e:  # transient network errors on hosted runners
+            print(f"download retry {attempt + 1} for {url}: {e}", flush=True)
+            if attempt == 1:
+                # "Network is unreachable" on some runners is the IPv6 route (Dec 27 2026): curl over IPv4
+                try:
+                    subprocess.run(["curl", "-4", "-fsSL", "--retry", "4", "--retry-all-errors", "--retry-delay", "15",
+                                    "-o", path + ".part", url], check=True, timeout=1800)
+                    os.replace(path + ".part", path)
+                    return path
+                except Exception as e2:
+                    print(f"curl over IPv4 failed too for {url}: {e2}", flush=True)
             if attempt == 4:
                 raise
-            print(f"download retry {attempt + 1} for {url}: {e}", flush=True)
             time.sleep(15 * (attempt + 1))
     return path
 
