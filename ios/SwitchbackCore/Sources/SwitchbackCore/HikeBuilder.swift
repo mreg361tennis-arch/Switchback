@@ -427,6 +427,11 @@ public enum HikeBuilder {
         }
         var out: [(Built, Set<Int>)] = []
         var outWalk: [Bool] = [], outStart: [String] = []     // which out entries the walk search found, and their starts
+        // the same stretches from the same start (a loop and its reverse) take one place, so the 40 kept are different walks
+        var seenWalks = Set<String>()
+        cands = cands.filter { c in
+            seenWalks.insert(c.start + "|" + c.edges.map(\.k).sorted().map(String.init).joined(separator: ",") + (c.turn.map { "|\($0)" } ?? "")).inserted
+        }
         for c in Array(cands.filter { !$0.walk }.prefix(40)) + Array(cands.filter(\.walk).prefix(40)) {
             let st = stats(c.edges)
             var words = st.words
