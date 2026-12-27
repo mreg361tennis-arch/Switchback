@@ -233,7 +233,7 @@ public enum HikeBuilder {
             return namedLines.contains { $0.project(at).distanceFromLine <= 400 }
         }
 
-        struct Cand { var start: String; var edges: [(k: Int, fwd: Bool)]; var turn: Int?; var cheap: Double; var oneWay = false }
+        struct Cand { var start: String; var edges: [(k: Int, fwd: Bool)]; var turn: Int?; var cheap: Double; var oneWay = false; var walk = false }
         // where a one-way hike can end: any trailhead with a road or car park, or a named trail's car park
         var ends = Set(starts.map(\.node))
         if oneWay {
@@ -395,9 +395,10 @@ public enum HikeBuilder {
             let firstStarts = web?.trailhead == nil ? starts : starts.filter { st in sameTH(web!.trailhead!, st.name)
                 || thNamed.contains { Geo.distance($0, net.nodes[st.node]) <= 300 } } + starts.filter { st in !(sameTH(web!.trailhead!, st.name)
                 || thNamed.contains { Geo.distance($0, net.nodes[st.node]) <= 300 }) }
-            for (s, sname, _) in firstStarts.prefix(12) {
+            // walks from a real trailhead or car park only, not from where a trail's line happens to begin
+            for (s, sname, _) in firstStarts.filter({ !$0.name.hasSuffix(" start") }).prefix(12) {
                 if Date() > deadline { break }
-                for es in WalkSearch.run(input, start: s, length: L, oneWay: oneWay, maxRepeat: loop ? 0.3 : 0.2, deadline: deadline) {
+                for es in WalkSearch.run(input, start: s, length: L, oneWay: oneWay, maxRepeat: loop ? 0.1 : 0.2, deadline: deadline) {
                     var cur = s, r: [(k: Int, fwd: Bool)] = []
                     for k0 in es {
                         let k = namedMate[k0] ?? k0
@@ -408,13 +409,14 @@ public enum HikeBuilder {
                     for (p, pw) in goals where passes(p, st.nodes) { words.formUnion(pw) }
                     let cov = Double(covered(words, page: order)) / Double(order.count)
                     cands.append(Cand(start: sname, edges: r, turn: nil, cheap: cov + 0.4 * st.namedM / max(1, st.len) - 2 * abs(st.len - L) / L,
-                                      oneWay: oneWay))
+                                      oneWay: oneWay, walk: true))
                 }
             }
         }
         cands.sort { $0.cheap > $1.cheap }
         var out: [(Built, Set<Int>)] = []
-        for c in cands.prefix(40) {
+        var outWalk: [Bool] = []     // which out entries the walk search found
+        for c in Array(cands.filter { !$0.walk }.prefix(40)) + Array(cands.filter(\.walk).prefix(40)) {
             let st = stats(c.edges)
             var words = st.words
             var place: Place?, placeWords = Set<String>()
@@ -486,6 +488,8 @@ public enum HikeBuilder {
             let dup = { (o: (Built, Set<Int>)) in Geo.distance(o.0.trail.start, t.start) < 300
                 && o.1.intersection(ks).reduce(0.0) { $0 + net.edges[$1].length } >= 0.85 * total }
             if out.contains(where: dup), !fits || out.contains(where: { dup($0) && $0.0.fits }) { continue }
+            let keep = out.map { !dup($0) }
+            outWalk = zip(outWalk, keep).filter(\.1).map(\.0)
             out.removeAll(where: dup)
             t.source = "alltrails"
             t.routeType = c.turn != nil ? .outAndBack : .loop     // a one-way route reads as point to point by its ends
@@ -504,9 +508,15 @@ public enum HikeBuilder {
             t.matchNote = "Built to match, not verified: no route of ours has this name, so Switchback built one from \(c.start)"
                 + (along.isEmpty ? "" : " on \(along)") + (place.map { c.oneWay ? ", ending at \($0.name)" : ", turning around at \($0.name)" } ?? "")
                 + ". Not AllTrails' own line. " + ProbableRoute.compare(page, t)
+            outWalk.append(c.walk)
             out.append((Built(trail: t, fits: fits, score: score, coverage: cov, namedShare: share), ks))
         }
         // a fitting walk far behind the best fitting one isn't offered as a second choice: the clearly better one stands
+        // 0.7.5 known-answer test (56 loops): the walk search is a fallback. Used only when no other walk fits,
+        // from real trailheads, with at most 10% walked twice: 14 right and 7 another hike, against 14 and 15 when mixed in
+        if out.indices.contains(where: { !outWalk[$0] && out[$0].0.fits }) {
+            for i in out.indices where outWalk[i] { out[i].0.fits = false }
+        }
         var res = out.map(\.0).sorted { $0.score > $1.score }
         if let top = res.first(where: \.fits)?.score {
             for i in res.indices where res[i].fits && res[i].score < top - 0.15 { res[i].fits = false }
