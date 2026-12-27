@@ -82,6 +82,9 @@ struct RootView: View {
                 .tag(AppState.Tab.alltrails)
         }
         .tint(Color.brand)
+        #if PROTECTED_PLANET
+        .modifier(PPSheet())
+        #endif
         .onAppear { if !Config.isUITest { hike.requestPermission() } }
         // a .gpx shared or opened to Switchback (the AllTrails app's export, Files, Mail): straight to its card
         .onOpenURL { url in

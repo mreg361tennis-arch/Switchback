@@ -191,6 +191,9 @@ struct TrailMap: UIViewRepresentable {
             AltitudeMeter.shared.add(l)
         }
         weak var map: MLNMapView?
+        #if PROTECTED_PLANET
+        let boundaries = PPOverlay()
+        #endif
         var styleLoaded = false
         var lastLocateToken = 0
         var lastFitToken = 0
@@ -368,6 +371,9 @@ struct TrailMap: UIViewRepresentable {
             shownTilt = nil
             shownPins = []; shownCue = nil; shownMarker = nil
             addOverlayLayers(style)
+            #if PROTECTED_PLANET
+            if !parent.twoFingerPan { boundaries.styleLoaded(mapView, style, explore: parent.mode == .explore && parent.onSelectTrails != nil) }
+            #endif
             refreshData()
             refreshOverlays()
             applyLayerVisibility()
@@ -395,6 +401,9 @@ struct TrailMap: UIViewRepresentable {
         }
 
         func mapView(_ mapView: MLNMapView, regionDidChangeAnimated animated: Bool) {
+            #if PROTECTED_PLANET
+            if !parent.twoFingerPan { boundaries.moved() }
+            #endif
             let b = mapView.visibleCoordinateBounds
             parent.onRegionChange([b.sw.longitude, b.sw.latitude, b.ne.longitude, b.ne.latitude], mapView.zoomLevel)
         }

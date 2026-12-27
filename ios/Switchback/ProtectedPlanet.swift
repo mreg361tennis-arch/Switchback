@@ -187,11 +187,8 @@ final class PPModel: ObservableObject {
         let kept = regions.contains { $0.id == id } ? " Your saved copy is unchanged." : ""
         job = Task {
             do {
-                // off the main thread: a dense region is several MB of shapes to check
-                try await withTaskCancellationHandler {
-                    try await Task.detached { }.value
-                    try await work(id) { a, b in Task { @MainActor in self.progress = Double(a) / Double(max(b, 1)) } }
-                } onCancel: {}
+                // the checks run off the main thread: a dense region is several MB of shapes
+                try await work(id) { a, b in Task { @MainActor in self.progress = Double(a) / Double(max(b, 1)) } }
             } catch is CancellationError { message = "Stopped." + kept
             } catch { message = ((error as? PPError) ?? .badAnswer).message + kept }
             busy = nil; job = nil
