@@ -597,7 +597,8 @@ def trail_pieces(trails: List[dict]) -> List[Tuple[str, List[Coord]]]:
     return out
 
 
-def road_links(lines: List[List[Coord]], points: List[Coord], roads: List[List[Coord]]) -> List[List[Coord]]:
+def road_links(lines: List[List[Coord]], points: List[Coord], roads: List[List[Coord]],
+               pair_points: Optional[List[Coord]] = None) -> List[List[Coord]]:
     """Short cuts of roads from a trailhead or car park that no path reaches (nothing within 30 m) to the nearest
     place along that road where it meets a trail, at most ROAD_LINK_M away. Marked as road on the card."""
     if not lines or not points or not roads:
@@ -640,8 +641,9 @@ def road_links(lines: List[List[Coord]], points: List[Coord], roads: List[List[C
         if a < a0:
             xy = xy[::-1]   # from the trailhead
         out.append([proj.inv(c) for c in xy])
-    # trailhead to trailhead along one road, up to ROAD_PAIR_M (the Spur Cross lot to the Dragon Fly trailhead)
-    pts = [Point(q) for q in proj.fwd(points)]
+    # trailhead to trailhead along one road, up to ROAD_PAIR_M (the Spur Cross lot to the Dragon Fly trailhead);
+    # trailheads only, not every car park (a town's lots would join each other by the hundred)
+    pts = [Point(q) for q in proj.fwd(points if pair_points is None else pair_points)]
     for i, pa in enumerate(pts):
         for j in range(i + 1, len(pts)):
             pb = pts[j]

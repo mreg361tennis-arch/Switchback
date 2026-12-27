@@ -274,7 +274,8 @@ def main(argv=None):
     pieces = network.trail_pieces(trails)
     th_pts = [c for c, _ in od.trailheads] + list(od.parking) + [c for c, _ in od.public_parking]
     roads = [simplify_m(c, 2.0) for c in network.road_links([t["coords"] for t in trails] + [c for _, c in pieces] + links,
-                                                              th_pts, getattr(od, "long_roads", []))]
+                                                              th_pts, getattr(od, "long_roads", []),
+                                                              pair_points=[c for c, _ in od.trailheads])]
     n_plain = len(links)
     links = links + [simplify_m(c, 2.0) for _, c in pieces] + roads
     link_names = [""] * n_plain + [n for n, _ in pieces] + ["road"] * len(roads)
