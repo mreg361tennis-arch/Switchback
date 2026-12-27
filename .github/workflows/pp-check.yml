@@ -23,8 +23,11 @@ jobs:
         run: |
           X=$(ls -d /Applications/Xcode_*.app | grep -v -i beta | sort -V | tail -1)
           sudo xcode-select -s "$X"; xcodebuild -version
-          brew install xcodegen >/dev/null && xcodegen generate
+          # Homebrew takes 8 minutes on the Intel Macs; XcodeGen's own release file takes seconds
+          curl -sfL https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip -o "$RUNNER_TEMP/x.zip" && unzip -q "$RUNNER_TEMP/x.zip" -d "$RUNNER_TEMP"
+          "$RUNNER_TEMP/xcodegen/bin/xcodegen" generate
       - name: Build with the boundaries
+        id: build
         working-directory: ios
         run: |
           RT=$(xcrun simctl list runtimes -j | python3 -c "import json,sys;r=[x for x in json.load(sys.stdin)['runtimes'] if x['platform']=='iOS' and x['isAvailable']];print(r[-1]['identifier'])")
@@ -42,14 +45,14 @@ jobs:
           xcodebuild test-without-building -project Switchback.xcodeproj -scheme Switchback -derivedDataPath build-sim -destination "id=$DEV" \
             -resultBundlePath "$RUNNER_TEMP/demo.xcresult" -only-testing:SwitchbackUITests/ProtectedPlanetTests/testDemoPictures 2>&1 | grep -E "Test Case|error:|SHOT" | tail -30
       - name: Live service, times only
-        if: always()
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         working-directory: ios
         run: |
           set -o pipefail
           xcodebuild test-without-building -project Switchback.xcodeproj -scheme Switchback -derivedDataPath build-sim -destination "id=$DEV" \
             -resultBundlePath "$RUNNER_TEMP/live.xcresult" -only-testing:SwitchbackUITests/ProtectedPlanetTests/testLiveTimes 2>&1 | grep -E "Test Case|error:|SHOT" | tail -30
       - name: Publish the made-up pictures (branch ci-shots-pp)
-        if: always()
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
           mkdir -p shots && cd shots
           xcrun xcresulttool export attachments --path "$RUNNER_TEMP/demo.xcresult" --output-path . 2>&1 | tail -2 || true

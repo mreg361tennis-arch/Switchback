@@ -56,8 +56,12 @@ struct PPDemo: PPService {
         if Config.isOfflineTest { throw PPError.offline }
         if q["returnCountOnly"] != nil { return Data("{\"count\":3}".utf8) }
         if q["returnIdsOnly"] != nil { return Data("{\"objectIds\":[1,2,3]}".utf8) }
-        let f = [(1, "Made-up Wilderness", -111.95, 34.86, 0.17), (2, "Example State Park", -111.77, 34.80, 0.06), (3, "Sample Preserve", -111.74, 34.90, 0.09)].map { i, n, x, y, d in
-            "{\"type\":\"Feature\",\"id\":\(i),\"geometry\":{\"type\":\"Polygon\",\"coordinates\":[[[\(x),\(y)],[\(x + d),\(y + d / 4)],[\(x + d * 0.8),\(y + d)],[\(x),\(y + d * 0.7)],[\(x),\(y)]]]},\"properties\":{\"objectid\":\(i),\"name_eng\":\"\(n)\",\"desig_eng\":\"Test area\"}}"
+        let made: [(Int, String, Double, Double, Double)] = [(1, "Made-up Wilderness", -111.95, 34.86, 0.17),
+                                                             (2, "Example State Park", -111.77, 34.80, 0.06), (3, "Sample Preserve", -111.74, 34.90, 0.09)]
+        let f = made.map { m -> String in
+            let (i, n, x, y, d) = m
+            let ring: [[Double]] = [[x, y], [x + d, y + d / 4], [x + d * 0.8, y + d], [x, y + d * 0.7], [x, y]]
+            return "{\"type\":\"Feature\",\"id\":\(i),\"geometry\":{\"type\":\"Polygon\",\"coordinates\":[\(ring)]},\"properties\":{\"objectid\":\(i),\"name_eng\":\"\(n)\",\"desig_eng\":\"Test area\"}}"
         }
         return Data("{\"type\":\"FeatureCollection\",\"features\":[\(f.joined(separator: ","))]}".utf8)
     }
