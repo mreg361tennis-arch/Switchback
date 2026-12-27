@@ -13,6 +13,34 @@ def get(url, data=None, timeout=90):
     return body, time.time() - t
 
 
+if "usgslive" in sys.argv[1:]:
+    # 0.7.5 F: the USGS trails layer asked live near a hike, as the phone would: speed, answers, what it adds
+    import time as _t
+    sys.stdout.reconfigure(line_buffering=True)
+    url = "https://carto.nationalmap.gov/arcgis/rest/services/transportation/MapServer/37/query"
+    spots = {"spurcross": (-111.952, 33.886), "sedona": (-111.808, 34.822), "pinnacle": (-111.835, 33.728), "sabino": (-110.81, 32.31),
+             "flagstaff": (-111.69, 35.33), "castlewood": (-90.54, 38.55), "taumsauk": (-90.728, 37.573), "rockwoods": (-90.668, 38.567),
+             "babler": (-90.69, 38.62), "grandcanyon": (-112.125, 36.06)}
+    for name, (x, y) in spots.items():
+        for rep in range(3):
+            q = {"where": "1=1", "geometry": f"{x-0.02},{y-0.02},{x+0.02},{y+0.02}", "geometryType": "esriGeometryEnvelope", "inSR": "4326",
+                 "spatialRel": "esriSpatialRelIntersects", "outFields": "name,trailtype,hikerpedestrian,motorcycle,ohvover50inches,sourceoriginator",
+                 "outSR": "4326", "returnGeometry": "true", "f": "json"}
+            t0 = _t.time()
+            try:
+                body, _ = get(url + "?" + urllib.parse.urlencode(q), timeout=30)
+                d = json.loads(body); fs = d.get("features") or []
+                print(f"USGS|{name}|{rep}|{_t.time()-t0:.2f}s|{'error ' + str(d['error'])[:80] if 'error' in d else len(fs)}")
+                if name == "spurcross" and rep == 0:
+                    for f in fs:
+                        a = f.get("attributes") or {}; ps = (f.get("geometry") or {}).get("paths") or []
+                        ends = [[round(c, 5) for c in pth[0]] + [round(c, 5) for c in pth[-1]] for pth in ps]
+                        print("SPUR|" + json.dumps({"name": a.get("name"), "hiker": a.get("hikerpedestrian"), "org": a.get("sourceoriginator"), "ends": ends}))
+            except Exception as e:
+                print(f"USGS|{name}|{rep}|{_t.time()-t0:.2f}s|FAILED {str(e)[:80]}")
+            _t.sleep(1)
+    sys.exit(0)
+
 if "mostarts2" in sys.argv[1:]:
     sys.stdout.reconfigure(line_buffering=True)
     base = "https://gis.dnr.mo.gov/server/rest/services/sphs_trails/SPHS_trails_public/MapServer"
