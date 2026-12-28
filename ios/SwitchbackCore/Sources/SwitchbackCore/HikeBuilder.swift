@@ -236,6 +236,7 @@ public enum HikeBuilder {
         starts = Array(starts.prefix(30))
         // 0.7.5 inferred starts: a public car park by a trail the name gives, or where that trail meets a public road,
         // when no trailhead of ours marks it; tried after the real trailheads, before a trail's bare start
+        var inferredNames = Set<String>()
         if let inferred = net.starts, !named.isEmpty {
             let lines = named.keys.sorted().compactMap { lid in b.trailInfo[lid].map { (t: $0, pl: Polyline($0.coords)) } }
             var extra: [(node: Int, name: String, d: Double)] = []
@@ -252,6 +253,7 @@ public enum HikeBuilder {
             }
             extra.sort { $0.d != $1.d ? $0.d < $1.d : $0.node < $1.node }
             starts += extra.prefix(12)
+            inferredNames.formUnion(extra.prefix(12).map(\.name))
         }
         // a named trail with no trailhead or car park of ours (Shaw Peak #251): its own start, tried after the real ones
         for lid in named.keys.sorted() {
@@ -479,7 +481,7 @@ public enum HikeBuilder {
             return a.edges.map(\.k).lexicographicallyPrecedes(b.edges.map(\.k))
         }
         var out: [(Built, Set<Int>)] = []
-        var outWalk: [Bool] = [], outStart: [String] = []     // which out entries the walk search found, and their starts
+        var outWalk: [Bool] = [], outStart: [String] = [], outAllUsed: [Bool] = []     // which out entries the walk search found, and their starts
         // the same stretches from the same start (a loop and its reverse) take one place, so the 40 kept are different walks
         var seenWalks = Set<String>()
         cands = cands.filter { c in
@@ -576,6 +578,7 @@ public enum HikeBuilder {
             let keep = out.map { !dup($0) }
             outWalk = zip(outWalk, keep).filter(\.1).map(\.0)
             outStart = zip(outStart, keep).filter(\.1).map(\.0)
+            outAllUsed = zip(outAllUsed, keep).filter(\.1).map(\.0)
             out.removeAll(where: dup)
             t.source = "alltrails"
             t.routeType = c.turn != nil ? .outAndBack : .loop     // a one-way route reads as point to point by its ends
@@ -596,7 +599,7 @@ public enum HikeBuilder {
                 + ". Not AllTrails' own line. " + ProbableRoute.compare(page, t)
                 + (unchecked.isEmpty ? "" : " The page's \(unchecked.map { "“\($0)”" }.joined(separator: " and ")) isn't checked.")
                 + (partial.isEmpty ? "" : " Part of a trail's name only: \(partial.sorted().joined(separator: ", ")).")
-            outWalk.append(c.walk); outStart.append(c.start)
+            outWalk.append(c.walk); outStart.append(c.start); outAllUsed.append(allUsed || c.turn != nil || c.oneWay)
             out.append((Built(trail: t, fits: fits, score: score, coverage: cov, namedShare: share), ks))
         }
         // a fitting walk far behind the best fitting one isn't offered as a second choice: the clearly better one stands
@@ -606,6 +609,12 @@ public enum HikeBuilder {
         // (letting a higher-scoring walk fit win instead gave more wrong hikes on the 56 known loops: 8 against 7)
         if out.indices.contains(where: { !outWalk[$0] && out[$0].0.fits && !outStart[$0].hasSuffix(" start") }) {
             for i in out.indices where outWalk[i] { out[i].0.fits = false }
+        }
+        // 0.7.5 inferred starts (car park, road end) only when no mapped or named start fits, and a loop from one must
+        // use every trail the name gives near the hike (known loops: they added 3 other hikes when they competed)
+        if !inferredNames.isEmpty {
+            let real = out.indices.contains { out[$0].0.fits && !inferredNames.contains(outStart[$0]) && !outStart[$0].hasSuffix(" start") }
+            for i in out.indices where inferredNames.contains(outStart[i]) && out[i].0.fits && (real || !outAllUsed[i]) { out[i].0.fits = false }
         }
         var res: [Built] = out.map { $0.0 }
         // fits first, so the four kept always hold the fits there are
