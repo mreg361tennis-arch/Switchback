@@ -168,6 +168,36 @@ def nps_trails_from_usgs(bbox) -> List[dict]:
     return out
 
 
+def missing_from(answer: List[dict], copy: List[dict], near_m: float = 30.0, covered: float = 0.5) -> List[dict]:
+    """The lines of `copy` (USGS's copy of an agency's trails) that the agency's own `answer` leaves out: under
+    `covered` of the line lies within `near_m` of any answered line. A service can answer for some parks and
+    silently leave others out, so its answer is topped up from the copy, never replaced."""
+    from shapely.geometry import LineString
+    from shapely.ops import unary_union
+    import math as _m
+    def lines(f):
+        return [l for l in lines_from_feature(f) if len(l) > 1]
+    pts = [c for f in copy for l in lines(f) for c in l]
+    if not pts:
+        return []
+    lat0 = sum(c[1] for c in pts) / len(pts)
+    kx, ky = 111_320.0 * _m.cos(_m.radians(lat0)), 110_540.0
+    def proj(l):
+        return LineString([(x * kx, y * ky) for x, y in l])
+    have = [proj(l) for f in answer for l in lines(f)]
+    zone = unary_union([g.buffer(near_m) for g in have]) if have else None
+    out = []
+    for f in copy:
+        ls = [proj(l) for l in lines(f)]
+        total = sum(g.length for g in ls)
+        if total <= 0:
+            continue
+        inside = sum(g.intersection(zone).length for g in ls) if zone is not None else 0.0
+        if inside / total < covered:
+            out.append(f)
+    return out
+
+
 def usfs_trails_from_usgs(bbox) -> List[dict]:
     """The Forest Service's trail lines from USGS's National Map, shaped like the Forest Service service's
     features, for when that service doesn't answer."""

@@ -208,6 +208,15 @@ def main(argv=None):
         except Exception as e2:
             log("USGS copy of NPS trails failed too:", e2)
             gaps.append("NPS trails")
+    else:
+        # the service can answer for some parks and leave others out (Dec 28: Grand Canyon missing from an
+        # answer that had Pipe Spring); top it up from USGS's copy with the lines it doesn't already have
+        try:
+            more = sources.missing_from(nps, sources.nps_trails_from_usgs(grab))
+            nps = nps + more
+            log(f"NPS trails added from USGS's National Map that the NPS answer left out: {len(more)}")
+        except Exception as e2:
+            log("USGS copy of NPS trails (to top up the NPS answer) failed:", e2)
     log(f"NPS: {len(nps)} features; units: {Counter(f['properties'].get('UNITCODE') for f in nps).most_common(8)}")
     log("USFS trails")
     try:
@@ -221,6 +230,13 @@ def main(argv=None):
         except Exception as e2:
             log("USGS copy of Forest Service trails failed too:", e2)
             gaps.append("Forest Service trails")
+    else:
+        try:
+            more = sources.missing_from(usfs, sources.usfs_trails_from_usgs(grab))
+            usfs = usfs + more
+            log(f"Forest Service trails added from USGS's National Map that the Forest Service answer left out: {len(more)}")
+        except Exception as e2:
+            log("USGS copy of Forest Service trails (to top up the answer) failed:", e2)
     log(f"USFS: {len(usfs)} features")
     if gaps and not os.environ.get("ALLOW_SHRINK"):
         # a government service down for the day would drop the trails only it has: stop where the live data has
