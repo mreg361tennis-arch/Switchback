@@ -778,6 +778,11 @@ public enum HikeBuilder {
         // the car park or trailhead itself, when it lies within 25 m of our network: a walk that begins nearby is measured
         // from it (the stretch both ways on a loop or out and back, once on a one way), unless only the walk without the
         // stretch has the page's length (pages differ on whether they count it)
+        func sameStart(_ a: String, _ b: String) -> Bool {
+            let pa = Set(a.split(separator: ";").map { $0.trimmingCharacters(in: .whitespaces).lowercased() })
+            let pb = Set(b.split(separator: ";").map { $0.trimmingCharacters(in: .whitespaces).lowercased() })
+            return !pa.isDisjoint(with: pb)
+        }
         func reachPoint(_ p: LonLat, named start: String) -> (d: Double, name: String, q: LonLat)? {
             let x = Int((p.lon * 200).rounded()), y = Int((p.lat * 200).rounded())
             var best: (d: Double, name: String, q: LonLat)?, own: (d: Double, name: String, q: LonLat)?
@@ -786,10 +791,12 @@ public enum HikeBuilder {
                     let d = Geo.distance(p, q.p)
                     if d <= reachableM, best == nil || d < best!.d || (d == best!.d && q.name < best!.name) { best = (d, q.name, q.p) }
                     // the start the walk already names (a trailhead the web or the title gives) stays its start
-                    if d <= reachableM, q.name == start, own == nil || d < own!.d { own = (d, q.name, q.p) }
+                    if d <= reachableM, sameStart(q.name, start), own == nil || d < own!.d { own = (d, q.name, q.p) }
                 }
             } }
             if let o = own { return o }
+            // a start named after a trailhead or car park that isn't here keeps its name and its walk
+            if !start.hasSuffix(" start"), start != "a car park", start != "a road end" { return nil }
             guard var b0 = best else { return nil }
             if b0.name == "a car park" || b0.name == "a road end" {
                 // a named trailhead or car park at the same spot names the start
@@ -834,7 +841,7 @@ public enum HikeBuilder {
             if ok(plainT) && !ok(withT) { return c }
             var d = c
             d.edges = toStart + c.edges + (c.turn != nil || c.oneWay ? [] : path)
-            d.start = r.name
+            d.start = sameStart(r.name, c.start) ? c.start : r.name
             return d
         }
         func nodeSeq(_ r: [(k: Int, fwd: Bool)]) -> [Int] {
