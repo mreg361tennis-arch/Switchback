@@ -167,7 +167,11 @@ final class DataStore: ObservableObject {
         guard srcs.count == parts.count else { return (nil, missing) }
         let key = srcs.map(\.1.key).joined(separator: "+")
         if let c = tripCache, c.key == key { return (c.builder, missing) }
-        let net = JoinedNetwork.join(srcs.map { JoinedNetwork.Part(network: $0.1.net, bbox: $0.0.bbox) })
+        let net = JoinedNetwork.join(srcs.map { r, src in
+            JoinedNetwork.Part(network: src.net, bbox: r.bbox,
+                               trailLines: Dictionary(src.trails.filter { !$0.isCombo && !$0.isCustom && !$0.isVia }.map { ($0.id, $0.coords) },
+                                                      uniquingKeysWith: { a, _ in a }))
+        })
         let rb = RouteBuilder(network: net, trails: srcs.flatMap(\.1.trails), routes: srcs.flatMap(\.1.routes))
         tripCache = (key, rb)
         return (rb, missing)
