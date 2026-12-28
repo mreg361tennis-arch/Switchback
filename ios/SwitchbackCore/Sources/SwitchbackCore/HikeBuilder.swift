@@ -274,6 +274,12 @@ public enum HikeBuilder {
         starts.sort { $0.d != $1.d ? $0.d < $1.d : $0.node < $1.node }
         starts.removeAll { blocked.contains($0.node) }
         starts = Array(starts.prefix(30))
+        // a start the title names (the hiked trail's own trailhead): of two copies of a walk from starts within 300 m that
+        // both fit, it wins (South Kaibab Trailhead, not a mislabeled one 285 m off)
+        func ownName(_ nm: String) -> Bool {
+            let bare = nm.replacingOccurrences(of: #"(?i)\b(trail ?head|th|parking( area| lot)?|lot)\b"#, with: "", options: .regularExpression)
+            return (accounts(bare, in: pw)?.joined().count ?? 0) >= 5
+        }
         // a named trail with no trailhead or car park of ours (Shaw Peak #251): its own start, tried after the real ones
         for lid in named.keys.sorted() {
             guard let t = b.trailInfo[lid], Geo.distance(t.start, here) <= area,
@@ -326,7 +332,7 @@ public enum HikeBuilder {
             return namedLines.contains { $0.project(at).distanceFromLine <= 400 }
         }
 
-        struct Cand { var start: String; var edges: [(k: Int, fwd: Bool)]; var turn: Int?; var cheap: Double; var oneWay = false; var walk = false }
+        struct Cand { var start: String; var edges: [(k: Int, fwd: Bool)]; var turn: Int?; var cheap: Double; var oneWay = false; var walk = false; var role = false }
         // where a one-way hike can end: any trailhead with a road or car park, or a named trail's car park
         var ends = Set(starts.map(\.node))
         if oneWay {
@@ -519,6 +525,48 @@ public enum HikeBuilder {
                 }
             }
         }
+        // 0.7.5: a title that names where the walk ends or turns ("North Kaibab to Bright Angel Trails", "South Kaibab
+        // Trail to Cedar Ridge"): the direct way from the named start to the named end is built first, on the trails the
+        // name gives where it can, and has the 15% length room a reached place has (Rim-to-Rim is 22.4 mi on our map
+        // against 24.4 on the page; a walk padded past the end to hit the length is the wrong hike)
+        let roles = titleRoles(page.name, loop: loop)
+        func roleAt(_ pt: LonLat, _ x: String) -> Bool {
+            places.contains { Geo.distance($0.coord, pt) <= 400 && $0.names.contains { roleMatch(x, $0) } }
+                || b.trailInfo.values.contains { t in Geo.distance(t.start, pt) < 30_000
+                    && ([t.name] + (t.aka ?? [])).contains { roleMatch(x, $0) } && Polyline(t.coords).project(pt).distanceFromLine <= 60 }
+        }
+        if !loop, let y = roles.end {
+            var endNodes = Set<Int>()
+            for p in places where Geo.distance(p.coord, here) <= area && p.names.contains(where: { roleMatch(y, $0) }) {
+                guard let sp = b.snap(p.coord, within: 150) else { continue }
+                let e = net.edges[sp.edge]
+                let n = abs(sp.along - e.a0) <= abs(sp.along - e.a1) ? e.n0 : e.n1
+                if !blocked.contains(n) { endNodes.insert(n) }
+            }
+            let from = endNodes.isEmpty ? [] : starts.filter { s in roles.start.map { roleMatch($0, s.name) || roleAt(net.nodes[s.node], $0) } ?? true }
+            for (s, sname, _) in from.prefix(10) {
+                let cap = L * (oneWay ? 1.2 : 0.6)
+                var cost: [Int: Double] = [s: 0], walk: [Int: Double] = [s: 0], prev: [Int: (n: Int, k: Int)] = [:]
+                var heap = MinHeap(); heap.push(0, s)
+                while let (c, u) = heap.pop() {
+                    if c > (cost[u] ?? .infinity) { continue }
+                    for (v, k) in b.adj[u] where !blocked.contains(v) {
+                        let e = net.edges[k], w = walk[u]! + e.length
+                        guard w <= cap else { continue }
+                        let nc = c + e.length * (relEdges[k] != nil ? 0.3 : named[e.line] != nil ? 0.6 : 1)
+                        if nc < (cost[v] ?? .infinity) - 1e-6 { cost[v] = nc; walk[v] = w; prev[v] = (u, k); heap.push(nc, v) }
+                    }
+                }
+                for v in endNodes.sorted() where v != s {
+                    guard let w = walk[v] else { continue }
+                    let T = oneWay ? w : 2 * w
+                    guard abs(T - L) <= 0.15 * L else { continue }
+                    var r: [(k: Int, fwd: Bool)] = [], cur = v
+                    while cur != s, let p = prev[cur] { r.append((p.k, net.edges[p.k].n0 == p.n)); cur = p.n }
+                    cands.append(Cand(start: sname, edges: r.reversed(), turn: oneWay ? nil : v, cheap: 10 - abs(T - L) / L, oneWay: oneWay, role: true))
+                }
+            }
+        }
         // ties broken by start and stretches, never by memory order: the same hike gives the same routes every run
         cands.sort { (a: Cand, b: Cand) -> Bool in
             if a.cheap != b.cheap { return a.cheap > b.cheap }
@@ -539,7 +587,7 @@ public enum HikeBuilder {
             perStart[c.start, default: 0] += 1
             return perStart[c.start]! <= 6
         }
-        for c in Array(cands.filter { !$0.walk }.prefix(40)) + walkCands {
+        for c in Array(cands.filter { !$0.walk && !$0.role }.prefix(40)) + walkCands + cands.filter(\.role) {
             let st = stats(c.edges)
             var words = st.words
             // a trailhead's name in the title counts like a place's ("Cathedral Rock via Baldwin" from Baldwin Trailhead)
@@ -567,7 +615,7 @@ public enum HikeBuilder {
             if cov >= 0.99 { approach = st.lead + (c.turn == nil && !c.oneWay ? st.trail : 0) }
             // other trails on the way to a place the name gives count as its approach, up to two thirds of the way, or
             // nine tenths when the whole name is that place and it's reached ("Inspiration Point")
-            let reached = place != nil && cov >= 0.99
+            let reached = (place != nil || c.role) && cov >= 0.99
             // the whole name is the place itself ("Inspiration Point"): the way there may be on any trail
             let onlyPlace = reached && covered(placeWords, page: order) == order.count
             if approach > (onlyPlace ? 0.9 : place != nil ? 0.65 : 0.35) * st.len { approach = 0 }
@@ -619,8 +667,16 @@ public enum HikeBuilder {
                 && o.1.intersection(ks).sorted().reduce(0.0) { $0 + net.edges[$1].length } >= 0.85 * total }
             // of two copies the one that fits wins, and of two that both fit (or both don't), the higher score:
             // never whichever came first, which can turn on a rounding difference
-            if out.contains(where: { o in dup(o) && ((o.0.fits && !fits) || (o.0.fits == fits && (o.0.score > score
-                || (o.0.score == score && Geo.distance(o.0.trail.start, here) <= Geo.distance(t.start, here))))) }) { continue }
+            let mine = fits && ownName(c.start)
+            let beaten = out.indices.contains { i in
+                let o = out[i]
+                guard dup(o) else { return false }
+                if o.0.fits != fits { return o.0.fits }
+                let oMine = o.0.fits && ownName(outStart[i])
+                if mine != oMine { return oMine }
+                return o.0.score > score || (o.0.score == score && Geo.distance(o.0.trail.start, here) <= Geo.distance(t.start, here))
+            }
+            if beaten { continue }
             let keep = out.map { !dup($0) }
             outWalk = zip(outWalk, keep).filter(\.1).map(\.0)
             outStart = zip(outStart, keep).filter(\.1).map(\.0)
@@ -667,26 +723,23 @@ public enum HikeBuilder {
         // turnaround, "X to Y" both (a loop's "to" only lists trails; "via X" is a trail or place on the walk, which the
         // name check already needs). A start or end of that name, a place of that name within 400 m, a trail of that name
         // within 60 m, or the web's checked start counts; otherwise it isn't a fit and the card says so.
-        let roles = titleRoles(page.name, loop: loop)
         if roles.start != nil || roles.end != nil {
-            func at(_ pt: LonLat, _ x: String) -> Bool {
-                places.contains { Geo.distance($0.coord, pt) <= 400 && $0.names.contains { roleMatch(x, $0) } }
-                    || b.trailInfo.values.contains { t in Geo.distance(t.start, pt) < 30_000
-                        && ([t.name] + (t.aka ?? [])).contains { roleMatch(x, $0) } && Polyline(t.coords).project(pt).distanceFromLine <= 60 }
-            }
-            for i in out.indices where out[i].0.fits {
+            for i in out.indices {
                 let t = out[i].0.trail
                 var miss: String?
-                if let x = roles.start, !roleMatch(x, outStart[i]), !at(t.start, x),
+                if let x = roles.start, !roleMatch(x, outStart[i]), !roleAt(t.start, x),
                    !(web?.start.map { Geo.distance($0, t.start) <= 300 } ?? false) {
                     miss = "The start isn't \(x), which the title names. Start is our best guess."
                 }
-                if miss == nil, let y = roles.end, let e = t.coords.last, !at(e, y) {
+                if miss == nil, let y = roles.end, let e = t.coords.last, !roleAt(e, y) {
                     miss = "The walk doesn't end or turn around at \(y), which the title names."
                 }
                 if let m = miss {
-                    out[i].0.fits = false
-                    out[i].0.trail.matchNote = (t.matchNote ?? "") + " " + m
+                    // a walk that misses a named part never ranks above one that reaches it, fit or best guess
+                    out[i].0.score -= 1
+                    if out[i].0.fits { out[i].0.fits = false; out[i].0.trail.matchNote = (t.matchNote ?? "") + " " + m }
+                } else if out[i].0.fits, roles.end != nil, abs(t.lengthM - L) / L > 0.07 {
+                    out[i].0.trail.matchNote = (t.matchNote ?? "") + String(format: " Our walk is %.1f mi; the page gives %.1f mi.", t.lengthM / 1609.344, L / 1609.344)
                 }
             }
         }
