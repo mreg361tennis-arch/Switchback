@@ -42,6 +42,10 @@ public enum HikeBuilder {
     static let landWords: Set<String> = ["canyon", "creek", "wash", "gulch", "draw", "hollow", "fork", "ridge"]
     /// Words that only say which part of a trail ("Lower Rhyolite Canyon Trail" for "Rhyolite Canyon Trail").
     static let partWords: Set<String> = ["upper", "lower", "middle"]   // not north or south: "North Mountain" is a name
+    /// Words that only describe a hike ("Short Loop", "Extended", "Outer"): a route isn't blocked for them, and the
+    /// card says the page's word wasn't checked (0.7.5 name rule; 15 of the 129 titles with no route on Dec 26).
+    static let describing: Set<String> = ["short", "extended", "outer", "upper", "view", "summit", "nature", "inner",
+                                          "long", "full", "mini", "easy", "scenic", "hike", "walk"]
     static let numberWords = ["1": "one", "2": "two", "3": "three", "4": "four", "5": "five", "6": "six", "7": "seven",
                               "8": "eight", "9": "nine", "10": "ten"]
 
@@ -117,8 +121,8 @@ public enum HikeBuilder {
         let loop = page.routeType == "Loop"
         let G = (page.gainFeet ?? 0) / 3.28084
         let pw = pageWords(page.name)
-        let order = TrailMatcher.tokens(page.name).filter { !$0.allSatisfy(\.isNumber) }
-        guard !order.isEmpty else { return [] }
+        let order0 = TrailMatcher.tokens(page.name).filter { !$0.allSatisfy(\.isNumber) }
+        guard !order0.isEmpty else { return [] }
         let area = 40_000.0
         let net = b.network
         // never walk into tribal or closed land: a route that would ends at its boundary instead
@@ -127,7 +131,7 @@ public enum HikeBuilder {
             Geo.distance(net.nodes[i], here) <= area + 5_000 && nearLand.contains { $0.contains(net.nodes[i]) } })
 
         // named trails: their words, kept only when no other named trail's words hold them
-        var named: [String: Set<String>] = [:]
+        var named: [String: Set<String>] = [:], partial = Set<String>()
         for (lid, t) in b.trailInfo.sorted(by: { $0.key < $1.key }) where Geo.distance(t.start, here) <= area {
             for n in [t.name] + (t.aka ?? []) {
                 if let w = accounts(n, in: pw), w.count > (named[lid]?.count ?? 0) { named[lid] = w }
@@ -137,6 +141,20 @@ public enum HikeBuilder {
         // a trail whose words sit inside another's is left out ("Mesa Trail" beside "Brins Mesa Trail"), unless the
         // other only adds land words: the same trail by another name ("Romero Trail", "Romero Canyon Trail")
         named = named.filter { _, w in !sets.contains { w.isStrictSubset(of: $0) && !$0.subtracting(w).isSubset(of: landWords) } }
+        // 0.7.5 name rule: part of a trail's name counts when only ONE trail near the hike has it ("Crosscut" for
+        // "Jacob's Crosscut Trail"); two trails with that word = no route from it (she picks among the cards)
+        let have = named.values.reduce(into: Set<String>()) { $0.formUnion($1) }
+        for w in Set(order0) where w.count >= 5 && !have.contains(w) && !describing.contains(w) && !landWords.contains(w)
+            && !partWords.contains(w) && !["trail", "trails", "trailhead", "loop", "north", "south", "east", "west", "mountain",
+                                           "point", "peak", "spring", "springs", "falls", "lake"].contains(w) {
+            var lids: [String] = [], names = Set<String>()
+            for (lid, t) in b.trailInfo.sorted(by: { $0.key < $1.key }) where Geo.distance(t.start, here) <= area {
+                if ([t.name] + (t.aka ?? [])).contains(where: { TrailMatcher.tokens($0).contains(w) }) {
+                    lids.append(lid); names.insert(TrailMatcher.tokens(t.name).joined(separator: " "))
+                }
+            }
+            if names.count == 1 { for lid in lids { named[lid, default: []].insert(w) }; partial.insert(w) }
+        }
         // drawn pieces of a named trail that its walking line leaves out (branches, parts past a gap) count as that trail
         if let cn = net.connectorNames {
             var byName: [String: Set<String>] = [:]
@@ -168,6 +186,11 @@ public enum HikeBuilder {
             guard let w = p.names.compactMap({ accounts($0, in: pw) }).max(by: { $0.count < $1.count }), w.joined().count >= 5 else { return nil }
             return (p, w)
         }
+        // describing words no trail, route or place of ours accounts for don't count against coverage
+        let accounted = named.values.reduce(into: Set<String>()) { $0.formUnion($1) }
+            .union(goals.flatMap(\.1)).union(relEdges.values.flatMap { $0 })
+        let unchecked = order0.filter { describing.contains($0) && !accounted.contains($0) }
+        let order = order0.count > unchecked.count ? order0.filter { !unchecked.contains($0) } : order0
         /// A place passed on the way counts for its name only if it's a point (a viewpoint, a spring, a rest stop)
         /// within 200 m.
         func passes(_ p: Place, _ nodes: some Sequence<Int>) -> Bool {
@@ -449,6 +472,13 @@ public enum HikeBuilder {
         for c in Array(cands.filter { !$0.walk }.prefix(40)) + walkCands {
             let st = stats(c.edges)
             var words = st.words
+            // a trailhead's name in the title counts like a place's ("Cathedral Rock via Baldwin" from Baldwin Trailhead)
+            if !c.start.hasSuffix(" start") {
+                for n in c.start.split(separator: ";") {
+                    let bare = String(n).replacingOccurrences(of: #"(?i)\b(trail ?head|th|parking( area| lot)?|lot)\b"#, with: "", options: .regularExpression)
+                    if let w = accounts(bare, in: pw), w.joined().count >= 5 { words.formUnion(w) }
+                }
+            }
             var place: Place?, placeWords = Set<String>()
             if let v = c.turn {
                 for (p, pw) in goals where Geo.distance(net.nodes[v], p.coord) <= reach(p) {
@@ -542,6 +572,8 @@ public enum HikeBuilder {
             t.matchNote = "Built to match, not verified: no route of ours has this name, so Switchback built one from \(c.start)"
                 + (along.isEmpty ? "" : " on \(along)") + (place.map { c.oneWay ? ", ending at \($0.name)" : ", turning around at \($0.name)" } ?? "")
                 + ". Not AllTrails' own line. " + ProbableRoute.compare(page, t)
+                + (unchecked.isEmpty ? "" : " The page's \(unchecked.map { "“\($0)”" }.joined(separator: " and ")) isn't checked.")
+                + (partial.isEmpty ? "" : " Part of a trail's name only: \(partial.sorted().joined(separator: ", ")).")
             outWalk.append(c.walk); outStart.append(c.start)
             out.append((Built(trail: t, fits: fits, score: score, coverage: cov, namedShare: share), ks))
         }
