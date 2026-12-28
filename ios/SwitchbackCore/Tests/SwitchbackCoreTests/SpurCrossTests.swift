@@ -31,7 +31,8 @@ final class SpurCrossTests: XCTestCase {
 
     func testThreeTrailLoopIsBuilt() throws {
         let r = try build("Spur Cross, Dragonfly, and Boca Grande Loop", miles: 3.8, feet: 380)
-        let fit = try XCTUnwrap(r.first(where: \.fits), "\(r.map { ($0.trail.start, $0.fits, $0.score, $0.trail.lengthM / 1609.344) })")
+        // no start is named: the one loop is a best guess (0.7.5), still built and drawn as one
+        let fit = try XCTUnwrap(HikeBuilder.bestGuess(r, near: LonLat(-111.9520, 33.8862), pageGainFeet: 380), "\(r.map { ($0.trail.start, $0.fits, $0.score, $0.trail.lengthM / 1609.344) })")
         XCTAssertEqual(fit.trail.lengthM / 1609.344, 3.8, accuracy: 0.3)
         XCTAssertTrue(ProbableRoute.closes(fit.trail.coords))
     }

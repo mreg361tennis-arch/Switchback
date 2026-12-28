@@ -38,7 +38,10 @@ final class HikeBuilderTests: XCTestCase {
 
     func testALoopTheNameGivesIsBuilt() {
         let r = HikeBuilder.build(page("Ridge and Canyon Loop", 4000, "Loop", feet: 656), at: P(0, 0), places: places, builder: builder(), id: "b")
-        XCTAssertEqual(r.filter(\.fits).count, 1, "\(r.map { ($0.trail.lengthM, $0.coverage, $0.namedShare) })")
+        // 0.7.5: no start is named, so the one loop through both trails is a best guess, not the hike
+        XCTAssertEqual(r.filter(\.fits).count, 0, "\(r.map { ($0.trail.lengthM, $0.coverage, $0.namedShare) })")
+        XCTAssertTrue(r[0].trail.matchNote?.contains("our best guess") == true)
+        XCTAssertNotNil(HikeBuilder.bestGuess(r, near: P(0, 0)))
         let t = r[0].trail
         XCTAssertEqual(t.lengthM, 4000, accuracy: 5)
         XCTAssertEqual(t.subtitle, "Built to match")
