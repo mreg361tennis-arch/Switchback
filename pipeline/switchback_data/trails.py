@@ -225,7 +225,9 @@ def close_named_loops(chosen: List[Candidate], all_cands: Sequence[Candidate], g
     for c in chosen:
         ends = _end_nodes(c.piece)
         toks = set(c.key.split())
-        if len(ends) != 2 or not toks or _m(ends[0], ends[1]) > gap_m:
+        # any two loose ends near each other (a trail with side spurs has more than two)
+        pairs = [(a, b) for i, a in enumerate(ends) for b in ends[i + 1:] if _m(a, b) <= gap_m]
+        if not pairs or not toks:
             out.append(c)
             continue
         joiner = None
@@ -233,11 +235,12 @@ def close_named_loops(chosen: List[Candidate], all_cands: Sequence[Candidate], g
         for o, ks, bb in by_word.get(min(toks, key=lambda w: len(by_word.get(w, ()))), ()):
             if o is c or o.key == c.key or not toks <= ks:
                 continue
-            if not all(bb[0] - pad <= x[0] <= bb[2] + pad and bb[1] - pad <= x[1] <= bb[3] + pad for x in ends):
+            pair = next((pr for pr in pairs if all(bb[0] - pad <= x[0] <= bb[2] + pad and bb[1] - pad <= x[1] <= bb[3] + pad for x in pr)), None)
+            if pair is None:
                 continue
             oe = [p for e in o.piece.edges for p in (e.coords[0], e.coords[-1])]
             pts = [p for e in o.piece.edges for p in e.coords]
-            if all(min(_m(x, p) for p in pts) <= touch_m for x in ends) and any(min(_m(x, p) for p in oe) <= touch_m for x in ends):
+            if all(min(_m(x, p) for p in pts) <= touch_m for x in pair) and any(min(_m(x, p) for p in oe) <= touch_m for x in pair):
                 if joiner is None or o.length < joiner.length:
                     joiner = o
         if joiner is None:
@@ -252,7 +255,7 @@ def close_named_loops(chosen: List[Candidate], all_cands: Sequence[Candidate], g
         c.piece = best
         c.meta = dict(c.meta)
         c.meta["closed_by"] = joiner.name
-        closed.append((c.name, joiner.name, round(_m(ends[0], ends[1]), 1)))
+        closed.append((c.name, joiner.name, round(min(_m(a, b) for a, b in pairs), 1)))
         out.append(c)
     return out, closed
 
