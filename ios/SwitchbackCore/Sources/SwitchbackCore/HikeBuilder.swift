@@ -41,7 +41,16 @@ public enum HikeBuilder {
         /// a loop through two or more named trails whose start nobody names (not the title, not the web's checked start):
         /// any loop built for it is a best guess, and a choice of several is a choice of best guesses
         public var loopStartUnknown = false
+        /// no trailhead, car park or road end of ours at its start (and, for a loop, none on it or a short link away):
+        /// never offered, not even as a best guess; the card has AllTrails' figures only
+        public var noReachableStart = false
     }
+
+    /// 0.7.5 reachable start (Dec 28, chosen by test on the 188 older-set hikes: 150 m and 300 m gave the same routes):
+    /// a built walk starts within this distance of a trailhead, a car park or a road end of ours, or the web's checked start
+    public static let reachableM = 150.0
+    /// how far a loop with no such point on it may be joined to one (out and back on the same link)
+    public static let reachLinkM = 400.0
 
     /// What a loop with no known start gets. Sharon's call, one line: .bestGuess draws it labeled as our best guess
     /// (and offers several as best guesses); .figuresOnly gives AllTrails' figures and no route.
@@ -58,7 +67,7 @@ public enum HikeBuilder {
     public static func bestGuess(_ built: [Built], near: LonLat, pageGainFeet: Double? = nil) -> Built? {
         built.first { b in
             // (a name that is only a place, "Coconino Overlook", has no trail to be on: share 0 is allowed there)
-            guard !b.fits, b.coverage >= 0.99, !b.missesNamedPart, b.namedShare >= 0.3 || b.namedShare == 0,
+            guard !b.fits, !b.noReachableStart, b.coverage >= 0.99, !b.missesNamedPart, b.namedShare >= 0.3 || b.namedShare == 0,
                   !(b.loopStartUnknown && loopsWithoutStart == .figuresOnly),
                   Geo.distance(b.trail.start, near) <= 10_000 else { return false }
             if let g = pageGainFeet, g >= 300, abs(b.trail.gainM * 3.28084 - g) > 0.4 * g { return false }
@@ -643,7 +652,74 @@ public enum HikeBuilder {
             perStart[c.start, default: 0] += 1
             return perStart[c.start]! <= 6
         }
-        for c in Array(cands.filter { !$0.walk && !$0.role }.prefix(40)) + walkCands + cands.filter(\.role) {
+        // 0.7.5 reachable start: where someone can arrive (a trailhead, a car park or a road end of ours, or the web's
+        // checked start). A trail line's own beginning doesn't count by itself, and a summit never does (Wasson Peak's
+        // loop began on the summit). A loop is turned to begin at such a point on it, or joined to one by a short link
+        // when the length still fits; otherwise the walk is never offered.
+        var reachGrid: [Int: [(p: LonLat, name: String)]] = [:]
+        func gkey(_ p: LonLat) -> Int { Int((p.lon * 200).rounded()) &* 100_003 &+ Int((p.lat * 200).rounded()) }
+        func addReach(_ p: LonLat, _ name: String) { if Geo.distance(p, here) <= area + L { reachGrid[gkey(p), default: []].append((p, name)) } }
+        for p in places where p.kind == "trailhead" { addReach(p.coord, p.name) }
+        for t in b.trailInfo.values.sorted(by: { $0.id < $1.id }) { if let pk = t.parking { addReach(pk.coord, pk.name.isEmpty ? "the \(t.name) car park" : pk.name) } }
+        for s in net.starts ?? [] where s.node < net.nodes.count {
+            addReach(net.nodes[s.node], !s.name.isEmpty ? s.name : s.kind == "parking" ? "a car park" : "a road end")
+        }
+        if let ws = web?.start { addReach(ws, web?.trailhead ?? "the trailhead the web names") }
+        func reachableAt(_ p: LonLat) -> String? {
+            let x = Int((p.lon * 200).rounded()), y = Int((p.lat * 200).rounded())
+            var best: (d: Double, n: String)?
+            for i in -1...1 { for j in -1...1 {
+                for q in reachGrid[(x + i) &* 100_003 &+ (y + j)] ?? [] {
+                    let d = Geo.distance(p, q.p)
+                    if d <= reachableM, best == nil || d < best!.d || (d == best!.d && q.name < best!.n) { best = (d, q.name) }
+                }
+            } }
+            return best?.n
+        }
+        func nodeSeq(_ r: [(k: Int, fwd: Bool)]) -> [Int] {
+            guard let f = r.first else { return [] }
+            var cur = f.fwd ? net.edges[f.k].n0 : net.edges[f.k].n1, ns = [cur]
+            for e in r { cur = e.fwd ? net.edges[e.k].n1 : net.edges[e.k].n0; ns.append(cur) }
+            return ns
+        }
+        func reachFix(_ c: Cand) -> Cand? {
+            let ns = nodeSeq(c.edges)
+            guard let s0 = ns.first else { return nil }
+            if reachableAt(net.nodes[s0]) != nil { return c }
+            guard c.turn == nil, !c.oneWay else { return nil }
+            // a point on the loop: the same loop, begun there
+            for (i, n) in ns.dropLast().enumerated() {
+                if let nm = reachableAt(net.nodes[n]) {
+                    var d = c; d.edges = Array(c.edges[i...] + c.edges[..<i]); d.start = nm; return d
+                }
+            }
+            // a short link to one, out and back on the same stretch, when the length still fits
+            var dist: [Int: Double] = [:], prev: [Int: (n: Int, k: Int)] = [:]
+            var heap = MinHeap()
+            for n in Set(ns).sorted() { dist[n] = 0; heap.push(0, n) }
+            var found: (u: Int, d: Double, name: String)?
+            while let (d, u) = heap.pop() {
+                if d > (dist[u] ?? .infinity) || d > reachLinkM { continue }
+                if d > 0, let nm = reachableAt(net.nodes[u]) { found = (u, d, nm); break }
+                for (v, k) in b.adj[u] where !blocked.contains(v) {
+                    let nd = d + net.edges[k].length
+                    if nd <= reachLinkM, nd < (dist[v] ?? .infinity) - 1e-6 { dist[v] = nd; prev[v] = (u, k); heap.push(nd, v) }
+                }
+            }
+            guard let f = found else { return nil }
+            let T = c.edges.reduce(0.0) { $0 + net.edges[$1.k].length } + 2 * f.d
+            guard T < L ? (L - T) / L <= shortRoom : abs(T - L) / L <= 0.07 else { return nil }
+            var path: [(k: Int, fwd: Bool)] = [], v = f.u
+            while let p = prev[v] { path.append((p.k, net.edges[p.k].n0 == p.n)); v = p.n }
+            path.reverse()                                   // from the loop's node v out to the reachable point
+            guard let j = ns.firstIndex(of: v), j < c.edges.count else { return nil }
+            let rot = Array(c.edges[j...] + c.edges[..<j])
+            var d = c; d.edges = path.reversed().map { ($0.k, !$0.fwd) } + rot + path; d.start = f.name
+            return d
+        }
+        for c0 in Array(cands.filter { !$0.walk && !$0.role }.prefix(40)) + walkCands + cands.filter(\.role) {
+            var c = c0, unreachable = false
+            if let fixed = reachFix(c0) { c = fixed } else { unreachable = true }
             let st = stats(c.edges)
             var words = st.words
             // a trailhead's name in the title counts like a place's ("Cathedral Rock via Baldwin" from Baldwin Trailhead), and
@@ -722,7 +798,7 @@ public enum HikeBuilder {
             // more room when ours is shorter than when it is longer (value chosen by test)
             let lenOK = reached ? le <= 0.15 : t.lengthM < L ? (L - t.lengthM) / L <= shortRoom : le <= 0.07
             let fits = startOK(t.start, c.start) && cov >= 0.99 && share >= need && lenOK && climbOK && (onlyPlace || st.namedM >= 0.3 * st.len)
-                && LandCheck.crossings(t.coords, nearLand).isEmpty
+                && LandCheck.crossings(t.coords, nearLand).isEmpty && !unreachable
             let ks = Set(c.edges.map(\.k))
             let total = ks.sorted().reduce(0.0) { $0 + net.edges[$1].length }
             // a near copy of a route already kept: skipped, unless this one fits and the kept one doesn't
@@ -767,7 +843,9 @@ public enum HikeBuilder {
                 + (partial.isEmpty ? "" : " Part of a trail's name only: \(partial.sorted().joined(separator: ", ")).")
                 + (inferredNames.contains(c.start) ? " Start is our best guess: a car park or road end by the trail that no trailhead of ours marks." : "")
             outWalk.append(c.walk); outStart.append(c.start); outAllUsed.append(allUsed || c.turn != nil || c.oneWay)
-            out.append((Built(trail: t, fits: fits, score: score, coverage: cov, namedShare: share), ks))
+            var bu = Built(trail: t, fits: fits, score: score, coverage: cov, namedShare: share)
+            bu.noReachableStart = unreachable
+            out.append((bu, ks))
         }
         // a fitting walk far behind the best fitting one isn't offered as a second choice: the clearly better one stands
         // 0.7.5 known-answer test (56 loops): the walk search is a fallback. Used only when no other walk fits,
@@ -815,7 +893,26 @@ public enum HikeBuilder {
         if loop, roles.start == nil, web?.start == nil, nameCount >= 2 {
             for i in out.indices { out[i].0.loopStartUnknown = true }
             let fitIdx = out.indices.filter { out[$0].0.fits }
-            if fitIdx.count == 1, let i = fitIdx.first {
+            // ...unless the loop is one closed trail of ours with every name on it (Clark Trail, Dec 28: her GPX is the
+            // same walk): there is no other loop through it to choose, so it is the hike
+            func oneClosed(_ i: Int) -> Bool {
+                guard out[i].0.coverage >= 0.99 else { return false }
+                var nameM: [String: Double] = [:], un = 0.0
+                for k in out[i].1 {
+                    let e = net.edges[k], m = abs(e.a1 - e.a0)
+                    let nm = (b.trailInfo[e.line]?.name ?? "").trimmingCharacters(in: .whitespaces).lowercased()
+                    if nm.isEmpty || nm.hasPrefix("(unnamed") { un += m } else { nameM[nm, default: 0] += m }
+                }
+                guard nameM.count == 1, un <= 300, let (nm, used) = nameM.first else { return false }
+                let s0 = out[i].0.trail.start
+                let total = b.trailInfo.values.filter { t in t.name.trimmingCharacters(in: .whitespaces).lowercased() == nm
+                    && (stride(from: 0, to: t.coords.count, by: 5).map { t.coords[$0] } + t.coords.suffix(1)).contains { Geo.distance($0, s0) < 5000 } }
+                    .reduce(0.0) { $0 + Polyline($1.coords).length }
+                return total > 0 && used >= 0.9 * total && used <= 1.1 * total
+            }
+            if fitIdx.count == 1, let i = fitIdx.first, oneClosed(i) {
+                out[i].0.loopStartUnknown = false
+            } else if fitIdx.count == 1, let i = fitIdx.first {
                 out[i].0.fits = false
                 out[i].0.trail.matchNote = (out[i].0.trail.matchNote ?? "") + " No start is named, so this is one loop through these trails, our best guess."
             }

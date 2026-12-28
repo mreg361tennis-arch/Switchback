@@ -247,8 +247,30 @@ extension HikeBuilderTests {
     }
 
     func testANamedTrailWithNoTrailheadStartsAtItsOwnStart() {
-        let r = HikeBuilder.build(page("Canyon Trail", 4000, "Out & back"), at: P(1000, 1000), places: [], builder: builder(), id: "b")
+        // 0.7.5 reachable start: a trail line's own beginning counts only where someone can arrive (a trailhead, a car
+        // park or a road end of ours); with none there, nothing is offered, not even a best guess
+        let none = HikeBuilder.build(page("Canyon Trail", 4000, "Out & back"), at: P(1000, 1000), places: [], builder: builder(), id: "b")
+        XCTAssertFalse(none.contains(where: \.fits))
+        XCTAssertNil(HikeBuilder.bestGuess(none, near: P(1000, 1000)))
+        XCTAssertTrue(none.allSatisfy(\.noReachableStart))
+        let lot = Place(name: "Canyon Trailhead", kind: "trailhead", coord: P(1000, 1050))   // 50 m from the line's start
+        let r = HikeBuilder.build(page("Canyon Trail", 4000, "Out & back"), at: P(1000, 1000), places: [lot], builder: builder(), id: "b")
         XCTAssertTrue(r.contains(where: \.fits), "\(r.map { ($0.trail.lengthM, $0.coverage, $0.namedShare) })")
+    }
+
+    func testALoopThatIsOneClosedTrailIsTheHike() {
+        // "Lewis and Clark Trail and Clark Trail Loop" (Dec 28): one closed trail of ours with every name on it has no
+        // other loop to choose, so its start not being named doesn't make it a best guess
+        let ring = [P(0, 0), P(1000, 0), P(1000, 1000), P(0, 1000), P(0, 0)]
+        let clark = trail("clark", "Clark Trail", ring) { _ in 200 }
+        let net = TrailNetwork(nodes: [P(0, 0), P(1000, 1000)], connectors: [], edges: [
+            NetEdge(line: "clark", a0: 0, a1: 2000, n0: 0, n1: 1, length: 2000),
+            NetEdge(line: "clark", a0: 2000, a1: 4000, n0: 1, n1: 0, length: 2000)])
+        let b = RouteBuilder(network: net, trails: [clark], routes: [], places: [])
+        let th = [Place(name: "Lewis & Clark Trailhead", kind: "trailhead", coord: P(0, 0))]
+        let r = HikeBuilder.build(page("Lewis and Clark Trail and Clark Trail Loop", 4000, "Loop"), at: P(0, 0), places: th, builder: b, id: "c")
+        XCTAssertEqual(r.filter(\.fits).count, 1, "\(r.map { ($0.trail.lengthM, $0.coverage, $0.namedShare, $0.trail.matchNote ?? "") })")
+        XCTAssertFalse(r.first(where: \.fits)?.loopStartUnknown ?? true)
     }
 
     func testNumbersInAPlaceNameMustAgree() {

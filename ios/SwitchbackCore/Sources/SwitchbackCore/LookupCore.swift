@@ -190,8 +190,12 @@ public enum WebStartFlow {
             guard now() < until else { return .capReached }
             guard let f = await t.fetch(), !f.results.isEmpty else { continue }
             guard now() < until else { return .capReached }
-            guard let a = f.answer, let found = WebStartCheck.parse(a, results: f.results) else { continue }
-            if let s = check(LonLat(found.lon, found.lat)) { return .found(start: s, by: t.name) }
+            guard let a = f.answer else { continue }
+            let all = WebStartCheck.parseAll(a, results: f.results)
+            guard !all.isEmpty else { continue }
+            // several start points: the first that agrees with a trailhead, car park or road end of ours wins over one
+            // where no trail of ours starts (Lewis and Clark, Dec 28: a state page's point 560 m off, a trail site's on the lot)
+            if let s = all.lazy.compactMap({ check(LonLat($0.lon, $0.lat)) }).first { return .found(start: s, by: t.name) }
             failed = true
         }
         return failed ? .failedChecks : .noAnswer
@@ -205,6 +209,21 @@ public enum WebStartCheck {
         public var lat: Double, lon: Double
         public var sourceURL: String
         public init(lat: Double, lon: Double, sourceURL: String) { self.lat = lat; self.lon = lon; self.sourceURL = sourceURL }
+    }
+
+    /// Every start point the answer gives (its own, then each of "others"), each checked against the results it read.
+    public static func parseAll(_ answer: String, results: [WebResult]) -> [Found] {
+        var out: [Found] = []
+        if let f = parse(answer, results: results) { out.append(f) }
+        guard let a = answer.firstIndex(of: "{"), let b = answer.lastIndex(of: "}"), a < b,
+              let o = try? JSONSerialization.jsonObject(with: Data(answer[a...b].utf8)) as? [String: Any],
+              (o["status"] as? String)?.uppercased() == "FOUND", let others = o["others"] as? [[String: Any]] else { return out }
+        for x in others.prefix(4) {
+            guard let lat = num(x["latitude"]), let lon = num(x["longitude"]), let url = x["source_url"] as? String else { continue }
+            let one = #"{"status":"FOUND","latitude":\#(lat),"longitude":\#(lon),"source_url":"\#(url.replacingOccurrences(of: "\"", with: ""))"}"#
+            if let f = parse(one, results: results), !out.contains(where: { abs($0.lat - f.lat) < 1e-7 && abs($0.lon - f.lon) < 1e-7 }) { out.append(f) }
+        }
+        return out
     }
 
     /// The model's JSON ({"status","latitude","longitude","source_url",...}) checked against the results it read.

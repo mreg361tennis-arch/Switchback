@@ -76,6 +76,16 @@ final class WebStartTests: XCTestCase {
         XCTAssertEqual(WebStartCheck.compare(ours: Geo.offset(s, east: 200, north: 0), web: s), .agree)
     }
 
+    func testOfSeveralStartPointsOneByOurCarParkWins() async {
+        // the first point the web gives has no trailhead or car park of ours by it; another one does (Lewis and Clark case)
+        let a = #"{"status":"FOUND","latitude":\#(wrong.lat),"longitude":\#(wrong.lon),"source_url":"https://example.gov/a","others":[{"latitude":\#(right.lat),"longitude":\#(right.lon),"source_url":"https://trails.example/b"}]}"#
+        let txt = "Area point 34.81861, -111.77136. Trailhead parking 34.82206, -111.80772."
+        let r = await WebStartFlow.run(tries: [("Tavily", { ([WebResult(url: "https://example.gov/a", text: txt), WebResult(url: "https://trails.example/b", text: txt)], a) })],
+                                       hasKey: true, until: .distantFuture, check: checkNearBaldwin)
+        XCTAssertEqual(r, .found(start: ours, by: "Tavily"))
+        XCTAssertEqual(WebStartCheck.parseAll(a, results: [WebResult(url: "https://example.gov/a", text: txt)]).count, 1)   // b's text not read
+    }
+
     func testNoAnswerNoKeyAndTheCap() async {
         let none = await WebStartFlow.run(tries: [("Tavily", fetch(nil, answer: nil)), ("Exa", fetch(nil, answer: nil))], hasKey: true,
                                           until: .distantFuture, check: checkNearBaldwin)

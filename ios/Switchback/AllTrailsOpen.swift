@@ -204,7 +204,7 @@ extension AllTrailsBrowser {
         // 2. a hike built on our trails to the page's name and figures: one that fits everything is the card,
         // several are a choice, a partial one is only a probable route
         var partial: HikeBuilder.Built?
-        var figuresOnlyLoop = false   // a loop with no known start, when Sharon chose figures only for those
+        var figuresOnlyLoop = false   // figures only: a loop with no known start (when Sharon chose that), or no reachable start
         if offerBuilt, let p = near, let b = store.matchBuilder(at: p) {
             message = "Building \(page.name) from our trails…"
             let ps = store.places.filter { Geo.distance($0.coord, p) <= 40_000 }
@@ -265,6 +265,9 @@ extension AllTrailsBrowser {
             }
             partial = HikeBuilder.bestGuess(kept, near: p, pageGainFeet: page.gainFeet)
             if HikeBuilder.loopsWithoutStart == .figuresOnly, kept.contains(where: \.loopStartUnknown) { figuresOnlyLoop = true }
+            // the named hike was built but starts where nobody can arrive (no trailhead, car park or road end of ours):
+            // AllTrails' figures only, not another guess from the live map
+            if partial == nil, fits.isEmpty, let top = kept.first, top.noReachableStart, top.coverage >= 0.99 { figuresOnlyLoop = true }
         }
         // 3. a probable route: to a place the name gives, from our trails, a partly fitting built one, else live
         if card != nil || figuresOnlyLoop {
@@ -1003,13 +1006,14 @@ enum WebNames {
         viewpoint, waterfall, visitor center (unless it is the trailhead) or the middle of a park.
         3. Only numbers that appear in the text exactly (decimal degrees, or degrees-minutes-seconds converted from \
         numbers in the text). Never estimate, average or recall coordinates.
-        4. Do not rank sources: an official page can be wrong. Prefer a point two results agree on.
+        4. Do not rank sources: an official page can be wrong. Prefer a point two results agree on. If results give \
+        different start points for this hike, give the best-supported one and list each other in "others".
         5. If no labeled trailhead or parking coordinates appear, or the result may be another hike, status NOT_FOUND \
         with null coordinates. Null is a success; a guess is a failure.
         Reply with JSON only: {"status": "FOUND" or "NOT_FOUND", "latitude": number or null, "longitude": number or null, \
         "location_type": "trailhead_parking" or "trailhead_sign" or "road_access" or null, "source_url": string or null, \
         "town": string or null, "trailhead": string or null, "trails": [strings in walking order], "verification_note": \
-        "one sentence quoting the matching text"}
+        "one sentence quoting the matching text", "others": [{"latitude": number, "longitude": number, "source_url": string}]}
         RESULTS:
         \(res.prefix(9_000))
         """
