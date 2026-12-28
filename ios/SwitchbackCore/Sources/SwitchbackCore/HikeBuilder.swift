@@ -799,7 +799,7 @@ public enum HikeBuilder {
         // 0.7.5: a loop whose start nobody names (not the title, not the web's checked start) is one loop through these
         // trails among others; when it is the only fit it is a best guess, not the hike (on our known-loop list a single
         // such fit was another loop as often as the right one). Several fits stay a choice.
-        let nameCount = titleText.replacingOccurrences(of: #"(?i)\bloop\b.*$"#, with: "", options: .regularExpression)
+        let nameCount = titleText.replacingOccurrences(of: #"(?i)\s+loop\s*$"#, with: "", options: .regularExpression)
             .components(separatedBy: CharacterSet(charactersIn: ",&/")).flatMap { $0.components(separatedBy: " and ") }
             .filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }.count
         if loop, roles.start == nil, web?.start == nil, nameCount >= 2 {
