@@ -263,7 +263,7 @@ extension AllTrailsBrowser {
                 choicePage = page; choices = fits.prefix(3).enumerated().map { i, f in var t = f.trail; t.id = id + "-\(i)"; return t }
                 return
             }
-            partial = HikeBuilder.bestGuess(kept, near: p, pageGainFeet: page.gainFeet)
+            partial = HikeBuilder.bestGuess(kept, near: p, pageGainFeet: page.gainFeet, pageLengthM: page.lengthM)
             if HikeBuilder.loopsWithoutStart == .figuresOnly, kept.contains(where: \.loopStartUnknown) { figuresOnlyLoop = true }
             // the named hike was built but starts where nobody can arrive (no trailhead, car park or road end of ours):
             // AllTrails' figures only, not another guess from the live map

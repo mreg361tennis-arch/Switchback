@@ -258,6 +258,26 @@ extension HikeBuilderTests {
         XCTAssertTrue(r.contains(where: \.fits), "\(r.map { ($0.trail.lengthM, $0.coverage, $0.namedShare) })")
     }
 
+    func testAWalkMissingPartOfItsNameIsALabeledBestGuessOnlyWhenCloseOnEverythingElse() {
+        // Hermit's Rest to Santa Maria Spring (Dec 28): the walk is right but one word of the title isn't on our map
+        var t = trail("w", "Ridge Trail", [P(0, 0), P(1000, 0), P(1000, 1000)]) { 1000 + $0 * 0.1 }
+        t.lengthM = 4000; t.gainM = 2000 / 3.28084
+        var b = HikeBuilder.Built(trail: t, fits: false, score: 0.5, coverage: 0.67, namedShare: 1)
+        b.missingNames = ["santa"]
+        let g = HikeBuilder.bestGuess([b], near: P(0, 0), pageGainFeet: 2000, pageLengthM: 4000)
+        XCTAssertNotNil(g)
+        XCTAssertTrue(g?.trail.matchNote?.contains("Part of the name wasn't found") == true)
+        XCTAssertFalse(g?.fits ?? true)
+        // 5% off in length, or 15% off in climb, or less than half the name: figures only
+        XCTAssertNil(HikeBuilder.bestGuess([b], near: P(0, 0), pageGainFeet: 2000, pageLengthM: 4200))
+        XCTAssertNil(HikeBuilder.bestGuess([b], near: P(0, 0), pageGainFeet: 2300, pageLengthM: 4000))
+        var half = b; half.coverage = 0.4
+        XCTAssertNil(HikeBuilder.bestGuess([half], near: P(0, 0), pageGainFeet: 2000, pageLengthM: 4000))
+        // and never from where nobody can arrive
+        var far = b; far.noReachableStart = true
+        XCTAssertNil(HikeBuilder.bestGuess([far], near: P(0, 0), pageGainFeet: 2000, pageLengthM: 4000))
+    }
+
     func testALoopThatIsOneClosedTrailIsTheHike() {
         // "Lewis and Clark Trail and Clark Trail Loop" (Dec 28): one closed trail of ours with every name on it has no
         // other loop to choose, so its start not being named doesn't make it a best guess

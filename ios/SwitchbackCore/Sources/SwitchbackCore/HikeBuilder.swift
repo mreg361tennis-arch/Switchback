@@ -44,6 +44,12 @@ public enum HikeBuilder {
         /// no trailhead, car park or road end of ours at its start (and, for a loop, none on it or a short link away):
         /// never offered, not even as a best guess; the card has AllTrails' figures only
         public var noReachableStart = false
+        /// one named trail of ours walked end to end (90-110% of its length), every name on it: shown as a labeled best
+        /// guess even when its start is near no road of ours (Shaw Peak #251), with a note saying so
+        public var endToEnd = false
+        /// words of the title not on or by the walk, and a start or end the title names that it misses
+        public var missingNames: [String] = []
+        public var missedRole: String?
     }
 
     /// 0.7.5 reachable start (Dec 28, chosen by test on the 188 older-set hikes: 150 m and 300 m gave the same routes):
@@ -64,16 +70,41 @@ public enum HikeBuilder {
     /// Also (by test, Dec 28): at least 30% of it on the trails the name gives (Sabino Walkway 24%, Prospector's View 15%
     /// were other walks), and, for a page climb of 300 ft or more, a climb within 40% of the page's (Mesquite Canyon read
     /// 109 ft against 702).
-    public static func bestGuess(_ built: [Built], near: LonLat, pageGainFeet: Double? = nil) -> Built? {
-        built.first { b in
+    public static func bestGuess(_ built: [Built], near: LonLat, pageGainFeet: Double? = nil, pageLengthM: Double? = nil) -> Built? {
+        let whole = built.first { b in
             // (a name that is only a place, "Coconino Overlook", has no trail to be on: share 0 is allowed there)
-            guard !b.fits, !b.noReachableStart, b.coverage >= 0.99, !b.missesNamedPart, b.namedShare >= 0.3 || b.namedShare == 0,
+            guard !b.fits, !b.noReachableStart || b.endToEnd, b.coverage >= 0.99, !b.missesNamedPart, b.namedShare >= 0.3 || b.namedShare == 0,
                   !(b.loopStartUnknown && loopsWithoutStart == .figuresOnly),
                   Geo.distance(b.trail.start, near) <= 10_000 else { return false }
             if let g = pageGainFeet, g >= 300, abs(b.trail.gainM * 3.28084 - g) > 0.4 * g { return false }
             return true
         }
+        if var w = whole {
+            if w.noReachableStart { w.trail.matchNote = (w.trail.matchNote ?? "") + " Its start isn't near a road on our map." }
+            return w
+        }
+        // a walk missing part of its name, close on everything else (Dec 28, chosen by test on the 188 older-set hikes and
+        // the 95 known loops: 3% and 10% gave three right walks, Hermit's Rest to Santa Maria Spring, Grandview Point to
+        // Horseshoe Mesa, Hieroglyphic Trail to Petroglyphs; 5% and 15% added Flatiron from the wrong trailhead):
+        // a labeled best guess, never a match, and the card says which part wasn't found
+        guard let L = pageLengthM, L > 0 else { return nil }
+        let part = built.first { b in
+            guard !b.fits, !b.noReachableStart, b.coverage >= partialMinNames, b.namedShare >= partialMinShare,
+                  !b.missingNames.isEmpty || b.missedRole != nil,
+                  !(b.loopStartUnknown && loopsWithoutStart == .figuresOnly),
+                  abs(b.trail.lengthM - L) / L <= partialLength, Geo.distance(b.trail.start, near) <= partialStartM else { return false }
+            let ours = b.trail.gainM * 3.28084
+            if let g = pageGainFeet { return g >= 300 ? abs(ours - g) <= partialClimb * g : abs(ours - g) <= 50 }
+            return true
+        }
+        guard var p = part else { return nil }
+        var miss: [String] = []
+        if !p.missingNames.isEmpty { miss.append("“" + p.missingNames.joined(separator: " ") + "” isn't on this walk.") }
+        if let r = p.missedRole { miss.append(r) }
+        p.trail.matchNote = (p.trail.matchNote ?? "") + " Part of the name wasn't found: " + miss.joined(separator: " ")
+        return p
     }
+    static let partialLength = 0.03, partialClimb = 0.10, partialStartM = 500.0, partialMinNames = 0.5, partialMinShare = 0.9
 
     /// Land words a trail's name can carry that a page's often leaves out ("Romero Canyon Trail" for "Romero Trail").
     static let landWords: Set<String> = ["canyon", "creek", "wash", "gulch", "draw", "hollow", "fork", "ridge"]
@@ -717,6 +748,20 @@ public enum HikeBuilder {
             var d = c; d.edges = path.reversed().map { ($0.k, !$0.fwd) } + rot + path; d.start = f.name
             return d
         }
+        // the walk is one named trail of ours (unnamed bits under 300 m aside), 90-110% of that trail's length near here
+        func oneNamedTrail(_ ks: Set<Int>, at s0: LonLat) -> Bool {
+            var nameM: [String: Double] = [:], un = 0.0
+            for k in ks.sorted() {
+                let e = net.edges[k], m = abs(e.a1 - e.a0)
+                let nm = (b.trailInfo[e.line]?.name ?? "").trimmingCharacters(in: .whitespaces).lowercased()
+                if nm.isEmpty || nm.hasPrefix("(unnamed") { un += m } else { nameM[nm, default: 0] += m }
+            }
+            guard nameM.count == 1, un <= 300, let (nm, used) = nameM.first else { return false }
+            let total = b.trailInfo.values.filter { t in t.name.trimmingCharacters(in: .whitespaces).lowercased() == nm
+                && (stride(from: 0, to: t.coords.count, by: 5).map { t.coords[$0] } + t.coords.suffix(1)).contains { Geo.distance($0, s0) < 5000 } }
+                .reduce(0.0) { $0 + Polyline($1.coords).length }
+            return total > 0 && used >= 0.9 * total && used <= 1.1 * total
+        }
         for c0 in Array(cands.filter { !$0.walk && !$0.role }.prefix(40)) + walkCands + cands.filter(\.role) {
             var c = c0, unreachable = false
             if let fixed = reachFix(c0) { c = fixed } else { unreachable = true }
@@ -845,6 +890,8 @@ public enum HikeBuilder {
             outWalk.append(c.walk); outStart.append(c.start); outAllUsed.append(allUsed || c.turn != nil || c.oneWay)
             var bu = Built(trail: t, fits: fits, score: score, coverage: cov, namedShare: share)
             bu.noReachableStart = unreachable
+            bu.missingNames = order.filter { covered(words, page: [$0]) == 0 }
+            if unreachable, cov >= 0.99 { bu.endToEnd = oneNamedTrail(ks, at: t.start) }
             out.append((bu, ks))
         }
         // a fitting walk far behind the best fitting one isn't offered as a second choice: the clearly better one stands
@@ -880,6 +927,7 @@ public enum HikeBuilder {
                     // a walk that misses a named part never ranks above one that reaches it, fit or best guess
                     out[i].0.score -= 1
                     out[i].0.missesNamedPart = true
+                    out[i].0.missedRole = m
                     if out[i].0.fits { out[i].0.fits = false; out[i].0.trail.matchNote = (t.matchNote ?? "") + " " + m }
                 }   // the card already gives both lengths (AllTrails and ours)
             }
@@ -895,21 +943,7 @@ public enum HikeBuilder {
             let fitIdx = out.indices.filter { out[$0].0.fits }
             // ...unless the loop is one closed trail of ours with every name on it (Clark Trail, Dec 28: her GPX is the
             // same walk): there is no other loop through it to choose, so it is the hike
-            func oneClosed(_ i: Int) -> Bool {
-                guard out[i].0.coverage >= 0.99 else { return false }
-                var nameM: [String: Double] = [:], un = 0.0
-                for k in out[i].1 {
-                    let e = net.edges[k], m = abs(e.a1 - e.a0)
-                    let nm = (b.trailInfo[e.line]?.name ?? "").trimmingCharacters(in: .whitespaces).lowercased()
-                    if nm.isEmpty || nm.hasPrefix("(unnamed") { un += m } else { nameM[nm, default: 0] += m }
-                }
-                guard nameM.count == 1, un <= 300, let (nm, used) = nameM.first else { return false }
-                let s0 = out[i].0.trail.start
-                let total = b.trailInfo.values.filter { t in t.name.trimmingCharacters(in: .whitespaces).lowercased() == nm
-                    && (stride(from: 0, to: t.coords.count, by: 5).map { t.coords[$0] } + t.coords.suffix(1)).contains { Geo.distance($0, s0) < 5000 } }
-                    .reduce(0.0) { $0 + Polyline($1.coords).length }
-                return total > 0 && used >= 0.9 * total && used <= 1.1 * total
-            }
+            func oneClosed(_ i: Int) -> Bool { out[i].0.coverage >= 0.99 && oneNamedTrail(out[i].1, at: out[i].0.trail.start) }
             if fitIdx.count == 1, let i = fitIdx.first, oneClosed(i) {
                 out[i].0.loopStartUnknown = false
             } else if fitIdx.count == 1, let i = fitIdx.first {
