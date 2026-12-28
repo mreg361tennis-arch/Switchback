@@ -44,7 +44,7 @@ final class SpurCrossTests: XCTestCase {
         let fits = r.filter(\.fits)
         XCTAssertFalse(fits.isEmpty)
         // the walk starts at the lot the web names; its line may begin where the lot's road meets the trail
-        XCTAssertTrue((fits[0].trail.matchNote ?? "").contains("from Spur Cross Trail Trailhead"), "\(fits[0].trail.matchNote ?? "")")
+        XCTAssertTrue((fits[0].trail.matchNote ?? "").contains("from Spur Cross Trail Trailhead"), "\(r.map { ($0.fits, $0.score, $0.trail.lengthM / 1609.344, String(($0.trail.matchNote ?? "").prefix(110))) })")
         XCTAssertLessThan(Geo.distance(fits[0].trail.start, LonLat(-111.952015, 33.886241)), 400, "\(r.map { ($0.trail.start, $0.fits, $0.score, $0.trail.lengthM / 1609.344, String(($0.trail.matchNote ?? "").prefix(160))) })")
     }
 }
