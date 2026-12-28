@@ -59,3 +59,11 @@ def test_usgs_line_kept_only_to_name_the_longer_line_it_lies_on():
     keep, folded = fold_covered_extras([short, long_, usgs], ["usgs"])
     keep, _ = drop_unlisted_extras(keep, ["usgs"])
     assert short in keep and usgs not in keep and "Mina Sauk Falls Trail" in long_.get("aka", [])
+
+
+def test_slope_factor_counts_the_climb_and_never_shortens():
+    from switchback_data.stats import slope_factor
+    d = [i * 10.0 for i in range(101)]
+    assert abs(slope_factor(d, [0.15 * x for x in d]) - (1 + 0.15 ** 2) ** 0.5) < 1e-9   # steady 15%: 1.011
+    assert slope_factor(d, [0.0] * len(d)) == 1.0
+    assert slope_factor([], []) == 1.0

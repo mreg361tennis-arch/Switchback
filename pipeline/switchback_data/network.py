@@ -192,7 +192,9 @@ def build(trails: List[dict], connectors: Optional[List[List[Coord]]] = None) ->
             merged.append((a, n))
         for (a0, n0), (a1, n1) in zip(merged, merged[1:]):
             if a1 - a0 >= 1.0 and n0 != n1:
-                edges.append([i, round(a0, 1), round(a1, 1), n0, n1, round(a1 - a0, 1)])
+                # length on the full line and the slope (the trail's len_scale); a0/a1 stay metres along the drawn line
+                sc = float(trails[i].get("len_scale") or 1.0) if i < len(trails) else 1.0
+                edges.append([i, round(a0, 1), round(a1, 1), n0, n1, round((a1 - a0) * sc, 1)])
     nodes = [[round(c, 6) for c in proj.inv(xy)] for xy in node_xy]
     return {"nodes": nodes, "edges": edges, "_lines": lines, "connectors": connectors, "n_trails": len(trails)}
 

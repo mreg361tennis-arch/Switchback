@@ -718,7 +718,13 @@ public final class RouteBuilder: @unchecked Sendable {
         let c = coords(pieces)
         guard c.count > 1 else { return nil }
         let (d, e) = profile(pieces)
-        let length = pieces.reduce(0) { $0 + $1.length }
+        // 0.7.5: a stretch's length is the shipped one (the full line, along the slope); along-the-line metres are the
+        // drawn (simplified, flat) line's
+        let length = pieces.reduce(0) { sum, p in
+            guard p.edge >= 0, p.edge < network.edges.count, network.edges[p.edge].line == p.line else { return sum + p.length }
+            let e = network.edges[p.edge], span = abs(e.a1 - e.a0)
+            return sum + p.length * (span > 0 ? max(1, e.length / span) : 1)
+        }
         let (up, down) = TrailStats.gainLoss(e)
         let walk = outAndBack ? 2 * length : length
         let gain = outAndBack ? up + down : up, loss = outAndBack ? up + down : down

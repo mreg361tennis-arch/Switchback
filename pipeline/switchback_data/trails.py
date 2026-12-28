@@ -13,7 +13,7 @@ from shapely.ops import unary_union
 
 from .elevation import TerrainSampler, gain_loss, median_filter, smooth
 from .geo import Coord, haversine_m, line_length_m, resample, simplify_m
-from .stats import summarize
+from .stats import slope_factor, summarize
 from .stitch import Piece, build_pieces, route_for_piece
 
 STOP_WORDS = {"trail", "tr", "trl", "no", "number", "the"}
@@ -378,6 +378,8 @@ def build_trails(chosen: Sequence[Candidate], sampler: TerrainSampler,
         ele = smooth(median_filter(sampler.profile(pts), 15), 15)
         gain, loss = gain_loss(ele, 4.0)
         rtype = "loop" if route.closed else "out_and_back"
+        # 0.7.5: measured on the full line (before simplifying) and along the slope
+        one_way *= slope_factor(dists, ele)
         st = summarize(one_way, gain, loss, rtype, dists, ele)
         # compact profile, at most ~300 points
         step = max(1, len(pts) // 300)
@@ -386,6 +388,8 @@ def build_trails(chosen: Sequence[Candidate], sampler: TerrainSampler,
             profile.append([round(dists[-1], 1), round(ele[-1], 1)])
         raw_coords = route.coords
         coords = simplify_m(route.coords, 1.5)
+        # the network and the app measure on the simplified line: this brings their figures to the full line on the slope
+        len_scale = round(one_way / max(1.0, line_length_m(coords)), 4)
         start = coords[0]
         park, all_parks = assign_park_by_route(parks, pts)
         out.append({
@@ -402,6 +406,7 @@ def build_trails(chosen: Sequence[Candidate], sampler: TerrainSampler,
             "start": [round(start[0], 6), round(start[1], 6)],
             "route_kind": route.kind,
             **st,
+            "len_scale": len_scale,
             "loss_m": round(loss, 1),
             "max_ele_m": round(max(ele), 1),
             "min_ele_m": round(min(ele), 1),

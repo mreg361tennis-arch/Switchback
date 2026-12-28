@@ -10,7 +10,7 @@ from . import network
 from .elevation import gain_loss, median_filter, smooth
 from .geo import line_length_m, resample, simplify_m
 from .junctions import END_GAP_M, Projector, turn_angle
-from .stats import summarize
+from .stats import slope_factor, summarize
 from .trails import assign_park_by_route, locality, nearest_city
 
 
@@ -95,7 +95,7 @@ def build(trails: List[dict], net: dict, sampler, parks, places, log=print, trai
             pts, dists = resample(raw, 10.0)
             ele = _profile(sampler, pts)
         gain, loss = gain_loss(ele, 4.0)
-        length = line_length_m(raw)
+        length = line_length_m(raw) * slope_factor(dists, list(ele))
         st = summarize(length, gain, loss, "loop", dists, ele)
         if st["gain_m"] > network.MAX_GAIN_M:
             continue
@@ -150,7 +150,7 @@ def build_vias(vias: List[dict], trails: List[dict], net: dict, sampler, parks, 
         pts, dists = resample(raw, 10.0)
         ele = _profile(sampler, pts)
         gain, loss = gain_loss(ele, 4.0)
-        one_way = line_length_m(raw)
+        one_way = line_length_m(raw) * slope_factor(dists, list(ele))
         st = summarize(one_way, gain, loss, "out_and_back", dists, ele)
         step = max(1, len(pts) // 300)
         profile = [[round(dists[i], 1), round(ele[i], 1)] for i in range(0, len(pts), step)]

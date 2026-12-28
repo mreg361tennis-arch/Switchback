@@ -75,6 +75,18 @@ STEEP_GRADE = 0.15       # easy -> moderate
 VERY_STEEP_GRADE = 0.25  # moderate -> hard
 
 
+def slope_factor(dists, eles) -> float:
+    """Length along the slope over flat length, from the 10 m profile (smoothed elevations, so model noise adds nothing):
+    about 1.005 at a steady 10% grade, 1.011 at 15%. A hike's distance is walked on the slope, not on the map."""
+    if not dists or len(dists) < 2 or not eles or len(eles) != len(dists):
+        return 1.0
+    flat = dists[-1] - dists[0]
+    if flat <= 0:
+        return 1.0
+    walk = sum(math.hypot(d1 - d0, e1 - e0) for d0, d1, e0, e1 in zip(dists, dists[1:], eles, eles[1:]))
+    return max(1.0, walk / flat)
+
+
 def summarize(one_way_m: float, gain_m: float, loss_m: float, rtype: str, dists=None, eles=None) -> Dict:
     """For out-and-back trails the hike is there and back, like AllTrails lists it.
     Difficulty: Shenandoah rating; easy becomes moderate when any 150 m stretch averages 15% or steeper,
