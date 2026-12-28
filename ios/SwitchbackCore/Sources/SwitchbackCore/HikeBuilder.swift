@@ -783,66 +783,69 @@ public enum HikeBuilder {
             let pb = Set(b.split(separator: ";").map { $0.trimmingCharacters(in: .whitespaces).lowercased() })
             return !pa.isDisjoint(with: pb)
         }
-        func reachPoint(_ p: LonLat, named start: String) -> (d: Double, name: String, q: LonLat)? {
+        func generic(_ s: String) -> Bool { s.hasSuffix(" start") || s == "a car park" || s == "a road end" }
+        // the places one can arrive at near a walk's first point, the start it names first, then the nearest
+        func arrivals(_ p: LonLat, named start: String) -> [(d: Double, name: String, q: LonLat)] {
             let x = Int((p.lon * 200).rounded()), y = Int((p.lat * 200).rounded())
-            var best: (d: Double, name: String, q: LonLat)?, own: (d: Double, name: String, q: LonLat)?
+            var all: [(d: Double, name: String, q: LonLat)] = []
             for i in -1...1 { for j in -1...1 {
                 for q in reachGrid[(x + i) &* 100_003 &+ (y + j)] ?? [] {
                     let d = Geo.distance(p, q.p)
-                    if d <= reachableM, best == nil || d < best!.d || (d == best!.d && q.name < best!.name) { best = (d, q.name, q.p) }
-                    // the start the walk already names (a trailhead the web or the title gives) stays its start
-                    if d <= reachableM, sameStart(q.name, start), own == nil || d < own!.d { own = (d, q.name, q.p) }
+                    if d <= reachableM { all.append((d, q.name, q.p)) }
                 }
             } }
-            if let o = own { return o }
-            // a start named after a trailhead or car park that isn't here keeps its name and its walk
-            if !start.hasSuffix(" start"), start != "a car park", start != "a road end" { return nil }
-            guard var b0 = best else { return nil }
-            if b0.name == "a car park" || b0.name == "a road end" {
-                // a named trailhead or car park at the same spot names the start
-                let x2 = Int((b0.q.lon * 200).rounded()), y2 = Int((b0.q.lat * 200).rounded())
-                var named: (d: Double, name: String)?
-                for i in -1...1 { for j in -1...1 {
-                    for q in reachGrid[(x2 + i) &* 100_003 &+ (y2 + j)] ?? [] where q.name != "a car park" && q.name != "a road end" {
-                        let d = Geo.distance(b0.q, q.p)
-                        if d <= 15, named == nil || d < named!.d || (d == named!.d && q.name < named!.name) { named = (d, q.name) }
-                    }
-                } }
-                if let n = named { b0.name = n.name }
+            return all.sorted { a, b in
+                let oa = sameStart(a.name, start), ob = sameStart(b.name, start)
+                if oa != ob { return oa }
+                return a.d != b.d ? a.d < b.d : a.name < b.name
             }
-            return b0
         }
         func carPark(_ c: Cand) -> Cand {
             let ns = nodeSeq(c.edges)
-            guard let s0 = ns.first, let r = reachPoint(net.nodes[s0], named: c.start), r.d >= 10, let sp = b.snap(r.q, within: 25) else { return c }
-            let e = net.edges[sp.edge]
-            let tgt = abs(sp.along - e.a0) <= abs(sp.along - e.a1) ? e.n0 : e.n1
-            guard tgt != s0, Geo.distance(net.nodes[tgt], r.q) <= 25 else { return c }
-            var dist: [Int: Double] = [s0: 0], prev: [Int: (n: Int, k: Int)] = [:]
-            var heap = MinHeap(); heap.push(0, s0)
-            var found: Double?
-            while let (d, u) = heap.pop() {
-                if d > (dist[u] ?? .infinity) { continue }
-                if u == tgt { found = d; break }
-                for (v, k) in b.adj[u] where !blocked.contains(v) {
-                    let nd = d + net.edges[k].length
-                    if nd <= 250, nd < (dist[v] ?? .infinity) - 1e-6 { dist[v] = nd; prev[v] = (u, k); heap.push(nd, v) }
+            guard let s0 = ns.first else { return c }
+            let arr = arrivals(net.nodes[s0], named: c.start)
+            let own = arr.contains { sameStart($0.name, c.start) }
+            // a start named after a trailhead or car park that isn't here keeps its name and its walk
+            if !own && !generic(c.start) { return c }
+            if let a0 = arr.first, a0.d < 10, own || generic(c.start) { return c }
+            for r in arr {
+                guard let sp = b.snap(r.q, within: 25) else { continue }
+                let e = net.edges[sp.edge]
+                let tgt = abs(sp.along - e.a0) <= abs(sp.along - e.a1) ? e.n0 : e.n1
+                if tgt == s0 { return c }
+                guard Geo.distance(net.nodes[tgt], r.q) <= 25 else { continue }
+                var dist: [Int: Double] = [s0: 0], prev: [Int: (n: Int, k: Int)] = [:]
+                var heap = MinHeap(); heap.push(0, s0)
+                var found: Double?
+                while let (d, u) = heap.pop() {
+                    if d > (dist[u] ?? .infinity) { continue }
+                    if u == tgt { found = d; break }
+                    for (v, k) in b.adj[u] where !blocked.contains(v) {
+                        let nd = d + net.edges[k].length
+                        if nd <= 250, nd < (dist[v] ?? .infinity) - 1e-6 { dist[v] = nd; prev[v] = (u, k); heap.push(nd, v) }
+                    }
                 }
+                guard let f = found else { continue }
+                if f < 10 { return c }
+                var path: [(k: Int, fwd: Bool)] = [], v = tgt
+                while let p = prev[v] { path.append((p.k, net.edges[p.k].n0 == p.n)); v = p.n }
+                path.reverse()                                   // from the walk's start out to the car park
+                let toStart = path.reversed().map { (k: $0.k, fwd: !$0.fwd) }
+                let base = c.edges.reduce(0.0) { $0 + net.edges[$1.k].length }
+                let plainT = c.turn != nil ? 2 * base : base
+                let withT = c.turn != nil ? 2 * (base + f) : c.oneWay ? base + f : base + 2 * f
+                let ok = { (T: Double) in T < L ? (L - T) / L <= shortRoom : abs(T - L) / L <= 0.07 }
+                if ok(plainT) && !ok(withT) { return c }
+                var d = c
+                d.edges = toStart + c.edges + (c.turn != nil || c.oneWay ? [] : path)
+                if !own {
+                    // an unnamed start takes the arrival's name, a named trailhead or car park at the same spot first
+                    let named = arr.filter { !generic($0.name) && Geo.distance($0.q, r.q) <= 15 }.min { $0.d < $1.d }
+                    d.start = generic(r.name) ? (named?.name ?? r.name) : r.name
+                }
+                return d
             }
-            guard let f = found, f >= 10 else { return c }
-            var path: [(k: Int, fwd: Bool)] = [], v = tgt
-            while let p = prev[v] { path.append((p.k, net.edges[p.k].n0 == p.n)); v = p.n }
-            path.reverse()                                   // from the walk's start out to the car park
-            let toStart = path.reversed().map { (k: $0.k, fwd: !$0.fwd) }
-            let base = c.edges.reduce(0.0) { $0 + net.edges[$1.k].length }
-            let plainT = c.turn != nil ? 2 * base : base
-            let withT = c.turn != nil ? 2 * (base + f) : c.oneWay ? base + f : base + 2 * f
-            let ok = { (T: Double) in T < L ? (L - T) / L <= shortRoom : abs(T - L) / L <= 0.07 }
-            if ok(plainT) && !ok(withT) { return c }
-            var d = c
-            d.edges = toStart + c.edges + (c.turn != nil || c.oneWay ? [] : path)
-            d.start = sameStart(r.name, c.start) ? c.start : r.name
-            return d
+            return c
         }
         func nodeSeq(_ r: [(k: Int, fwd: Bool)]) -> [Int] {
             guard let f = r.first else { return [] }
