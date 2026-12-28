@@ -153,7 +153,7 @@ extension AllTrailsBrowser {
             choicePage = page; choicesAreGuesses = false
             choices = ts
         case .none:
-            await makeCard(page, place: place, pool: pool, store: store, app: app)
+            await makeCard(page, place: place, pool: pool, store: store, app: app, hints: hints)
         }
     }
 
@@ -193,7 +193,7 @@ extension AllTrailsBrowser {
 
     /// A new card: a probable route from our trails, else live from OpenStreetMap, else AllTrails' figures and Add route.
     private func makeCard(_ page: AllTrailsPage, place: LonLat?, pool: [Trail], store: DataStore, app: AppState,
-                          offerBuilt: Bool = true) async {
+                          offerBuilt: Bool = true, hints: TrailMatcher.Hints? = nil) async {
         let id = "at-" + Self.hashId(page.url)
         // a card made earlier opens again only if it's where the hike is now placed (an earlier one may be wrong)
         if !freshLookup, let old = store.imports.first(where: { $0.id == id }), old.noRoute != true,
@@ -267,6 +267,16 @@ extension AllTrailsBrowser {
             if HikeBuilder.loopsWithoutStart == .figuresOnly, kept.contains(where: \.loopStartUnknown) { figuresOnlyLoop = true }
             // the named hike was built but starts where nobody can arrive (no trailhead, car park or road end of ours):
             // AllTrails' figures only, not another guess from the live map
+            // the page's text names trails of ours (her rule: a hint only, never shown, kept or sent): a walk on those, as a
+            // labeled best guess
+            if partial == nil, fits.isEmpty, let h = hints, !h.text.isEmpty {
+                let land2 = land
+                var g = await Task.detached(priority: .userInitiated) {
+                    HikeBuilder.fromDescription(h.text, page: page, at: p, places: ps, builder: b, land: land2, id: id)
+                }.value
+                if let pl = plain, let pcs = g?.trail.pieces { g?.trail.pieces = pl.renumber(pcs) }
+                if g != nil { partial = g }
+            }
             if partial == nil, fits.isEmpty, let top = kept.first, top.noReachableStart, top.coverage >= 0.99 { figuresOnlyLoop = true }
         }
         // 3. a probable route: to a place the name gives, from our trails, a partly fitting built one, else live

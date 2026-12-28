@@ -106,6 +106,74 @@ public enum HikeBuilder {
     }
     static let partialLength = 0.03, partialClimb = 0.10, partialStartM = 500.0, partialMinNames = 0.5, partialMinShare = 0.9
 
+    /// 0.7.5 (Dec 28): other titles to build from when the page's own title gives no fitting walk and no best guess, taken
+    /// from the page's text (her rule: a matching hint only, read on her tap, never shown, kept or sent anywhere). Only
+    /// names that are trails or trailheads of ours near the hike count, so a view or another way in the text names
+    /// can't add a trail we don't have. First an "also known as" name ("Two Bit Peak" is "Dixie Peak"), then the trails
+    /// the text names with the trailhead it names. A walk built from these is only ever a labeled best guess.
+    public static func descriptionTitles(_ text: String, page: AllTrailsPage, here: LonLat, builder b: RouteBuilder,
+                                         places: [Place], area: Double = 25_000) -> [String] {
+        func norm(_ x: String) -> String {
+            x.lowercased().replacingOccurrences(of: "&", with: " and ")
+                .replacingOccurrences(of: #"#\s*\d+[a-z]?|\b(no\.?\s*\d+|trail|trails|trailhead|th)\b"#, with: " ", options: .regularExpression)
+                .replacingOccurrences(of: #"[^a-z0-9' ]"#, with: " ", options: .regularExpression)
+                .split(separator: " ").joined(separator: " ")
+        }
+        let body = " " + norm(text) + " "
+        // a name of two words or more, or one long word: a trail called "Canyon Trail" isn't named by every "canyon"
+        func inText(_ name: String) -> Bool {
+            let n = norm(name)
+            return (n.contains(" ") ? n.count >= 5 : n.count >= 8) && body.contains(" " + n + " ")
+        }
+        let ours = b.trailInfo.values.filter { Geo.distance($0.start, here) <= area }.sorted { $0.id < $1.id }
+        var out: [String] = []
+        // "also known as X", "aka X": X must be a trail of ours here
+        if let re = try? NSRegularExpression(pattern: #"(?i)\b(?:also known as|a\.?k\.?a\.?)\s+(?:the\s+)?([A-Z][A-Za-z' ]{2,40}?)(?=\s*[,.;)\n]|\s+(?:and|or|is|in|on)\b|$)"#) {
+            for m in re.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
+                guard let r = Range(m.range(at: 1), in: text) else { continue }
+                let x = String(text[r]).trimmingCharacters(in: .whitespaces)
+                let pw = pageWords(x)
+                guard ours.contains(where: { accounts($0.name, in: pw) != nil }) else { continue }
+                let t = page.name.range(of: #"(?i)\btrail\s*$"#, options: .regularExpression) != nil && !x.lowercased().hasSuffix("trail") ? x + " Trail" : x
+                if !out.contains(t) { out.append(t) }
+            }
+        }
+        // the trails of ours the text names, in the order it names them, from the trailhead of ours it names
+        var named: [(at: String.Index, name: String)] = []
+        for t in ours where inText(t.name) {
+            let n = " " + norm(t.name) + " "
+            if let r = body.range(of: n), !named.contains(where: { norm($0.name) == norm(t.name) }) { named.append((r.lowerBound, t.name)) }
+        }
+        let th = places.filter { $0.kind == "trailhead" && Geo.distance($0.coord, here) <= area }
+            .sorted { $0.name < $1.name }.first { $0.name.split(separator: ";").contains { inText(String($0)) } }
+        if !named.isEmpty {
+            let names = named.sorted { $0.at < $1.at }.map { $0.name.replacingOccurrences(of: #"(?i)\s*#\s*\d+[a-z]?"#, with: "", options: .regularExpression) }
+            let list = names.count == 1 ? names[0] : names.dropLast().joined(separator: ", ") + " and " + names.last!
+            let loop = page.routeType == "Loop" && !list.lowercased().hasSuffix("loop") ? " Loop" : ""
+            let from = th.map { " from " + String($0.name.split(separator: ";").first { inText(String($0)) } ?? "") } ?? ""
+            let t = list + loop + from
+            if !out.contains(t), t.lowercased() != page.name.lowercased() { out.append(t) }
+        }
+        return out
+    }
+
+    /// A walk built from the titles the page's text gives (descriptionTitles), as a labeled best guess, never a match.
+    public static func fromDescription(_ text: String, page: AllTrailsPage, at here: LonLat, places: [Place], builder b: RouteBuilder,
+                                       land: [LandArea] = [], id: String) -> Built? {
+        for alt in descriptionTitles(text, page: page, here: here, builder: b, places: places) {
+            var ap = page; ap.name = alt
+            let built = build(ap, at: here, places: places, builder: b, land: land, id: id).filter { !ProbableRoute.loopBroken(page, $0.trail) }
+            guard var g = built.first(where: { $0.fits && !$0.noReachableStart })
+                    ?? bestGuess(built, near: here, pageGainFeet: page.gainFeet, pageLengthM: page.lengthM) else { continue }
+            g.fits = false
+            g.trail.name = page.name
+            g.trail.matchNote = "Built to match, not verified: built from \(alt) on our map, trails AllTrails' page for \(page.name) names. "
+                + "Not AllTrails' own line. " + ProbableRoute.compare(page, g.trail)
+            return g
+        }
+        return nil
+    }
+
     /// Land words a trail's name can carry that a page's often leaves out ("Romero Canyon Trail" for "Romero Trail").
     static let landWords: Set<String> = ["canyon", "creek", "wash", "gulch", "draw", "hollow", "fork", "ridge"]
     /// Words that only say which part of a trail ("Lower Rhyolite Canyon Trail" for "Rhyolite Canyon Trail").

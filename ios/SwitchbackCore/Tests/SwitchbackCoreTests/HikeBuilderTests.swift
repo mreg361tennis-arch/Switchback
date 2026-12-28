@@ -281,6 +281,25 @@ extension HikeBuilderTests {
         XCTAssertNil(HikeBuilder.bestGuess([far], near: P(0, 0), pageGainFeet: 2000, pageLengthM: 4000))
     }
 
+    func testThePagesTextCanNameTheTrailsButOnlyForALabeledBestGuess() {
+        // made-up text (her rule: AllTrails' own descriptions never go in tests)
+        let b = builder(names: ["middle": "Dixie Peak Trail"])
+        let ps = places + [Place(name: "Middle Trailhead", kind: "trailhead", coord: P(500, 0))]
+        let pg = page("Two Bit Peak Trail", 2000, "Out & back")
+        XCTAssertFalse(HikeBuilder.build(pg, at: P(500, 0), places: ps, builder: b, id: "d").contains(where: \.fits))
+        let text = "A short climb, also known as Dixie Peak, with views of Ridge Lake."
+        XCTAssertEqual(HikeBuilder.descriptionTitles(text, page: pg, here: P(500, 0), builder: b, places: ps).first, "Dixie Peak Trail")
+        let g = HikeBuilder.fromDescription(text, page: pg, at: P(500, 0), places: ps, builder: b, id: "d")
+        XCTAssertNotNil(g)
+        XCTAssertFalse(g?.fits ?? true)
+        XCTAssertEqual(g?.trail.name, "Two Bit Peak Trail")
+        XCTAssertTrue(g?.trail.matchNote?.contains("Dixie Peak Trail") == true)
+        // a common word isn't a trail's name, and text naming nothing of ours gives nothing
+        XCTAssertTrue(HikeBuilder.descriptionTitles("A canyon walk past a ridge.", page: page("Somewhere", 2000, "Out & back"),
+                                                    here: P(0, 0), builder: builder(), places: places).isEmpty)
+        XCTAssertNil(HikeBuilder.fromDescription("Great views of distant peaks.", page: pg, at: P(500, 0), places: ps, builder: b, id: "d"))
+    }
+
     func testALoopThatIsOneClosedTrailIsTheHike() {
         // "Lewis and Clark Trail and Clark Trail Loop" (Dec 28): one closed trail of ours with every name on it has no
         // other loop to choose, so its start not being named doesn't make it a best guess
