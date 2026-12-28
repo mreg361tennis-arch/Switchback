@@ -49,7 +49,8 @@ public enum HikeBuilder {
     /// 109 ft against 702).
     public static func bestGuess(_ built: [Built], near: LonLat, pageGainFeet: Double? = nil) -> Built? {
         built.first { b in
-            guard !b.fits, b.coverage >= 0.99, !b.missesNamedPart, b.namedShare >= 0.3,
+            // (a name that is only a place, "Coconino Overlook", has no trail to be on: share 0 is allowed there)
+            guard !b.fits, b.coverage >= 0.99, !b.missesNamedPart, b.namedShare >= 0.3 || b.namedShare == 0,
                   Geo.distance(b.trail.start, near) <= 10_000 else { return false }
             if let g = pageGainFeet, g >= 300, abs(b.trail.gainM * 3.28084 - g) > 0.4 * g { return false }
             return true
