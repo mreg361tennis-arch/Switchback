@@ -1,0 +1,23 @@
+name: Recreation.gov key check (one small call, no key printed)
+on:
+  push:
+    branches: [next]
+    paths: [.github/workflows/ridb-check.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: One call to RIDB
+        env:
+          RIDB_API_KEY: ${{ secrets.RIDB_API_KEY }}
+        run: |
+          if [ -z "$RIDB_API_KEY" ]; then echo "RESULT: the secret RIDB_API_KEY is missing or empty"; exit 1; fi
+          code=$(curl -s -o /tmp/r.json -w '%{http_code}' -H "apikey: $RIDB_API_KEY" -H "accept: application/json" \
+            "https://ridb.recreation.gov/api/v1/facilities?query=trailhead&state=AZ&limit=1")
+          echo "HTTP status: $code"
+          python3 -c "import json;d=json.load(open('/tmp/r.json'));print('facilities matching:',d.get('METADATA',{}).get('RESULTS',{}).get('TOTAL_COUNT'))" || true
+          [ "$code" = "200" ] && echo "RESULT: key works" || { echo "RESULT: key refused or call failed"; exit 1; }
