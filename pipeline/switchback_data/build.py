@@ -248,6 +248,9 @@ def main(argv=None):
     cands = trails_mod.collect_candidates(od.named_ways, od.route_ways, nps, usfs, extra)
     log(f"candidates: {len(cands)} ({Counter(c.source for c in cands)})")
     chosen = trails_mod.choose(cands)
+    chosen, closed_loops = trails_mod.close_named_loops(chosen, cands)
+    for nm, by, gap in closed_loops:
+        log(f"closed loop: {nm} by {by} ({gap} m gap)")
     log(f"chosen: {len(chosen)} ({Counter(c.source for c in chosen)})")
 
     parks = build_parks(od.parks, [], bbox)
@@ -312,6 +315,11 @@ def main(argv=None):
             aliases.setdefault(a, lp["id"])   # a saved loop that was folded into this one still opens
         lp.pop("_steps", None)   # combo["edges"] stays: the app rebuilds the loop on the network from it
     starts = vias.candidate_starts(net, od.trailheads, od.public_parking, od.streets)
+    # inferred starts for matching: public car parks by a trail and trail ends at a public road, on network nodes
+    # (mapped trailheads are already in "trailheads"); the app ranks them below a mapped or named trailhead
+    network_out["starts"] = [[n, k, nm] for n, (k, nm) in sorted(starts.items()) if k in ("parking", "road")]
+    log("inferred starts:", sum(1 for s in network_out["starts"] if s[1] == "parking"), "parking,",
+        sum(1 for s in network_out["starts"] if s[1] == "road"), "road ends")
     wet = vias.wet_edges(net, od.waterways, od.bridges, od.fords)
     found = vias.find(trails, net, od.landmarks, starts, extras.NEAR_BY_KIND, log=log, wet=wet)
     via_recs = combos.build_vias(found, trails, net, sampler, parks, od.places,

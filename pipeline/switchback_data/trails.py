@@ -169,7 +169,11 @@ def choose(cands: Sequence[Candidate], near_m: float = 150.0) -> List[Candidate]
             off = [m for m in members if m.source != "osm"]
             best_osm = max(osm, key=lambda m: m.length) if osm else None
             best_off = max(off, key=lambda m: m.length) if off else None
-            if best_osm and (not best_off or best_osm.length >= 0.7 * best_off.length):
+            # An extra layer (USGS, state lines) only fills gaps or adds a name: it never replaces our own line of the
+            # same name unless ours is under half its length (Dec 27 2026: USGS's 7.3 mi Grotpeter line, spurs
+            # included, replaced our 4.7 mi lollipop under the 70% rule meant for NPS and Forest Service lines).
+            share = 0.5 if best_off and best_off.source not in OFFICIAL_SOURCES else 0.7
+            if best_osm and (not best_off or best_osm.length >= share * best_off.length):
                 pick = best_osm
                 pick.meta = dict(pick.meta)
                 pick.meta["dropped_m"] = round(sum(m.length for m in osm if m is not best_osm), 1)
@@ -183,6 +187,63 @@ def choose(cands: Sequence[Candidate], near_m: float = 150.0) -> List[Candidate]
                     pick.name = best_osm.name  # OSM names are usually the signed names
             chosen.append(pick)
     return chosen
+
+
+OFFICIAL_SOURCES = {"nps", "usfs"}
+
+
+def _end_nodes(piece) -> List[Coord]:
+    deg: Dict[int, int] = defaultdict(int)
+    for e in piece.edges:
+        deg[e.a] += 1
+        deg[e.b] += 1
+    return [piece.nodes[n] for n, d in sorted(deg.items()) if d == 1]
+
+
+def _m(a: Coord, b: Coord) -> float:
+    return math.hypot((a[0] - b[0]) * _deg_m(a[1]), (a[1] - b[1]) * 111_320.0)
+
+
+def close_named_loops(chosen: List[Candidate], all_cands: Sequence[Candidate], gap_m: float = 400.0,
+                      touch_m: float = 30.0) -> Tuple[List[Candidate], List[Tuple[str, str, float]]]:
+    """A trail whose line stops short of closing is a loop when another line whose name carries its whole name
+    joins its two ends: at Johnson's Shut-Ins the Shut-Ins Trail stops 169 m short, and the piece between is mapped
+    as "Ozark Trail - Taum Sauk Section and Shut-Ins Trail" (Missouri State Parks lists a 2.3 mi loop).
+    The joining piece is added to the trail; it stays a trail of its own too."""
+    from .stitch import build_pieces
+    out, closed = [], []
+    for c in chosen:
+        ends = _end_nodes(c.piece)
+        toks = set(c.key.split())
+        if len(ends) != 2 or not toks or _m(ends[0], ends[1]) > gap_m:
+            out.append(c)
+            continue
+        joiner = None
+        for o in all_cands:
+            if o is c or o.key == c.key or not toks <= set(o.key.split()):
+                continue
+            if o.length > 3 * gap_m:
+                continue
+            oe = [p for e in o.piece.edges for p in (e.coords[0], e.coords[-1])]
+            pts = [p for e in o.piece.edges for p in e.coords]
+            if all(min(_m(x, p) for p in pts) <= touch_m for x in ends) and any(min(_m(x, p) for p in oe) <= touch_m for x in ends):
+                if joiner is None or o.length < joiner.length:
+                    joiner = o
+        if joiner is None:
+            out.append(c)
+            continue
+        segs = [e.coords for e in c.piece.edges] + [e.coords for e in joiner.piece.edges]
+        pieces = build_pieces(segs)
+        best = max(pieces, key=lambda p: p.total_m) if pieces else None
+        if best is None or best.total_m < c.length or len(_end_nodes(best)) >= len(ends):
+            out.append(c)
+            continue
+        c.piece = best
+        c.meta = dict(c.meta)
+        c.meta["closed_by"] = joiner.name
+        closed.append((c.name, joiner.name, round(_m(ends[0], ends[1]), 1)))
+        out.append(c)
+    return out, closed
 
 
 def trail_id(key: str, start: Coord) -> str:
