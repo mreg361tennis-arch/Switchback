@@ -315,6 +315,26 @@ extension HikeBuilderTests {
         XCTAssertFalse(r.first(where: \.fits)?.loopStartUnknown ?? true)
     }
 
+    func testAWalkThatBeginsNearTheCarParkIsMeasuredFromIt() {
+        // Linda Vista (Dec 28): the loop began 35 m up the trail; the stretch from the trailhead counts both ways
+        let ring = [P(0, 0), P(1000, 0), P(1000, 1000), P(0, 1000), P(0, 0)]
+        let clark = trail("clark", "Clark Trail", ring) { _ in 200 }
+        let stem = trail("stem", "Clark Trail", [P(-60, 0), P(0, 0)]) { _ in 200 }
+        let net = TrailNetwork(nodes: [P(0, 0), P(1000, 1000), P(-60, 0)], connectors: [], edges: [
+            NetEdge(line: "clark", a0: 0, a1: 2000, n0: 0, n1: 1, length: 2000),
+            NetEdge(line: "clark", a0: 2000, a1: 4000, n0: 1, n1: 0, length: 2000),
+            NetEdge(line: "stem", a0: 0, a1: 60, n0: 2, n1: 0, length: 60)])
+        let b = RouteBuilder(network: net, trails: [clark, stem], routes: [], places: [])
+        let th = [Place(name: "Clark Trailhead", kind: "trailhead", coord: P(-60, 0))]
+        let r = HikeBuilder.build(page("Clark Trail Loop", 4120, "Loop"), at: P(0, 0), places: th, builder: b, id: "c")
+        let f = r.first(where: \.fits)
+        XCTAssertEqual(f?.trail.lengthM ?? 0, 4120, accuracy: 15, "\(r.map { ($0.trail.lengthM, $0.fits, $0.trail.matchNote ?? "") })")
+        XCTAssertLessThan(Geo.distance(f?.trail.start ?? P(0, 0), P(-60, 0)), 10)
+        // a page that only fits the walk without the stretch keeps today's walk
+        let r2 = HikeBuilder.build(page("Clark Trail Loop", 3760, "Loop"), at: P(0, 0), places: th, builder: b, id: "c")
+        XCTAssertEqual(r2.first(where: \.fits)?.trail.lengthM ?? 0, 4000, accuracy: 15)
+    }
+
     func testNumbersInAPlaceNameMustAgree() {
         let pw = HikeBuilder.pageWords("1.5 Mile Resthouse via Bright Angel Trail")
         XCTAssertNil(HikeBuilder.accounts("3 Mile Resthouse", in: pw))

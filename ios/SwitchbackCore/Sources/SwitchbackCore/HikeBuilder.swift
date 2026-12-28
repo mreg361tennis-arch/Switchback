@@ -775,6 +775,65 @@ public enum HikeBuilder {
             } }
             return best?.n
         }
+        // the car park or trailhead itself, when it lies within 25 m of our network: a walk that begins nearby is measured
+        // from it (the stretch both ways on a loop or out and back, once on a one way), unless only the walk without the
+        // stretch has the page's length (pages differ on whether they count it)
+        func reachPoint(_ p: LonLat) -> (d: Double, name: String, q: LonLat)? {
+            let x = Int((p.lon * 200).rounded()), y = Int((p.lat * 200).rounded())
+            var best: (d: Double, name: String, q: LonLat)?
+            for i in -1...1 { for j in -1...1 {
+                for q in reachGrid[(x + i) &* 100_003 &+ (y + j)] ?? [] {
+                    let d = Geo.distance(p, q.p)
+                    if d <= reachableM, best == nil || d < best!.d || (d == best!.d && q.name < best!.name) { best = (d, q.name, q.p) }
+                }
+            } }
+            guard var b0 = best else { return nil }
+            if b0.name == "a car park" || b0.name == "a road end" {
+                // a named trailhead or car park at the same spot names the start
+                let x2 = Int((b0.q.lon * 200).rounded()), y2 = Int((b0.q.lat * 200).rounded())
+                var named: (d: Double, name: String)?
+                for i in -1...1 { for j in -1...1 {
+                    for q in reachGrid[(x2 + i) &* 100_003 &+ (y2 + j)] ?? [] where q.name != "a car park" && q.name != "a road end" {
+                        let d = Geo.distance(b0.q, q.p)
+                        if d <= 15, named == nil || d < named!.d || (d == named!.d && q.name < named!.name) { named = (d, q.name) }
+                    }
+                } }
+                if let n = named { b0.name = n.name }
+            }
+            return b0
+        }
+        func carPark(_ c: Cand) -> Cand {
+            let ns = nodeSeq(c.edges)
+            guard let s0 = ns.first, let r = reachPoint(net.nodes[s0]), r.d >= 10, let sp = b.snap(r.q, within: 25) else { return c }
+            let e = net.edges[sp.edge]
+            let tgt = abs(sp.along - e.a0) <= abs(sp.along - e.a1) ? e.n0 : e.n1
+            guard tgt != s0, Geo.distance(net.nodes[tgt], r.q) <= 25 else { return c }
+            var dist: [Int: Double] = [s0: 0], prev: [Int: (n: Int, k: Int)] = [:]
+            var heap = MinHeap(); heap.push(0, s0)
+            var found: Double?
+            while let (d, u) = heap.pop() {
+                if d > (dist[u] ?? .infinity) { continue }
+                if u == tgt { found = d; break }
+                for (v, k) in b.adj[u] where !blocked.contains(v) {
+                    let nd = d + net.edges[k].length
+                    if nd <= 250, nd < (dist[v] ?? .infinity) - 1e-6 { dist[v] = nd; prev[v] = (u, k); heap.push(nd, v) }
+                }
+            }
+            guard let f = found, f >= 10 else { return c }
+            var path: [(k: Int, fwd: Bool)] = [], v = tgt
+            while let p = prev[v] { path.append((p.k, net.edges[p.k].n0 == p.n)); v = p.n }
+            path.reverse()                                   // from the walk's start out to the car park
+            let toStart = path.reversed().map { (k: $0.k, fwd: !$0.fwd) }
+            let base = c.edges.reduce(0.0) { $0 + net.edges[$1.k].length }
+            let plainT = c.turn != nil ? 2 * base : base
+            let withT = c.turn != nil ? 2 * (base + f) : c.oneWay ? base + f : base + 2 * f
+            let ok = { (T: Double) in T < L ? (L - T) / L <= shortRoom : abs(T - L) / L <= 0.07 }
+            if ok(plainT) && !ok(withT) { return c }
+            var d = c
+            d.edges = toStart + c.edges + (c.turn != nil || c.oneWay ? [] : path)
+            d.start = r.name
+            return d
+        }
         func nodeSeq(_ r: [(k: Int, fwd: Bool)]) -> [Int] {
             guard let f = r.first else { return [] }
             var cur = f.fwd ? net.edges[f.k].n0 : net.edges[f.k].n1, ns = [cur]
@@ -784,12 +843,12 @@ public enum HikeBuilder {
         func reachFix(_ c: Cand) -> Cand? {
             let ns = nodeSeq(c.edges)
             guard let s0 = ns.first else { return nil }
-            if reachableAt(net.nodes[s0]) != nil { return c }
+            if reachableAt(net.nodes[s0]) != nil { return carPark(c) }
             guard c.turn == nil, !c.oneWay else { return nil }
             // a point on the loop: the same loop, begun there
             for (i, n) in ns.dropLast().enumerated() {
                 if let nm = reachableAt(net.nodes[n]) {
-                    var d = c; d.edges = Array(c.edges[i...] + c.edges[..<i]); d.start = nm; return d
+                    var d = c; d.edges = Array(c.edges[i...] + c.edges[..<i]); d.start = nm; return carPark(d)
                 }
             }
             // a short link to one, out and back on the same stretch, when the length still fits
