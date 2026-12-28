@@ -42,10 +42,13 @@ public struct LookupNames: Equatable, Sendable {
     public var town: String?
     public var trailhead: String?
     public var trails: [String]
+    /// A start the web gave, already checked on our map and moved to our own car park or road end (never the web's
+    /// own point, which is read once and dropped).
+    public var start: LonLat? = nil
     public var all: [String] { [town, trailhead].compactMap { $0 } + trails }
 
-    public init(town: String? = nil, trailhead: String? = nil, trails: [String] = []) {
-        self.town = town; self.trailhead = trailhead; self.trails = trails
+    public init(town: String? = nil, trailhead: String? = nil, trails: [String] = [], start: LonLat? = nil) {
+        self.town = town; self.trailhead = trailhead; self.trails = trails; self.start = start
     }
 
     /// Reads the model's answer: JSON {"town", "trailhead", "trails"}, possibly in a code fence. Coordinates and any
@@ -151,5 +154,76 @@ extension HikeLocator {
             Geo.distance(t.start, s) <= within && TrailMatcher.nameScore(page.name, trail: t) >= 0.85
                 && (page.lengthM.map { abs(t.lengthM - $0) / max($0, 1) <= 0.35 } ?? true)
         }
+    }
+}
+
+
+/// 0.7.5 web step for the start (Sharon's design, Dec 27 2026): a point the reading model copies out of a search
+/// result counts only when code finds the same numbers in that result's text, it isn't AllTrails', it lies in the hike's
+/// area, by a trail the title names on our map, and by a car park or road end of ours; the start is then OUR point.
+public enum WebStartCheck {
+    public static let capSeconds: Double = 30   // the whole web part; one constant, to change after real timings
+
+    public struct Found: Equatable, Sendable {
+        public var lat: Double, lon: Double
+        public var sourceURL: String
+        public init(lat: Double, lon: Double, sourceURL: String) { self.lat = lat; self.lon = lon; self.sourceURL = sourceURL }
+    }
+
+    /// The model's JSON ({"status","latitude","longitude","source_url",...}) checked against the results it read.
+    public static func parse(_ answer: String, results: [(url: String, text: String)]) -> Found? {
+        guard let a = answer.firstIndex(of: "{"), let b = answer.lastIndex(of: "}"), a < b,
+              let o = try? JSONSerialization.jsonObject(with: Data(answer[a...b].utf8)) as? [String: Any],
+              (o["status"] as? String)?.uppercased() == "FOUND",
+              let lat = num(o["latitude"]), let lon = num(o["longitude"]), let url = o["source_url"] as? String,
+              abs(lat) <= 90, abs(lon) <= 180, !(abs(lat) < 0.01 && abs(lon) < 0.01) else { return nil }
+        guard !url.lowercased().contains("alltrails.") else { return nil }
+        guard let r = results.first(where: { $0.url == url }), !r.url.lowercased().contains("alltrails."),
+              appears(lat, in: r.text), appears(lon, in: r.text) else { return nil }
+        return Found(lat: lat, lon: lon, sourceURL: url)
+    }
+
+    static func num(_ v: Any?) -> Double? {
+        if let d = v as? Double { return d }
+        if let i = v as? Int { return Double(i) }
+        if let s = v as? String { return Double(s.trimmingCharacters(in: .whitespaces)) }
+        return nil
+    }
+
+    /// The value is written in the text: as a decimal with at least 4 places (sign or N/S/E/W aside), or in degrees,
+    /// minutes and seconds that come to it within about 3 m.
+    public static func appears(_ v: Double, in text: String) -> Bool {
+        let a = abs(v)
+        if let re = try? NSRegularExpression(pattern: #"(\d{1,3}\.\d{4,})"#) {
+            for m in re.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
+                if let r = Range(m.range(at: 1), in: text), let x = Double(text[r]), abs(x - a) < 0.00005 { return true }
+            }
+        }
+        // 34°49'19.4"N style
+        if let re = try? NSRegularExpression(pattern: #"(\d{1,3})\s*°\s*(\d{1,2})\s*['′]\s*(\d{1,2}(?:\.\d+)?)\s*(?:"|″|'')?"#) {
+            for m in re.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
+                guard let r1 = Range(m.range(at: 1), in: text), let r2 = Range(m.range(at: 2), in: text), let r3 = Range(m.range(at: 3), in: text),
+                      let d = Double(text[r1]), let mi = Double(text[r2]), let se = Double(text[r3]) else { continue }
+                if abs(d + mi / 60 + se / 3600 - a) < 0.00003 { return true }
+            }
+        }
+        return false
+    }
+
+    /// Our own start for a checked web point: by a trail the title names (150 m) and a car park or road end of ours
+    /// (300 m), inside the hike's area. Nil = not used.
+    public static func ourStart(for p: LonLat, page: AllTrailsPage, here: LonLat, builder b: RouteBuilder, places: [Place],
+                                area: Double = 40_000) -> LonLat? {
+        guard Geo.distance(p, here) <= area else { return nil }
+        let pw = HikeBuilder.pageWords(page.name)
+        let byNamed = b.trailInfo.values.contains { t in
+            Geo.distance(t.start, p) <= 30_000 && ([t.name] + (t.aka ?? [])).contains { HikeBuilder.accounts($0, in: pw) != nil }
+                && Polyline(t.coords).project(p).distanceFromLine <= 150
+        }
+        guard byNamed else { return nil }
+        var ours: [LonLat] = places.filter { $0.kind == "trailhead" && $0.drivable == true }.map { $0.driveTo ?? $0.coord }
+        let net = b.network
+        for s in net.starts ?? [] where s.node < net.nodes.count { ours.append(net.nodes[s.node]) }
+        return ours.filter { Geo.distance($0, p) <= 300 }.min { Geo.distance($0, p) < Geo.distance($1, p) }
     }
 }

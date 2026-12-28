@@ -236,6 +236,12 @@ public enum HikeBuilder {
         starts = Array(starts.prefix(30))
         // 0.7.5 inferred starts: a public car park by a trail the name gives, or where that trail meets a public road,
         // when no trailhead of ours marks it; tried after the real trailheads, before a trail's bare start
+        // a start the web gave, checked and moved to our own car park or road end (WebStartCheck)
+        if let ws = web?.start, let sp = b.snap(ws, within: 150) {
+            let e = net.edges[sp.edge]
+            let n = abs(sp.along - e.a0) <= abs(sp.along - e.a1) ? e.n0 : e.n1
+            if !blocked.contains(n), !starts.contains(where: { $0.node == n }) { starts.append((n, web?.trailhead ?? "the trailhead the web names", 0)) }
+        }
         var inferredNames = Set<String>()
         if let inferred = net.starts, !named.isEmpty {
             let lines = named.keys.sorted().compactMap { lid in b.trailInfo[lid].map { (t: $0, pl: Polyline($0.coords)) } }
@@ -300,12 +306,12 @@ public enum HikeBuilder {
         // a mapped trailhead can carry several names ("Spur Cross Trail Trailhead;Metate Trail Trailhead")
         // where a trail's line begins ("the Spur Cross Trail start") is no trailhead, whatever its words
         func sameTH(_ w: String, _ n: String) -> Bool { !n.hasSuffix(" start") && n.split(separator: ";").contains { TrailMatcher.nameScore(w, String($0)) >= 0.6 } }
-        let thNamed: [LonLat] = web?.trailhead.map { w in
-            places.filter { $0.kind == "trailhead" && sameTH(w, $0.name) }.map(\.coord) } ?? []
+        let thNamed: [LonLat] = (web?.trailhead.map { w in
+            places.filter { $0.kind == "trailhead" && sameTH(w, $0.name) }.map(\.coord) } ?? []) + (web?.start.map { [$0] } ?? [])
         func webBonus(_ start: String, _ at: LonLat?, _ names: [String]) -> Double {
             guard let web else { return 0 }
             var bonus = 0.0
-            if let w = web.trailhead, sameTH(w, start) || (at.map { a in thNamed.contains { Geo.distance($0, a) <= 300 } } ?? false) {
+            if (web.trailhead.map { sameTH($0, start) } ?? false) || (at.map { a in thNamed.contains { Geo.distance($0, a) <= 300 } } ?? false) {
                 bonus += 0.25
             }
             let wanted = web.trails.filter { w in names.contains { TrailMatcher.nameScore(w, $0) >= 0.6 } }
