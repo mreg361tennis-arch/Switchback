@@ -15,6 +15,9 @@ on:
       usgs:
         description: "yes = add the approved named USGS trails (test builds only; ignored when publishing)"
         default: "no"
+      trailheads:
+        description: "yes = add checked Forest Service and Recreation.gov trailhead points (test builds only; ignored when publishing)"
+        default: "no"
   schedule:
     - cron: "47 9 * * 1"   # Mondays, after the Sedona data run
   push:
@@ -107,6 +110,8 @@ jobs:
           ALLOW_SHRINK: ${{ (github.event_name == 'push' || github.event.inputs.publish == 'no') && '1' || '' }}
           # USGS trails only in a test build she asked for; never in the live release from this switch
           EXTRA_SOURCES: ${{ (github.event_name == 'workflow_dispatch' && github.event.inputs.publish == 'no' && github.event.inputs.usgs == 'yes') && 'usgs' || '' }}
+          GOV_TRAILHEADS: ${{ (github.event_name == 'workflow_dispatch' && github.event.inputs.publish == 'no' && github.event.inputs.trailheads == 'yes') && 'yes' || '' }}
+          RIDB_API_KEY: ${{ (github.event_name == 'workflow_dispatch' && github.event.inputs.publish == 'no' && github.event.inputs.trailheads == 'yes') && secrets.RIDB_API_KEY || '' }}
         run: |
           R="${{ matrix.cell }}"; ID=$(basename "$R" .json)
           python -m switchback_data.build --region "$R" --out ../site --cache .cache --skip-tiles

@@ -263,6 +263,19 @@ def main(argv=None):
         trails, folded = trails_mod.fold_covered_extras(trails, extra.keys(), bbox=grab)
         trails, unlisted = trails_mod.drop_unlisted_extras(trails, extra.keys())
         log(f"extra layers: {len(unlisted)} lines left out (number or code names, roads, hunting): {unlisted[:20]}")
+    extra_credits: dict = {}
+    if os.environ.get("GOV_TRAILHEADS") == "yes":
+        from . import gov_trailheads as gth
+        pts = gth.fs_points(bbox, log=log) + gth.ridb_points(bbox, log=log)
+        kept, why = gth.check(pts, trails, [c for c, _ in od.trailheads], list(od.parking) + [c for c, _ in od.public_parking],
+                              od.streets, log=log)
+        log(f"government trailheads kept: {len(kept)} of {len(pts)}; left out: {dict(why)}")
+        for at, name, src, agency in kept:
+            log(f"government trailhead: {name} ({src}) agency point {agency[1]:.5f},{agency[0]:.5f} -> our start {at[1]:.5f},{at[0]:.5f}")
+        od.trailheads = list(od.trailheads) + [(at, name) for at, name, _, _ in kept]
+        if kept:
+            gov_credit = sorted({ {"usfs": "USDA Forest Service Recreation Opportunities", "ridb": "Recreation.gov RIDB"}[s] for _, _, s, _ in kept})
+            extra_credits["trailheads"] = "Trailhead names: " + ", ".join(gov_credit) + " (checked against our own trails; start points are ours)"
         log(f"extra layers: {len(folded)} trails already on our map under another name, kept as other names: {folded[:40]}")
     trails = [t for t in trails if owned(t["start"])]
     trails.sort(key=lambda t: t["name"])
@@ -711,6 +724,7 @@ def main(argv=None):
             "land": "USGS PAD-US 4.0 (public domain), land manager at each trail's start; tribal and closed land",
             "usfs": f"USDA Forest Service National Forest System Trails ({len(usfs)} segments)",
             "terrain": "USGS 3DEP via AWS Terrain Tiles",
+            **extra_credits,
         },
         "trails": trails,
         "parks": park_recs,
