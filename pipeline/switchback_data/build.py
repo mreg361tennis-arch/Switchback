@@ -296,10 +296,11 @@ def main(argv=None):
     # every drawn piece of a trail joins the walking network as a link with the trail's name, and short road cuts
     # join trailheads no path reaches (shown on a card as road, never listed as trails)
     pieces = network.trail_pieces(trails)
-    edge_lines = [(t["name"], t["coords"]) for t in edge_trails] + network.trail_pieces(edge_trails)
-    log(f"neighbouring squares' trails joined at the edge: {len(edge_trails)} "
-        f"({sum(line_length_m(c) for _, c in edge_lines) / 1609.344:.0f} mi)")
-    pieces = pieces + edge_lines
+    edge = network.edge_lines(edge_trails, [t["coords"] for t in trails] + [c for _, c in pieces] + links)
+    log(f"neighbouring squares' trails joined at the edge: {len(edge)} parts of {len(edge_trails)} trails "
+        f"({sum(line_length_m(c) for _, c, _ in edge) / 1609.344:.0f} mi not already on our lines)")
+    n_own_pieces = len(pieces)
+    pieces = pieces + [(n, c) for n, c, _ in edge]
     th_pts = [c for c, _ in od.trailheads] + list(od.parking) + [c for c, _ in od.public_parking]
     roads = [simplify_m(c, 2.0) for c in network.road_links([t["coords"] for t in trails] + [c for _, c in pieces] + links,
                                                               th_pts, getattr(od, "long_roads", []),
@@ -310,7 +311,8 @@ def main(argv=None):
     link_eles = [[] for _ in range(n_plain)] + [[round(sampler.sample(x, y), 1) for x, y in c] for c in links[n_plain:]]
     log(f"trail pieces joined to the network: {len(pieces)} ({sum(line_length_m(c) for _, c in pieces) / 1609.344:.0f} mi); "
         f"road links: {len(roads)} ({sum(line_length_m(c) for c in roads):.0f} m)")
-    net = network.build(trails, links)
+    link_scales = [1.0] * (n_plain + n_own_pieces) + [sc for _, _, sc in edge] + [1.0] * len(roads)
+    net = network.build(trails, links, link_scales)
     log(f"network: {len(net['nodes'])} junctions, {len(net['edges'])} trail stretches")
     loops = combos.build(trails, net, sampler, parks, od.places, log=log,
                          trailheads=[c for c, _ in od.trailheads] + list(od.parking),

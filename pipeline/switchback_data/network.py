@@ -23,6 +23,8 @@ from shapely import STRtree
 from shapely.geometry import LineString, MultiLineString, MultiPoint, Point, GeometryCollection
 from shapely.ops import linemerge, unary_union
 
+from .geo import line_length_m
+
 from .geo import haversine_m
 
 Coord = Tuple[float, float]
@@ -133,7 +135,8 @@ def useful_connectors(trails: List[dict], connectors: List[List[Coord]]) -> List
     return [cons[i] for i in sorted(keep)]
 
 
-def build(trails: List[dict], connectors: Optional[List[List[Coord]]] = None) -> dict:
+def build(trails: List[dict], connectors: Optional[List[List[Coord]]] = None,
+          connector_scales: Optional[List[float]] = None) -> dict:
     """Returns {"nodes": [[lon, lat]], "edges": [[line_index, a0, a1, n0, n1, length]], "connectors": [...]}.
     Line indexes below len(trails) are trails; the rest are unnamed connectors, in order."""
     if not trails:
@@ -193,7 +196,9 @@ def build(trails: List[dict], connectors: Optional[List[List[Coord]]] = None) ->
         for (a0, n0), (a1, n1) in zip(merged, merged[1:]):
             if a1 - a0 >= 1.0 and n0 != n1:
                 # length on the full line and the slope (the trail's len_scale); a0/a1 stay metres along the drawn line
-                sc = float(trails[i].get("len_scale") or 1.0) if i < len(trails) else 1.0
+                sc = (float(trails[i].get("len_scale") or 1.0) if i < len(trails)
+                      else float(connector_scales[i - len(trails)]) if connector_scales and i - len(trails) < len(connector_scales)
+                      else 1.0)
                 edges.append([i, round(a0, 1), round(a1, 1), n0, n1, round((a1 - a0) * sc, 1)])
     nodes = [[round(c, 6) for c in proj.inv(xy)] for xy in node_xy]
     return {"nodes": nodes, "edges": edges, "_lines": lines, "connectors": connectors, "n_trails": len(trails)}
@@ -572,6 +577,36 @@ ROAD_LINK_M = 400.0     # trailhead to trail along a road
 ROAD_NEAR_M = 40.0      # a trailhead this close to a road uses it
 ROAD_TOUCH_M = 25.0     # a road this close to a trail meets it
 ROAD_PAIR_M = 600.0     # trailhead to trailhead along a road
+
+
+EDGE_OVERLAP_M = 10.0   # a neighbouring square's trail this close to a line of ours is that line, not a second one
+
+
+def edge_lines(edge_trails: List[dict], ours: List[List[Coord]]) -> List[Tuple[str, List[Coord], float]]:
+    """The parts of trails that start in a neighbouring square (within the read margin) that no line of this square
+    already covers: (name, coords, len_scale). Shorter trails go first, so a long-distance route laid over local
+    trails (Arizona Trail, Hayduke) adds only what the local ones leave out, and every stretch is in the network once.
+    A part's ends stay within END_SNAP_M of the line it leaves, so it joins there."""
+    if not edge_trails:
+        return []
+    proj = _Proj(float(np.mean([t["start"][1] for t in edge_trails])))
+    taken = [LineString(proj.fwd(c)).buffer(EDGE_OVERLAP_M) for c in ours if len(c) > 1]
+    tree_geoms = list(taken)
+    out: List[Tuple[str, List[Coord], float]] = []
+    for t in sorted(edge_trails, key=lambda t: (line_length_m(t["coords"]), t["name"])):
+        g = LineString(proj.fwd(t["coords"]))
+        near = [h for h in STRtree(tree_geoms).query(g)] if tree_geoms else []
+        left = g.difference(unary_union([tree_geoms[int(i)] for i in near])) if len(near) else g
+        if left.is_empty:
+            continue
+        if left.geom_type == "MultiLineString":
+            left = linemerge(left)
+        for part in getattr(left, "geoms", [left]):
+            if part.geom_type != "LineString" or part.length < PIECE_MIN_M:
+                continue
+            out.append((t["name"], [proj.inv(c) for c in part.coords], float(t.get("len_scale") or 1.0)))
+            tree_geoms.append(part.buffer(EDGE_OVERLAP_M))
+    return out
 
 
 def trail_pieces(trails: List[dict]) -> List[Tuple[str, List[Coord]]]:
