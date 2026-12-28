@@ -36,6 +36,16 @@ public enum HikeBuilder {
         public var score: Double
         public var coverage: Double
         public var namedShare: Double
+        /// misses the start, end or turnaround the title names ("from X", "to Y", "via X Trailhead")
+        public var missesNamedPart = false
+    }
+
+    /// 0.7.5: a built walk that doesn't fit is drawn as a best guess only when it is the named hike in the named place:
+    /// every name the title gives is on or by the walk, it misses no start or end the title names, and it starts within
+    /// 10 km of where the hike was placed. Otherwise the card has AllTrails' figures only. (Chosen by test on our older
+    /// sets: it drops every best guess built in another place, among them Camelback, Sabino, Massai Point and Bridle Path.)
+    public static func bestGuess(_ built: [Built], near: LonLat) -> Built? {
+        built.first { !$0.fits && $0.coverage >= 0.99 && !$0.missesNamedPart && Geo.distance($0.trail.start, near) <= 10_000 }
     }
 
     /// Land words a trail's name can carry that a page's often leaves out ("Romero Canyon Trail" for "Romero Trail").
@@ -632,7 +642,8 @@ public enum HikeBuilder {
             }
             guard var t = b.makeTrail(pieces, name: page.name, id: id, outAndBack: c.turn != nil) else { continue }
             let le = abs(t.lengthM - L) / L
-            let climbs = { (g: Double) in G <= 0 || (g >= 0.7 * G - 10 && g <= 1.25 * G + 10) }
+            // a short climb reads low on a 10 m elevation model smoothed over 150 m: below 50 m the room under it is 25 m
+            let climbs = { (g: Double) in G <= 0 || (g >= min(0.7 * G - 10, G - 25) && g <= 1.25 * G + 10) }
             var climbOK = climbs(t.gainM)
             // a loop can be walked either way: the page's climb may be the other direction's
             if !climbOK, c.turn == nil, !c.oneWay, climbs(t.lossM) { t = t.reversed(); climbOK = true }
@@ -746,6 +757,7 @@ public enum HikeBuilder {
                 if let m = miss {
                     // a walk that misses a named part never ranks above one that reaches it, fit or best guess
                     out[i].0.score -= 1
+                    out[i].0.missesNamedPart = true
                     if out[i].0.fits { out[i].0.fits = false; out[i].0.trail.matchNote = (t.matchNote ?? "") + " " + m }
                 }   // the card already gives both lengths (AllTrails and ours)
             }
