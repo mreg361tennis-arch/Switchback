@@ -234,14 +234,23 @@ public enum HikeBuilder {
         starts.sort { $0.d != $1.d ? $0.d < $1.d : $0.node < $1.node }
         starts.removeAll { blocked.contains($0.node) }
         starts = Array(starts.prefix(30))
-        // 0.7.5 inferred starts: a public car park by a trail the name gives, or where that trail meets a public road,
-        // when no trailhead of ours marks it; tried after the real trailheads, before a trail's bare start
+        // a named trail with no trailhead or car park of ours (Shaw Peak #251): its own start, tried after the real ones
+        for lid in named.keys.sorted() {
+            guard let t = b.trailInfo[lid], Geo.distance(t.start, here) <= area,
+                  !starts.contains(where: { Geo.distance(net.nodes[$0.node], t.start) <= 1500 }),
+                  let sp = b.snap(t.start, within: 100) else { continue }
+            let e = net.edges[sp.edge]
+            let n = abs(sp.along - e.a0) <= abs(sp.along - e.a1) ? e.n0 : e.n1
+            if !blocked.contains(n), !starts.contains(where: { $0.node == n }) { starts.append((n, "the \(t.name) start", 1e6)) }
+        }
         // a start the web gave, checked and moved to our own car park or road end (WebStartCheck)
         if let ws = web?.start, let sp = b.snap(ws, within: 150) {
             let e = net.edges[sp.edge]
             let n = abs(sp.along - e.a0) <= abs(sp.along - e.a1) ? e.n0 : e.n1
             if !blocked.contains(n), !starts.contains(where: { $0.node == n }) { starts.append((n, web?.trailhead ?? "the trailhead the web names", 0)) }
         }
+        // 0.7.5 inferred starts: a public car park by a trail the name gives, or where that trail meets a public road,
+        // when no trailhead of ours marks it; tried after the real trailheads, after a trail's bare start is set (so it never hides that one)
         var inferredNames = Set<String>()
         if let inferred = net.starts, !named.isEmpty {
             let lines = named.keys.sorted().compactMap { lid in b.trailInfo[lid].map { (t: $0, pl: Polyline($0.coords)) } }
@@ -260,15 +269,6 @@ public enum HikeBuilder {
             extra.sort { $0.d != $1.d ? $0.d < $1.d : $0.node < $1.node }
             starts += extra.prefix(12)
             inferredNames.formUnion(extra.prefix(12).map(\.name))
-        }
-        // a named trail with no trailhead or car park of ours (Shaw Peak #251): its own start, tried after the real ones
-        for lid in named.keys.sorted() {
-            guard let t = b.trailInfo[lid], Geo.distance(t.start, here) <= area,
-                  !starts.contains(where: { Geo.distance(net.nodes[$0.node], t.start) <= 1500 }),
-                  let sp = b.snap(t.start, within: 100) else { continue }
-            let e = net.edges[sp.edge]
-            let n = abs(sp.along - e.a0) <= abs(sp.along - e.a1) ? e.n0 : e.n1
-            if !blocked.contains(n), !starts.contains(where: { $0.node == n }) { starts.append((n, "the \(t.name) start", 1e6)) }
         }
 
         // named trails with a trailhead or car park of their own: a hike on them starts on one of the named trails
