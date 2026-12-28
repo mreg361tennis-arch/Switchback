@@ -302,12 +302,22 @@ extension HikeBuilderTests {
     }
 }
 
-final class TitleTrailheadTests: XCTestCase {
-    func testTheTrailheadATitleStartsFrom() {
-        XCTAssertEqual(HikeBuilder.titleTrailhead("Paradise Trail via Gateway Trailhead"), "Gateway")
-        XCTAssertEqual(HikeBuilder.titleTrailhead("Bear Canyon Trail from Sabino Canyon Trailhead"), "Sabino Canyon")
-        XCTAssertEqual(HikeBuilder.titleTrailhead("Lost Dog Trailhead to Ringtail"), "Lost Dog")
-        XCTAssertNil(HikeBuilder.titleTrailhead("Rim Trail: Mather Point to Bright Angel Trailhead"))
-        XCTAssertNil(HikeBuilder.titleTrailhead("Cathedral Rock via Baldwin"))
+final class TitleRolesTests: XCTestCase {
+    func testTheTitlesPartsByRole() {
+        func r(_ t: String, loop: Bool = false) -> [String?] { let x = HikeBuilder.titleRoles(t, loop: loop); return [x.start, x.end] }
+        XCTAssertEqual(r("Paradise Trail via Gateway Trailhead"), ["Gateway", nil])
+        XCTAssertEqual(r("Blackett's Ridge Trail from Bear Canyon"), ["Bear Canyon", nil])
+        XCTAssertEqual(r("South Kaibab Trail to Skeleton Point"), ["South Kaibab Trail", "Skeleton Point"])
+        XCTAssertEqual(r("Rim Trail: Mather Point to Bright Angel Trailhead"), ["Mather Point", "Bright Angel"])
+        // a loop's "to" only lists trails; "via X" without "Trailhead" is a trail or place on the walk
+        XCTAssertEqual(r("Lost Dog Wash to Ringtail Loop", loop: true), [nil, nil])
+        XCTAssertEqual(r("Cathedral Rock via Baldwin"), [nil, nil])
+    }
+    func testRoleNamesMatchEachPartOfAPlacesNames() {
+        XCTAssertTrue(HikeBuilder.roleMatch("Bear Canyon", "Bear Canyon Trailhead"))
+        XCTAssertTrue(HikeBuilder.roleMatch("Bright Angel Trails", "Bright Angel Trail"))
+        XCTAssertTrue(HikeBuilder.roleMatch("Tip Off", "The Tipoff"))
+        XCTAssertTrue(HikeBuilder.roleMatch("Saguaro", "Maricopa Trail Trailhead;Saguaro Trail Trailhead"))
+        XCTAssertFalse(HikeBuilder.roleMatch("Gateway", "Maricopa Trail Trailhead;Saguaro Trail Trailhead;Bajada Nature Trail"))
     }
 }

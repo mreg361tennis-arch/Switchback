@@ -49,17 +49,46 @@ public enum HikeBuilder {
     /// How far an inferred start (car park, road end) may be from a trail the name gives (the build snaps car parks
     /// within 150 m of a trail; 50 and 100 m were measured against it, Dec 27 2026).
     public static var inferredStartM = 150.0
-    /// The trailhead a title starts from: "Paradise Trail via Gateway Trailhead" -> "Gateway"; "Lost Dog Trailhead to
-    /// Ringtail" -> "Lost Dog". Not a trailhead the hike ends at ("Mather Point to Bright Angel Trailhead").
-    public static func titleTrailhead(_ name: String) -> String? {
-        for pat in [#"(?i)\b(?:via|from)\s+(?:the\s+)?(.+?)\s+trail ?head\b"#, #"(?i)^(.+?)\s+trail ?head\s+to\b"#] {
-            if let re = try? NSRegularExpression(pattern: pat),
-               let m = re.firstMatch(in: name, range: NSRange(name.startIndex..., in: name)), let r = Range(m.range(at: 1), in: name) {
-                return String(name[r]).trimmingCharacters(in: .whitespaces)
-            }
+    /// A title's parts by role: "Paradise Trail via Gateway Trailhead" -> start Gateway; "Blackett's Ridge Trail from
+    /// Bear Canyon" -> start Bear Canyon; "South Kaibab Trail to Skeleton Point" -> start South Kaibab Trail, end Skeleton
+    /// Point; a loop's "Grotpeter to White Connector 2 Loop" only lists trails. Text before a colon is a label.
+    public static func titleRoles(_ name: String, loop: Bool) -> (start: String?, end: String?) {
+        var t = name
+        if let c = t.firstIndex(of: ":") { t = String(t[t.index(after: c)...]) }
+        func grab(_ pat: String) -> [String]? {
+            guard let re = try? NSRegularExpression(pattern: pat),
+                  let m = re.firstMatch(in: t, range: NSRange(t.startIndex..., in: t)) else { return nil }
+            return (1..<m.numberOfRanges).compactMap { Range(m.range(at: $0), in: t).map { String(t[$0]) } }
         }
-        return nil
+        func strip(_ x: String) -> String {
+            x.trimmingCharacters(in: CharacterSet(charactersIn: " .,:-"))
+                .replacingOccurrences(of: #"(?i)\s+(trail ?head|th|parking( area| lot)?)$"#, with: "", options: .regularExpression)
+                .trimmingCharacters(in: .whitespaces)
+        }
+        var start = grab(#"(?i)\bvia\s+(?:the\s+)?(.+?)\s+trail ?head\b"#)?.first
+        var end: String?
+        if start == nil, let f = grab(#"(?i)\bfrom\s+(?:the\s+)?(.+?)(?=\s+(?:to|via)\b|$)"#)?.first { start = strip(f) }
+        let loopish = loop || t.range(of: #"(?i)\bloop\b"#, options: .regularExpression) != nil
+        if !loopish, let g = grab(#"(?i)^(.+?)\s+to\s+(.+?)(?=\s+(?:via|from)\b|$)"#), g.count == 2 {
+            if start == nil, g[0].range(of: #"(?i)\bfrom\b"#, options: .regularExpression) == nil { start = strip(g[0]) }
+            end = strip(g[1])
+        }
+        return (start.flatMap { $0.isEmpty ? nil : $0 }, end.flatMap { $0.isEmpty ? nil : $0 })
     }
+
+    static let roleGeneric: Set<String> = ["trail", "trails", "tr", "trailhead", "th", "the"]
+    /// A role's name matches a name of ours (each ";" part of a place's names counts): all its words, or its words run
+    /// together ("Tip Off" for "The Tipoff").
+    public static func roleMatch(_ x: String, _ name: String) -> Bool {
+        let xs = TrailMatcher.tokens(x).filter { !roleGeneric.contains($0) }
+        guard !xs.isEmpty else { return false }
+        let joined = xs.joined()
+        return name.split(separator: ";").contains { part in
+            let ps = TrailMatcher.tokens(String(part)).filter { !roleGeneric.contains($0) }
+            return Set(xs).isSubset(of: Set(ps)) || (joined.count >= 5 && ps.joined().contains(joined))
+        }
+    }
+
     static let numberWords = ["1": "one", "2": "two", "3": "three", "4": "four", "5": "five", "6": "six", "7": "seven",
                               "8": "eight", "9": "nine", "10": "ten"]
 
@@ -634,18 +663,30 @@ public enum HikeBuilder {
             let real = out.indices.contains { out[$0].0.fits && !inferredNames.contains(outStart[$0]) && !outStart[$0].hasSuffix(" start") }
             for i in out.indices where inferredNames.contains(outStart[i]) && out[i].0.fits && (real || !outAllUsed[i]) { out[i].0.fits = false }
         }
-        // 0.7.5: a title that names its trailhead ("via Gateway Trailhead", "from X Trailhead", "X Trailhead to ...") fits
-        // only from a start of that name (each ";" part of a place's names counts) or the web's checked point for it;
-        // otherwise the card says its start is our best guess
-        if let th = titleTrailhead(page.name) {
-            let tw = Set(TrailMatcher.tokens(th))
+        // 0.7.5 title roles (one rule for every title): "from X" and "via X Trailhead" name the start, "to X" the end or
+        // turnaround, "X to Y" both (a loop's "to" only lists trails; "via X" is a trail or place on the walk, which the
+        // name check already needs). A start or end of that name, a place of that name within 400 m, a trail of that name
+        // within 60 m, or the web's checked start counts; otherwise it isn't a fit and the card says so.
+        let roles = titleRoles(page.name, loop: loop)
+        if roles.start != nil || roles.end != nil {
+            func at(_ pt: LonLat, _ x: String) -> Bool {
+                places.contains { Geo.distance($0.coord, pt) <= 400 && $0.names.contains { roleMatch(x, $0) } }
+                    || b.trailInfo.values.contains { t in Geo.distance(t.start, pt) < 30_000
+                        && ([t.name] + (t.aka ?? [])).contains { roleMatch(x, $0) } && Polyline(t.coords).project(pt).distanceFromLine <= 60 }
+            }
             for i in out.indices where out[i].0.fits {
-                let named = outStart[i].split(separator: ";").contains { !tw.isEmpty && tw.isSubset(of: Set(TrailMatcher.tokens(String($0)))) }
-                let webAt = web?.start.map { Geo.distance($0, out[i].0.trail.start) <= 300 } ?? false
-                if !named && !webAt {
+                let t = out[i].0.trail
+                var miss: String?
+                if let x = roles.start, !roleMatch(x, outStart[i]), !at(t.start, x),
+                   !(web?.start.map { Geo.distance($0, t.start) <= 300 } ?? false) {
+                    miss = "The start isn't \(x), which the title names. Start is our best guess."
+                }
+                if miss == nil, let y = roles.end, let e = t.coords.last, !at(e, y) {
+                    miss = "The walk doesn't end or turn around at \(y), which the title names."
+                }
+                if let m = miss {
                     out[i].0.fits = false
-                    out[i].0.trail.matchNote = (out[i].0.trail.matchNote ?? "")
-                        + " The start doesn't match the title's \(th) Trailhead. Start is our best guess."
+                    out[i].0.trail.matchNote = (t.matchNote ?? "") + " " + m
                 }
             }
         }
