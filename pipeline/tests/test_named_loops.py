@@ -38,3 +38,24 @@ def test_loop_with_a_side_spur_is_closed_too():
     gap = cand("Ozark Trail - Taum Sauk Section and Shut-Ins Trail", "osm", [[[-90.8419, 37.5300], [-90.8400, 37.5300]]])
     out, closed = close_named_loops([loop], [loop, gap])
     assert closed
+
+
+def test_no_loop_closed_by_a_campsite_path_or_another_named_piece():
+    loop = cand("Walk In Campsites", "osm", [[[-90.8400, 37.5300], [-90.8400, 37.5380], [-90.8460, 37.5380], [-90.8460, 37.5300], [-90.8419, 37.5300]]])
+    gap = cand("Cb Walk in Campsites 1 to 4", "osm", [[[-90.8419, 37.5300], [-90.8400, 37.5300]]])
+    assert not close_named_loops([loop], [loop, gap])[1]
+    loop2 = cand("Heritage Discovery Trail", "osm", [[[-90.8400, 37.5300], [-90.8400, 37.5380], [-90.8460, 37.5380], [-90.8460, 37.5300], [-90.8419, 37.5300]]])
+    gap2 = cand("Heritage Discovery Loop Trail", "osm", [[[-90.8419, 37.5300], [-90.8400, 37.5300]]])
+    assert not close_named_loops([loop2], [loop2, gap2])[1]
+
+
+def test_usgs_line_kept_only_to_name_the_longer_line_it_lies_on():
+    from switchback_data.trails import fold_covered_extras, drop_unlisted_extras
+    short = {"name": "Mina Sauk Falls Trail", "source": "osm", "coords": [[-90.72, 37.57], [-90.715, 37.57]], "start": [-90.72, 37.57]}
+    long_ = {"name": "Ozark Trail - Taum Sauk Section and Mina Sauk Falls Trail", "source": "osm",
+             "coords": [[-90.72, 37.57], [-90.715, 37.57], [-90.70, 37.57]], "start": [-90.72, 37.57]}
+    usgs = {"name": "Mina Sauk Falls Trail", "source": "usgs", "official": {"fold_only": True},
+            "coords": [[-90.72, 37.57], [-90.715, 37.57], [-90.70, 37.57]], "start": [-90.72, 37.57]}
+    keep, folded = fold_covered_extras([short, long_, usgs], ["usgs"])
+    keep, _ = drop_unlisted_extras(keep, ["usgs"])
+    assert short in keep and usgs not in keep and "Mina Sauk Falls Trail" in long_.get("aka", [])

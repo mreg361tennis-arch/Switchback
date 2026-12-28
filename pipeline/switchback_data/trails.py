@@ -149,6 +149,7 @@ def choose(cands: Sequence[Candidate], near_m: float = 150.0) -> List[Candidate]
     for c in cands:
         by_key[c.key].append(c)
     chosen: List[Candidate] = []
+    shadows: List[Candidate] = []
     for key, cs in by_key.items():
         cs = sorted(cs, key=lambda c: -c.length)
         geoms = [c.geom() for c in cs]
@@ -179,6 +180,13 @@ def choose(cands: Sequence[Candidate], near_m: float = 150.0) -> List[Candidate]
                 pick.meta["dropped_m"] = round(sum(m.length for m in osm if m is not best_osm), 1)
                 if best_off:
                     pick.meta.update({**best_off.meta, "official_source": best_off.source})
+                    if best_off.source not in OFFICIAL_SOURCES:
+                        # the extra layer's own line still goes to the fold, only to give its name to a longer line of
+                        # ours it lies on (Mina Sauk Falls Trail on "Ozark Trail - Taum Sauk Section and Mina Sauk Falls
+                        # Trail"); it is never listed itself
+                        shadow = Candidate(best_off.key, best_off.name, best_off.source, best_off.piece,
+                                           {**best_off.meta, "fold_only": True})
+                        shadows.append(shadow)
             else:
                 pick = best_off
                 pick.meta = dict(pick.meta)
@@ -186,7 +194,7 @@ def choose(cands: Sequence[Candidate], near_m: float = 150.0) -> List[Candidate]
                 if best_osm:
                     pick.name = best_osm.name  # OSM names are usually the signed names
             chosen.append(pick)
-    return chosen
+    return chosen + shadows
 
 
 OFFICIAL_SOURCES = {"nps", "usfs"}
@@ -202,6 +210,20 @@ def _end_nodes(piece) -> List[Coord]:
 
 def _m(a: Coord, b: Coord) -> float:
     return math.hypot((a[0] - b[0]) * _deg_m(a[1]), (a[1] - b[1]) * 111_320.0)
+
+
+_NOT_CIRCUIT = re.compile(r"(?i)\b(spur|camp(site|ground)?s?|campsites?|connector|access|cutoff|cut-off|link)\b")
+
+
+def _core_name(name: str) -> Tuple[str, ...]:
+    """A trail's own name with "Trail", numbers and codes ("#359", "8A", "107C", "33") aside."""
+    s = re.sub(r"#\s*\w+", " ", name.lower().replace("'", "").replace("’", ""))
+    return tuple(w for w in re.findall(r"[a-z0-9]+", s) if w not in ("trail", "trails", "tr") and not re.fullmatch(r"\d+[a-z]?\d*[a-z]?", w))
+
+
+def _name_parts(name: str) -> List[Tuple[str, ...]]:
+    """The names a combined name lists: "Ozark Trail - Taum Sauk Section and Shut-Ins Trail" -> three."""
+    return [_core_name(x) for x in re.split(r"\s+(?:and|&)\s+|\s+-\s+|/|,", name) if x.strip()] + [_core_name(name)]
 
 
 def close_named_loops(chosen: List[Candidate], all_cands: Sequence[Candidate], gap_m: float = 400.0,
@@ -225,6 +247,11 @@ def close_named_loops(chosen: List[Candidate], all_cands: Sequence[Candidate], g
     for c in chosen:
         ends = _end_nodes(c.piece)
         toks = set(c.key.split())
+        core = _core_name(c.name)
+        # a real circuit only: no spurs, campsite paths or connectors
+        if not core or _NOT_CIRCUIT.search(c.name):
+            out.append(c)
+            continue
         # any two loose ends near each other (a trail with side spurs has more than two)
         pairs = [(a, b) for i, a in enumerate(ends) for b in ends[i + 1:] if _m(a, b) <= gap_m]
         if not pairs or not toks:
@@ -233,7 +260,7 @@ def close_named_loops(chosen: List[Candidate], all_cands: Sequence[Candidate], g
         joiner = None
         pad = 0.001
         for o, ks, bb in by_word.get(min(toks, key=lambda w: len(by_word.get(w, ()))), ()):
-            if o is c or o.key == c.key or not toks <= ks:
+            if o is c or o.key == c.key or not toks <= ks or core not in _name_parts(o.name):
                 continue
             pair = next((pr for pr in pairs if all(bb[0] - pad <= x[0] <= bb[2] + pad and bb[1] - pad <= x[1] <= bb[3] + pad for x in pr)), None)
             if pair is None:
@@ -249,7 +276,8 @@ def close_named_loops(chosen: List[Candidate], all_cands: Sequence[Candidate], g
         segs = [e.coords for e in c.piece.edges] + [e.coords for e in joiner.piece.edges]
         pieces = build_pieces(segs)
         best = max(pieces, key=lambda p: p.total_m) if pieces else None
-        if best is None or best.total_m < c.length or len(_end_nodes(best)) >= len(ends):
+        if best is None or best.total_m < c.length or len(_end_nodes(best)) >= len(ends) or best.total_m < 800 \
+                or joiner.length > 0.25 * best.total_m:
             out.append(c)
             continue
         c.piece = best
@@ -418,6 +446,8 @@ def drop_unlisted_extras(trails: List[dict], extra_sources: Iterable[str]) -> Tu
     extra_sources = set(extra_sources)
     keep, dropped = [], []
     for t in trails:
+        if (t.get("official") or {}).get("fold_only"):
+            continue   # only there to give its name to a longer line of ours; already folded or not needed
         if t.get("source") in extra_sources and not extra_name_ok(t.get("name", "")):
             dropped.append(t.get("name", ""))
         else:
@@ -448,6 +478,8 @@ def fold_covered_extras(trails: List[dict], extra_sources: Iterable[str], within
         if t.get("source") not in extra_sources or len(cs) < 2:
             keep.append(t)
             continue
+        shadow = bool((t.get("official") or {}).get("fold_only"))
+        tkey = name_key(t.get("name") or "")
         line = shapely.LineString([(x * kx, y * ky) for x, y in cs])
         n = max(2, int(line.length / step_m) + 1)
         pts = [line.interpolate(i * line.length / (n - 1)) for i in range(n)]
@@ -459,6 +491,8 @@ def fold_covered_extras(trails: List[dict], extra_sources: Iterable[str], within
         covered = 0
         for p in pts:
             idx = tree.query(p, predicate="dwithin", distance=within_m)
+            if shadow:
+                idx = [i for i in idx if name_key(base[int(i)].get("name") or "") != tkey]
             if len(idx):
                 covered += 1
                 best = min(idx, key=lambda i: geoms[i].distance(p))
