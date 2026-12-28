@@ -253,7 +253,8 @@ def close_named_loops(chosen: List[Candidate], all_cands: Sequence[Candidate], g
             out.append(c)
             continue
         # any two loose ends near each other (a trail with side spurs has more than two)
-        pairs = [(a, b) for i, a in enumerate(ends) for b in ends[i + 1:] if _m(a, b) <= gap_m]
+        # (a long trail with many loose ends is no almost-closed circuit: skipped, which also keeps this fast)
+        pairs = [(a, b) for i, a in enumerate(ends) for b in ends[i + 1:] if _m(a, b) <= gap_m] if len(ends) <= 8 else []
         if not pairs or not toks:
             out.append(c)
             continue
