@@ -277,8 +277,11 @@ public enum HikeBuilder {
         // a start the title names (the hiked trail's own trailhead): of two copies of a walk from starts within 300 m that
         // both fit, it wins (South Kaibab Trailhead, not a mislabeled one 285 m off)
         func ownName(_ nm: String) -> Bool {
-            let bare = nm.replacingOccurrences(of: #"(?i)\b(trail ?head|th|parking( area| lot)?|lot)\b"#, with: "", options: .regularExpression)
-            return (accounts(bare, in: pw)?.joined().count ?? 0) >= 5
+            if let w = web?.trailhead, nm.split(separator: ";").contains(where: { TrailMatcher.nameScore(w, String($0)) >= 0.6 }) { return true }
+            return nm.split(separator: ";").contains { part in
+                let bare = String(part).replacingOccurrences(of: #"(?i)\b(trail ?head|th|parking( area| lot)?|lot)\b"#, with: "", options: .regularExpression)
+                return (accounts(bare, in: pw)?.joined().count ?? 0) >= 5
+            }
         }
         // a named trail with no trailhead or car park of ours (Shaw Peak #251): its own start, tried after the real ones
         for lid in named.keys.sorted() {
