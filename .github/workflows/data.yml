@@ -7,6 +7,10 @@ on:
   schedule:
     - cron: "17 9 * * 1"   # Mondays 09:17 UTC
   workflow_dispatch:
+    inputs:
+      trailheads:
+        description: "yes = add checked Forest Service and Recreation.gov trailhead points (test runs on a branch other than main only)"
+        default: "no"
 
 permissions:
   contents: write
@@ -83,6 +87,9 @@ jobs:
 
       - name: Build trails and tiles
         working-directory: pipeline
+        env:
+          GOV_TRAILHEADS: ${{ (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main' && github.event.inputs.trailheads == 'yes') && 'yes' || '' }}
+          RIDB_API_KEY: ${{ (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main' && github.event.inputs.trailheads == 'yes') && secrets.RIDB_API_KEY || '' }}
         run: |
           for r in regions/*.json; do
             echo "::group::$r"
