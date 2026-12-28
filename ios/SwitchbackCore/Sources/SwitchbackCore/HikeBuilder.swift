@@ -778,15 +778,18 @@ public enum HikeBuilder {
         // the car park or trailhead itself, when it lies within 25 m of our network: a walk that begins nearby is measured
         // from it (the stretch both ways on a loop or out and back, once on a one way), unless only the walk without the
         // stretch has the page's length (pages differ on whether they count it)
-        func reachPoint(_ p: LonLat) -> (d: Double, name: String, q: LonLat)? {
+        func reachPoint(_ p: LonLat, named start: String) -> (d: Double, name: String, q: LonLat)? {
             let x = Int((p.lon * 200).rounded()), y = Int((p.lat * 200).rounded())
-            var best: (d: Double, name: String, q: LonLat)?
+            var best: (d: Double, name: String, q: LonLat)?, own: (d: Double, name: String, q: LonLat)?
             for i in -1...1 { for j in -1...1 {
                 for q in reachGrid[(x + i) &* 100_003 &+ (y + j)] ?? [] {
                     let d = Geo.distance(p, q.p)
                     if d <= reachableM, best == nil || d < best!.d || (d == best!.d && q.name < best!.name) { best = (d, q.name, q.p) }
+                    // the start the walk already names (a trailhead the web or the title gives) stays its start
+                    if d <= reachableM, q.name == start, own == nil || d < own!.d { own = (d, q.name, q.p) }
                 }
             } }
+            if let o = own { return o }
             guard var b0 = best else { return nil }
             if b0.name == "a car park" || b0.name == "a road end" {
                 // a named trailhead or car park at the same spot names the start
@@ -804,7 +807,7 @@ public enum HikeBuilder {
         }
         func carPark(_ c: Cand) -> Cand {
             let ns = nodeSeq(c.edges)
-            guard let s0 = ns.first, let r = reachPoint(net.nodes[s0]), r.d >= 10, let sp = b.snap(r.q, within: 25) else { return c }
+            guard let s0 = ns.first, let r = reachPoint(net.nodes[s0], named: c.start), r.d >= 10, let sp = b.snap(r.q, within: 25) else { return c }
             let e = net.edges[sp.edge]
             let tgt = abs(sp.along - e.a0) <= abs(sp.along - e.a1) ? e.n0 : e.n1
             guard tgt != s0, Geo.distance(net.nodes[tgt], r.q) <= 25 else { return c }
