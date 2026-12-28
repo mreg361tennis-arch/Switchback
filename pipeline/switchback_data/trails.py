@@ -212,6 +212,16 @@ def close_named_loops(chosen: List[Candidate], all_cands: Sequence[Candidate], g
     The joining piece is added to the trail; it stays a trail of its own too."""
     from .stitch import build_pieces
     out, closed = [], []
+    # only short pieces can close a gap: index them by name word once (a square holds thousands of candidates)
+    by_word: Dict[str, List[Tuple[Candidate, set, tuple]]] = defaultdict(list)
+    for o in all_cands:
+        if o.length > 3 * gap_m:
+            continue
+        ks = set(o.key.split())
+        xs = [p[0] for e in o.piece.edges for p in e.coords]; ys = [p[1] for e in o.piece.edges for p in e.coords]
+        bb = (min(xs), min(ys), max(xs), max(ys))
+        for w in ks:
+            by_word[w].append((o, ks, bb))
     for c in chosen:
         ends = _end_nodes(c.piece)
         toks = set(c.key.split())
@@ -219,10 +229,11 @@ def close_named_loops(chosen: List[Candidate], all_cands: Sequence[Candidate], g
             out.append(c)
             continue
         joiner = None
-        for o in all_cands:
-            if o is c or o.key == c.key or not toks <= set(o.key.split()):
+        pad = 0.001
+        for o, ks, bb in by_word.get(min(toks, key=lambda w: len(by_word.get(w, ()))), ()):
+            if o is c or o.key == c.key or not toks <= ks:
                 continue
-            if o.length > 3 * gap_m:
+            if not all(bb[0] - pad <= x[0] <= bb[2] + pad and bb[1] - pad <= x[1] <= bb[3] + pad for x in ends):
                 continue
             oe = [p for e in o.piece.edges for p in (e.coords[0], e.coords[-1])]
             pts = [p for e in o.piece.edges for p in e.coords]
