@@ -195,7 +195,7 @@ public enum WebStartFlow {
             guard !all.isEmpty else { continue }
             // several start points: the first that agrees with a trailhead, car park or road end of ours wins over one
             // where no trail of ours starts (Lewis and Clark, Dec 28: a state page's point 560 m off, a trail site's on the lot)
-            if let s = all.lazy.compactMap({ check(LonLat($0.lon, $0.lat)) }).first { return .found(start: s, by: t.name) }
+            for f in all { if let s = check(LonLat(f.lon, f.lat)) { return .found(start: s, by: t.name) } }
             failed = true
         }
         return failed ? .failedChecks : .noAnswer
