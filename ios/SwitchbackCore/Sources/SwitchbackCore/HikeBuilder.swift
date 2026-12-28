@@ -44,8 +44,16 @@ public enum HikeBuilder {
     /// every name the title gives is on or by the walk, it misses no start or end the title names, and it starts within
     /// 10 km of where the hike was placed. Otherwise the card has AllTrails' figures only. (Chosen by test on our older
     /// sets: it drops every best guess built in another place, among them Camelback, Sabino, Massai Point and Bridle Path.)
-    public static func bestGuess(_ built: [Built], near: LonLat) -> Built? {
-        built.first { !$0.fits && $0.coverage >= 0.99 && !$0.missesNamedPart && Geo.distance($0.trail.start, near) <= 10_000 }
+    /// Also (by test, Dec 28): at least 30% of it on the trails the name gives (Sabino Walkway 24%, Prospector's View 15%
+    /// were other walks), and, for a page climb of 300 ft or more, a climb within 40% of the page's (Mesquite Canyon read
+    /// 109 ft against 702).
+    public static func bestGuess(_ built: [Built], near: LonLat, pageGainFeet: Double? = nil) -> Built? {
+        built.first { b in
+            guard !b.fits, b.coverage >= 0.99, !b.missesNamedPart, b.namedShare >= 0.3,
+                  Geo.distance(b.trail.start, near) <= 10_000 else { return false }
+            if let g = pageGainFeet, g >= 300, abs(b.trail.gainM * 3.28084 - g) > 0.4 * g { return false }
+            return true
+        }
     }
 
     /// Land words a trail's name can carry that a page's often leaves out ("Romero Canyon Trail" for "Romero Trail").
@@ -176,8 +184,11 @@ public enum HikeBuilder {
         let routes = routes.isEmpty ? b.routes : routes
         let loop = page.routeType == "Loop"
         let G = (page.gainFeet ?? 0) / 3.28084
-        let pw = pageWords(page.name)
-        let order0 = TrailMatcher.tokens(page.name).filter { !$0.allSatisfy(\.isNumber) }
+        // text before a colon is a label ("Rim-to-Rim: North Kaibab to Bright Angel Trails"), not a place on the walk
+        let titleText = page.name.firstIndex(of: ":").map { String(page.name[page.name.index(after: $0)...]).trimmingCharacters(in: .whitespaces) }
+            .flatMap { $0.isEmpty ? nil : $0 } ?? page.name
+        let pw = pageWords(page.name)   // trails named in the label still count as named; the label isn't required on the walk
+        let order0 = TrailMatcher.tokens(titleText).filter { !$0.allSatisfy(\.isNumber) }
         guard !order0.isEmpty else { return [] }
         let area = 40_000.0
         let net = b.network
@@ -545,7 +556,25 @@ public enum HikeBuilder {
         // Trail to Cedar Ridge"): the direct way from the named start to the named end is built first, on the trails the
         // name gives where it can, and has the 15% length room a reached place has (Rim-to-Rim is 22.4 mi on our map
         // against 24.4 on the page; a walk padded past the end to hit the length is the wrong hike)
-        let roles = titleRoles(page.name, loop: loop)
+        var roles = titleRoles(page.name, loop: loop)
+        // "A via B" where B has its own trailhead or car park on our map: the hike starts there (Flatiron via Siphon Draw),
+        // and turns at A when our map has a place of that name
+        if roles.start == nil, roles.end == nil,
+           let m = try? NSRegularExpression(pattern: #"(?i)^(.+?)\s+via\s+(?:the\s+)?(.+)$"#).firstMatch(in: titleText, range: NSRange(titleText.startIndex..., in: titleText)),
+           let ra = Range(m.range(at: 1), in: titleText), let rb = Range(m.range(at: 2), in: titleText) {
+            let a = String(titleText[ra]).trimmingCharacters(in: .whitespaces), bName = String(titleText[rb]).trimmingCharacters(in: .whitespaces)
+            // only a trail ("via Siphon Draw Trail"), only out and back or one way; a loop's via is a trail on the loop
+            let isStart = bName.range(of: #"(?i)trail ?head|parking|\blot\b"#, options: .regularExpression) != nil
+                || bName.range(of: #"(?i)\btrail\W*$"#, options: .regularExpression) == nil
+                || loop || titleText.range(of: #"(?i)\bloop\b"#, options: .regularExpression) != nil
+            let own = places.contains { $0.kind == "trailhead" && Geo.distance($0.coord, here) <= area && roleMatch(bName, $0.name) }
+                || b.trailInfo.values.contains { $0.parking != nil && Geo.distance($0.start, here) <= area && roleMatch(bName, $0.name) }
+            if !isStart, own {
+                let loopish = loop || titleText.range(of: #"(?i)\bloop\b"#, options: .regularExpression) != nil
+                let aPlace = places.contains { Geo.distance($0.coord, here) <= area && $0.names.contains { roleMatch(a, $0) } }
+                roles = (bName, !loopish && aPlace ? a : nil)
+            }
+        }
         func roleAt(_ pt: LonLat, _ x: String) -> Bool {
             places.contains { Geo.distance($0.coord, pt) <= 400 && $0.names.contains { roleMatch(x, $0) } }
                 || b.trailInfo.values.contains { t in Geo.distance(t.start, pt) < 30_000
@@ -554,7 +583,8 @@ public enum HikeBuilder {
         if !loop, let y = roles.end {
             var endNodes = Set<Int>()
             for p in places where Geo.distance(p.coord, here) <= area && p.names.contains(where: { roleMatch(y, $0) }) {
-                guard let sp = b.snap(p.coord, within: 150) else { continue }
+                // a summit's point can sit off the trail: it is reached within its own reach (400 m for a peak)
+                guard let sp = b.snap(p.coord, within: max(150, reach(p))) else { continue }
                 let e = net.edges[sp.edge]
                 let n = abs(sp.along - e.a0) <= abs(sp.along - e.a1) ? e.n0 : e.n1
                 if !blocked.contains(n) { endNodes.insert(n) }
@@ -606,12 +636,16 @@ public enum HikeBuilder {
         for c in Array(cands.filter { !$0.walk && !$0.role }.prefix(40)) + walkCands + cands.filter(\.role) {
             let st = stats(c.edges)
             var words = st.words
-            // a trailhead's name in the title counts like a place's ("Cathedral Rock via Baldwin" from Baldwin Trailhead)
-            if !c.start.hasSuffix(" start") {
-                for n in c.start.split(separator: ";") {
-                    let bare = String(n).replacingOccurrences(of: #"(?i)\b(trail ?head|th|parking( area| lot)?|lot)\b"#, with: "", options: .regularExpression)
-                    if let w = accounts(bare, in: pw), w.joined().count >= 5 { words.formUnion(w) }
-                }
+            // a trailhead's name in the title counts like a place's ("Cathedral Rock via Baldwin" from Baldwin Trailhead), and
+            // so does a trailhead of ours within 300 m of the start ("Hermit's Rest" beside the Rim Trailhead)
+            var thNames = c.start.hasSuffix(" start") ? [] : c.start.split(separator: ";").map(String.init)
+            if let e0 = c.edges.first {
+                let s0 = net.nodes[e0.fwd ? net.edges[e0.k].n0 : net.edges[e0.k].n1]
+                for q in places where q.kind == "trailhead" && Geo.distance(q.coord, s0) <= 300 { thNames += q.name.split(separator: ";").map(String.init) }
+            }
+            for n in thNames {
+                let bare = n.replacingOccurrences(of: #"(?i)\b(trail ?head|th|parking( area| lot)?|lot)\b"#, with: "", options: .regularExpression)
+                if let w = accounts(bare, in: pw), w.joined().count >= 5 { words.formUnion(w) }
             }
             var place: Place?, placeWords = Set<String>()
             if let v = c.turn {
@@ -760,6 +794,19 @@ public enum HikeBuilder {
                     out[i].0.missesNamedPart = true
                     if out[i].0.fits { out[i].0.fits = false; out[i].0.trail.matchNote = (t.matchNote ?? "") + " " + m }
                 }   // the card already gives both lengths (AllTrails and ours)
+            }
+        }
+        // 0.7.5: a loop whose start nobody names (not the title, not the web's checked start) is one loop through these
+        // trails among others; when it is the only fit it is a best guess, not the hike (on our known-loop list a single
+        // such fit was another loop as often as the right one). Several fits stay a choice.
+        let nameCount = titleText.replacingOccurrences(of: #"(?i)\bloop\b.*$"#, with: "", options: .regularExpression)
+            .components(separatedBy: CharacterSet(charactersIn: ",&/")).flatMap { $0.components(separatedBy: " and ") }
+            .filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }.count
+        if loop, roles.start == nil, web?.start == nil, nameCount >= 2 {
+            let fitIdx = out.indices.filter { out[$0].0.fits }
+            if fitIdx.count == 1, let i = fitIdx.first {
+                out[i].0.fits = false
+                out[i].0.trail.matchNote = (out[i].0.trail.matchNote ?? "") + " No start is named, so this is one loop through these trails, our best guess."
             }
         }
         var res: [Built] = out.map { $0.0 }

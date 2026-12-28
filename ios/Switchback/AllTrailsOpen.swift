@@ -249,7 +249,7 @@ extension AllTrailsBrowser {
                 choicePage = page; choices = fits.prefix(3).enumerated().map { i, f in var t = f.trail; t.id = id + "-\(i)"; return t }
                 return
             }
-            partial = HikeBuilder.bestGuess(kept, near: p)
+            partial = HikeBuilder.bestGuess(kept, near: p, pageGainFeet: page.gainFeet)
         }
         // 3. a probable route: to a place the name gives, from our trails, a partly fitting built one, else live
         if card != nil {
