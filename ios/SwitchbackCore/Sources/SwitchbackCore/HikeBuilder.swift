@@ -52,6 +52,9 @@ public enum HikeBuilder {
     /// A title's parts by role: "Paradise Trail via Gateway Trailhead" -> start Gateway; "Blackett's Ridge Trail from
     /// Bear Canyon" -> start Bear Canyon; "South Kaibab Trail to Skeleton Point" -> start South Kaibab Trail, end Skeleton
     /// Point; a loop's "Grotpeter to White Connector 2 Loop" only lists trails. Text before a colon is a label.
+    /// How much shorter than the page a built route may be and still fit (longer: 7%).
+    public static let shortRoom = 0.07
+
     public static func titleRoles(_ name: String, loop: Bool) -> (start: String?, end: String?) {
         var t = name
         if let c = t.firstIndex(of: ":") { t = String(t[t.index(after: c)...]) }
@@ -421,7 +424,7 @@ public enum HikeBuilder {
                             let e = net.edges[k]
                             if u == v && e.length < 200 { continue }
                             let T = wu + e.length + wv
-                            guard abs(T - L) <= 0.1 * L else { continue }
+                            guard T <= 1.1 * L, T >= (1 - max(0.1, shortRoom)) * L else { continue }
                             let a = path(to: u), bb = path(to: v)
                             let ka = Set(a.map(\.k))
                             let shared = bb.filter { ka.contains($0.k) }.reduce(0.0) { $0 + net.edges[$1.k].length }
@@ -660,7 +663,10 @@ public enum HikeBuilder {
                 if !aw.isEmpty, !vw.isEmpty, !viaIsStart,
                    aw.isSubset(of: first), !vw.isSubset(of: first) { continue }
             }
-            let fits = startOK(t.start, c.start) && cov >= 0.99 && share >= need && le <= (reached ? 0.15 : 0.07) && climbOK && (onlyPlace || st.namedM >= 0.3 * st.len)
+            // 0.7.5: lopsided room, since our measured lines run a little short of recorded walks (smoother drawing):
+            // more room when ours is shorter than when it is longer (value chosen by test)
+            let lenOK = reached ? le <= 0.15 : t.lengthM < L ? (L - t.lengthM) / L <= shortRoom : le <= 0.07
+            let fits = startOK(t.start, c.start) && cov >= 0.99 && share >= need && lenOK && climbOK && (onlyPlace || st.namedM >= 0.3 * st.len)
                 && LandCheck.crossings(t.coords, nearLand).isEmpty
             let ks = Set(c.edges.map(\.k))
             let total = ks.sorted().reduce(0.0) { $0 + net.edges[$1].length }
