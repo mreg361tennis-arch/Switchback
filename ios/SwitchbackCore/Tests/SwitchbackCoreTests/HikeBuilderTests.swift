@@ -248,11 +248,14 @@ extension HikeBuilderTests {
 
     func testANamedTrailWithNoTrailheadStartsAtItsOwnStart() {
         // 0.7.5 reachable start: a trail line's own beginning counts only where someone can arrive (a trailhead, a car
-        // park or a road end of ours); with none there, nothing is offered, not even a best guess
+        // park or a road end of ours); with none there, it is never a match. Walked end to end as one named trail, it
+        // stays a labeled best guess that says its start isn't near a road; a walk that isn't gets nothing.
         let none = HikeBuilder.build(page("Canyon Trail", 4000, "Out & back"), at: P(1000, 1000), places: [], builder: builder(), id: "b")
         XCTAssertFalse(none.contains(where: \.fits))
-        XCTAssertNil(HikeBuilder.bestGuess(none, near: P(1000, 1000)))
         XCTAssertTrue(none.allSatisfy(\.noReachableStart))
+        XCTAssertTrue(HikeBuilder.bestGuess(none, near: P(1000, 1000))?.trail.matchNote?.contains("isn't near a road") == true)
+        let part = HikeBuilder.build(page("Canyon Trail", 2400, "Out & back"), at: P(1000, 1000), places: [], builder: builder(), id: "b")
+        XCTAssertNil(HikeBuilder.bestGuess(part, near: P(1000, 1000)))
         let lot = Place(name: "Canyon Trailhead", kind: "trailhead", coord: P(1000, 1050))   // 50 m from the line's start
         let r = HikeBuilder.build(page("Canyon Trail", 4000, "Out & back"), at: P(1000, 1000), places: [lot], builder: builder(), id: "b")
         XCTAssertTrue(r.contains(where: \.fits), "\(r.map { ($0.trail.lengthM, $0.coverage, $0.namedShare) })")
