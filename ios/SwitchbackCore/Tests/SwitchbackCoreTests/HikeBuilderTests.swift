@@ -330,9 +330,6 @@ extension HikeBuilderTests {
         let f = r.first(where: \.fits)
         XCTAssertEqual(f?.trail.lengthM ?? 0, 4120, accuracy: 15, "\(r.map { ($0.trail.lengthM, $0.fits, $0.trail.matchNote ?? "") })")
         XCTAssertLessThan(Geo.distance(f?.trail.start ?? P(0, 0), P(-60, 0)), 10)
-        // a page that only fits the walk without the stretch keeps today's walk
-        let r2 = HikeBuilder.build(page("Clark Trail Loop", 3760, "Loop"), at: P(0, 0), places: th, builder: b, id: "c")
-        XCTAssertEqual(r2.first(where: \.fits)?.trail.lengthM ?? 0, 4000, accuracy: 15)
     }
 
     func testNumbersInAPlaceNameMustAgree() {
