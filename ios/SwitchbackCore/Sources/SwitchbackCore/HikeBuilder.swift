@@ -46,6 +46,9 @@ public enum HikeBuilder {
     /// card says the page's word wasn't checked (0.7.5 name rule; 15 of the 129 titles with no route on Dec 26).
     static let describing: Set<String> = ["short", "extended", "outer", "upper", "view", "summit", "nature", "inner",
                                           "long", "full", "mini", "easy", "scenic", "hike", "walk"]
+    /// How far an inferred start (car park, road end) may be from a trail the name gives (the build snaps car parks
+    /// within 150 m of a trail; 50 and 100 m were measured against it, Dec 27 2026).
+    public static var inferredStartM = 150.0
     static let numberWords = ["1": "one", "2": "two", "3": "three", "4": "four", "5": "five", "6": "six", "7": "seven",
                               "8": "eight", "9": "nine", "10": "ten"]
 
@@ -231,6 +234,25 @@ public enum HikeBuilder {
         starts.sort { $0.d != $1.d ? $0.d < $1.d : $0.node < $1.node }
         starts.removeAll { blocked.contains($0.node) }
         starts = Array(starts.prefix(30))
+        // 0.7.5 inferred starts: a public car park by a trail the name gives, or where that trail meets a public road,
+        // when no trailhead of ours marks it; tried after the real trailheads, before a trail's bare start
+        if let inferred = net.starts, !named.isEmpty {
+            let lines = named.keys.sorted().compactMap { lid in b.trailInfo[lid].map { (t: $0, pl: Polyline($0.coords)) } }
+            var extra: [(node: Int, name: String, d: Double)] = []
+            for s in inferred where s.node < net.nodes.count && !blocked.contains(s.node) && !starts.contains(where: { $0.node == s.node }) {
+                let at = net.nodes[s.node]
+                guard Geo.distance(at, here) <= area,
+                      let by = lines.first(where: { $0.pl.project(at).distanceFromLine <= inferredStartM }) else { continue }
+                // a mapped trailhead within 150 m already stands for it
+                if starts.contains(where: { Geo.distance(net.nodes[$0.node], at) <= 150 }) { continue }
+                let d = targets.prefix(2000).map { Geo.distance($0, at) }.min() ?? .infinity
+                guard d <= near else { continue }
+                let nm = !s.name.isEmpty ? s.name : s.kind == "parking" ? "the car park by \(by.t.name)" : "the road end of \(by.t.name)"
+                extra.append((s.node, nm, d))
+            }
+            extra.sort { $0.d != $1.d ? $0.d < $1.d : $0.node < $1.node }
+            starts += extra.prefix(12)
+        }
         // a named trail with no trailhead or car park of ours (Shaw Peak #251): its own start, tried after the real ones
         for lid in named.keys.sorted() {
             guard let t = b.trailInfo[lid], Geo.distance(t.start, here) <= area,

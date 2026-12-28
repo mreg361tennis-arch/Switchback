@@ -30,6 +30,22 @@ public struct NetEdge: Codable, Hashable, Sendable {
     }
 }
 
+/// An inferred start, stored as [node, "parking" or "road", name].
+public struct NetStart: Codable, Sendable, Hashable {
+    public var node: Int
+    public var kind: String
+    public var name: String
+    public init(node: Int, kind: String, name: String) { self.node = node; self.kind = kind; self.name = name }
+    public init(from decoder: Decoder) throws {
+        var c = try decoder.unkeyedContainer()
+        node = try c.decode(Int.self); kind = try c.decode(String.self); name = (try? c.decode(String.self)) ?? ""
+    }
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.unkeyedContainer()
+        try c.encode(node); try c.encode(kind); try c.encode(name)
+    }
+}
+
 public struct TrailNetwork: Codable, Sendable {
     public var nodes: [LonLat]
     public var connectors: [[LonLat]]
@@ -39,8 +55,11 @@ public struct TrailNetwork: Codable, Sendable {
     public var connectorNames: [String]?
     /// Heights (m) at each point of a connector, where the data gives them (pieces and road links).
     public var connectorEles: [[Double]]?
+    /// Places a walk can start that no trailhead marks (0.7.5): public car parks by a trail and trail ends at a public
+    /// road, found in the data build. Older data has none.
+    public var starts: [NetStart]?
     enum CodingKeys: String, CodingKey {
-        case nodes, connectors, edges
+        case nodes, connectors, edges, starts
         case connectorNames = "connector_names", connectorEles = "connector_eles"
     }
     public init(nodes: [LonLat], connectors: [[LonLat]], edges: [NetEdge], connectorNames: [String]? = nil, connectorEles: [[Double]]? = nil) {
