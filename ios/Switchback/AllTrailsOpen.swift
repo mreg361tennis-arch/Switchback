@@ -38,8 +38,9 @@ extension AllTrailsBrowser {
     func openInSwitchback(store: DataStore, app: AppState, fresh: Bool = false) async {
         guard !matching, !exporting else { return }
         matching = true; message = nil; details = nil; offerApp = false
+        storeRef = store
         defer { matching = false }
-        lookupStarted = Date(); lookup = nil; freshLookup = fresh; webNames = nil; webStartBy = nil
+        lookupStarted = Date(); lookup = nil; freshLookup = fresh; webNames = nil; webStartBy = nil; webCache = [:]; lateCheck = nil
         guard let read = await readTrailPage() else {
             message = "Switchback couldn't read a trail name on this page. Open a trail's own page, then tap again."
             return
@@ -80,7 +81,13 @@ extension AllTrailsBrowser {
         // a second check on the web, when she has it on (Settings › Hike look-up): the map's place stands unless the
         // web points somewhere else where the title's names are also found; then she chooses
         var web = webUsed ? "placed it" : "not checked (switched off)"
-        if !webUsed, UserDefaults.standard.object(forKey: LookupSettings.webEveryHike) as? Bool ?? true, let p = place {
+        // the card opens before the web check only when the page's town and every name in the title agree on one place;
+        // the check then runs behind it, and a late disagreement goes on the card (never a silent change of route)
+        let everyHike = UserDefaults.standard.object(forKey: LookupSettings.webEveryHike) as? Bool ?? true
+        if !webUsed, everyHike, WebLookup.hasKey, let p = place, by.hasPrefix("the page's town"), townAndTitleAgree(page, at: p, store: store) {
+            lateCheck = (page, p)
+            web = "checking after the card opened"
+        } else if !webUsed, everyHike, let p = place {
             message = "Checking \(page.name) on the web…"
             switch await webSecondCheck(page, at: p, store: store) {
             case .agreed: web = "agreed"
@@ -214,13 +221,23 @@ extension AllTrailsBrowser {
             let cap = lookupStarted.addingTimeInterval(WebStartCheck.capSeconds)
             if !built.contains(where: \.fits), WebLookup.hasKey, Date() < cap {
                 message = "Searching trail guides…"
-                if let f = await WebLookup.findStart(page, here: p, builder: b, places: ps, until: cap) {
+                if case .found(let st, let by) = await findStart(page, here: p, builder: b, places: ps, until: cap) {
                     var w = webNames ?? LookupNames()
-                    w.start = f.start
-                    if w.trailhead == nil { w.trailhead = f.trailhead }
+                    w.start = st
                     webNames = w
-                    webStartBy = f.by
+                    webStartBy = by
                     built = await buildWith(w)
+                }
+            } else if built.filter(\.fits).count == 1, !webCache.isEmpty, let mapFit = built.first(where: \.fits),
+                      case .found(let st, let by) = await findStart(page, here: p, builder: b, places: ps, until: cap, cachedOnly: true),
+                      case .differ = WebStartCheck.compare(ours: mapFit.trail.start, web: st) {
+                // the web's checked start is more than 300 m from ours: both are offered, she picks
+                var w = webNames ?? LookupNames()
+                w.start = st
+                let fromWeb = await buildWith(w).filter { $0.fits && Geo.distance($0.trail.start, st) <= 300 }
+                if let wf = fromWeb.first {
+                    webStartBy = by
+                    built = [mapFit, wf]
                 }
             }
             // a loop page: only routes that end where they start
@@ -285,8 +302,41 @@ extension AllTrailsBrowser {
         show(t.id, app: app)
     }
 
+    /// Every name in the title is on our map within 15 km of the page's town.
+    private func townAndTitleAgree(_ page: AllTrailsPage, at p: LonLat, store: DataStore) -> Bool {
+        let parts = HikeLocator.parts(page.name)
+        guard !parts.isEmpty else { return false }
+        let loaded = store.matchPool(near: p)
+        return parts.allSatisfy { part in ours(part, store: store, loaded: loaded).contains { Geo.distance($0, p) <= 15_000 } }
+    }
+
+    /// The web check behind an open card: the place, then the start. A disagreement goes at the top of the card and
+    /// Navigate asks before starting; the route itself is never changed here.
+    private func runLateCheck(_ page: AllTrailsPage, at p: LonLat, cardId: String, store: DataStore) {
+        store.webChecking.insert(cardId)
+        Task { @MainActor in
+            defer { store.webChecking.remove(cardId) }
+            switch await webSecondCheck(page, at: p, store: store) {
+            case .elsewhere(let q):
+                let b = await Self.town(q) ?? String(format: "%.3f, %.3f", q.lat, q.lon)
+                store.setWebNotice("The web places \(page.name) near \(b), not here. Check the place before you hike it.", for: cardId)
+                return
+            default: break
+            }
+            guard let t = store.trail(cardId), let b = store.matchBuilder(at: t.start) else { return }
+            let ps = store.places.filter { Geo.distance($0.coord, p) <= 40_000 }
+            if case .found(let st, _) = await findStart(page, here: p, builder: b, places: ps,
+                                                        until: Date().addingTimeInterval(WebStartCheck.capSeconds), cachedOnly: true),
+               case .differ(let d) = WebStartCheck.compare(ours: t.start, web: st) {
+                store.setWebNotice("The web's trailhead is \(Int((d / 1609.344 * 10).rounded()) == 0 ? "\(Int(d)) m" : String(format: "%.1f mi", d / 1609.344)) "
+                                   + "from this route's start. Check where to start before you hike it.", for: cardId)
+            }
+        }
+    }
+
     private func show(_ id: String, app: AppState) {
         message = nil
+        if let lc = lateCheck, let st = storeRef { lateCheck = nil; runLateCheck(lc.0, at: lc.1, cardId: id, store: st) }
         if var l = lookup {
             l.seconds = Date().timeIntervalSince(lookupStarted)
             if let by = webStartBy { l.web += "; start from the web (\(by)), checked on your map and moved to its car park or road end" }
@@ -348,11 +398,13 @@ extension AllTrailsBrowser {
         }
         // 3. her web search keys: a model pulls the names the answer's text holds; our map places them; nothing is kept
         var answered = false
-        let keys: [(String, (AllTrailsPage) async -> String?)] = [("Tavily", WebLookup.tavily), ("Exa", WebLookup.exa)]
-        for (src, fetch) in keys {
-            guard let text = await fetch(page), !text.isEmpty else { continue }
+        let cap = lookupStarted.addingTimeInterval(WebStartCheck.capSeconds)
+        for src in ["Tavily", "Exa"] {
+            // one search and one read serve both placing the hike and its start (WebStartFlow reuses them)
+            guard let f = await webFetch(src, page: page, until: cap), !f.results.isEmpty else { continue }
+            let text = f.results.map(\.text).joined(separator: "\n")
             answered = true
-            let at = await webPoints(text, page: page, store: store, loaded: loaded, stateAt: stateAt)
+            let at = await webPoints(text, answer: f.answer, page: page, store: store, loaded: loaded, stateAt: stateAt)
             if let p = pending, HikeLocator.agrees(p, at) { return (.one(p), "your map, confirmed on the web (\(src))", true) }
             switch r {
             case .several(let ss):
@@ -394,11 +446,11 @@ extension AllTrailsBrowser {
 
     /// The places a web answer's text names, placed on our map (and Apple's for a town or trailhead it names), in the
     /// page's state only.
-    private func webPoints(_ text: String, page: AllTrailsPage, store: DataStore, loaded: [Trail],
+    private func webPoints(_ text: String, answer: String?, page: AllTrailsPage, store: DataStore, loaded: [Trail],
                            stateAt: @escaping (LonLat) -> String?) async -> [LonLat] {
         func mine(_ ps: [LonLat]) -> [LonLat] { HikeLocator.inState([ps], state: page.region, stateAt: stateAt)[0] }
         var at: [LonLat] = []
-        if let n = await WebNames.read(text, page: page) {
+        if let n = answer.flatMap({ LookupNames.parse($0, sourceText: text) }) {
             webNames = n
             for name in n.trails + [n.trailhead].compactMap({ $0 }) { at += mine(ours(name, store: store, loaded: loaded)) }
             for name in [n.trailhead, n.town].compactMap({ $0 }) {
@@ -415,16 +467,44 @@ extension AllTrailsBrowser {
 
     enum SecondCheck { case agreed, elsewhere(LonLat), failedChecks, nothing, noKey }
 
+    /// One search per source per look-up, read once: placing the hike, the second check and the start all use it.
+    func webFetch(_ src: String, page: AllTrailsPage, until: Date) async -> (results: [WebResult], answer: String?)? {
+        if let c = webCache[src] { return c }
+        guard Date() < until else { return nil }
+        let res: [WebResult]?
+        switch src {
+        case "Tavily": res = await WebLookup.tavilyStart(page, depth: "basic", until: until)
+        case "Tavily, deeper search": res = await WebLookup.tavilyStart(page, depth: "advanced", until: until)
+        default: res = await WebLookup.exaStart(page, until: until)
+        }
+        guard let r = res else { return nil }
+        let a = r.isEmpty || Date() >= until ? nil : await WebNames.readStart(r, page: page, until: until)
+        webCache[src] = (r, a)
+        return (r, a)
+    }
+
+    /// The web's start: Tavily basic, then deeper only if basic gave no usable point, then Exa; searches done for
+    /// placing are reused. The start is our own car park or road end by the web's checked point.
+    func findStart(_ page: AllTrailsPage, here: LonLat, builder: RouteBuilder, places: [Place], until: Date, cachedOnly: Bool = false) async -> WebOutcome {
+        let srcs = ["Tavily", "Tavily, deeper search", "Exa"].filter { !cachedOnly || webCache[$0] != nil }
+        return await WebStartFlow.run(tries: srcs.map { s in (s, { await self.webFetch(s, page: page, until: until) }) },
+                                      hasKey: WebLookup.hasKey, until: until) { p in
+            WebStartCheck.ourStart(for: p, page: page, here: here, builder: builder, places: places)
+        }
+    }
+
     /// The web as a second check on a place the map gave: Tavily, Exa if Tavily fails. Offline or failing, the
     /// map's answer stands.
     func webSecondCheck(_ page: AllTrailsPage, at p: LonLat, store: DataStore) async -> SecondCheck {
         guard WebLookup.hasKey else { return .noKey }
-        var answer = await WebLookup.tavily(page)
-        if answer == nil { answer = await WebLookup.exa(page) }
-        guard let text = answer, !text.isEmpty else { return .nothing }
+        let cap = Date().addingTimeInterval(WebStartCheck.capSeconds)
+        var f = await webFetch("Tavily", page: page, until: cap)
+        if f?.results.isEmpty ?? true { f = await webFetch("Exa", page: page, until: cap) }
+        guard let got = f, !got.results.isEmpty else { return .nothing }
+        let text = got.results.map(\.text).joined(separator: "\n")
         let loaded = store.matchPool(near: nil)
         let stateAt: (LonLat) -> String? = { q in store.area(at: q).map { String($0.id.prefix(2)) } }
-        let web = await webPoints(text, page: page, store: store, loaded: loaded, stateAt: stateAt)
+        let web = await webPoints(text, answer: got.answer, page: page, store: store, loaded: loaded, stateAt: stateAt)
         switch HikeLocator.webCheck(p, web: web) {
         case .agreed: return .agreed
         case .nothing: return .nothing
@@ -596,6 +676,16 @@ struct AllTrailsCardNote: View {
     var body: some View {
         if let note = store.matchNote(trail) {
             VStack(alignment: .leading, spacing: 8) {
+                if let w = store.webNotice(trail) {
+                    Label(w, systemImage: "exclamationmark.triangle.fill")
+                        .font(compact ? .caption.weight(.semibold) : .subheadline.weight(.semibold)).foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("webNotice")
+                } else if store.webChecking.contains(trail.id) {
+                    Label("Web check still running", systemImage: "clock")
+                        .font(.caption).foregroundStyle(.secondary)
+                        .accessibilityIdentifier("webChecking")
+                }
                 if compact {
                     // one short line on the map's card; the whole note is on the trail page
                     Label(shortLine(note), systemImage: icon)
@@ -749,7 +839,7 @@ enum WebLookup {
         return q + " trailhead parking GPS coordinates"
     }
 
-    static func tavilyStart(_ page: AllTrailsPage, depth: String, until: Date) async -> [(url: String, text: String)]? {
+    static func tavilyStart(_ page: AllTrailsPage, depth: String, until: Date) async -> [WebResult]? {
         guard let key = KeyStore.load(service: KeyStore.tavilyService), let u = URL(string: "https://api.tavily.com/search") else { return nil }
         var req = URLRequest(url: u, timeoutInterval: max(3, until.timeIntervalSinceNow))
         req.httpMethod = "POST"
@@ -759,13 +849,13 @@ enum WebLookup {
                                                                    "include_raw_content": false, "exclude_domains": ["alltrails.com"]])
         guard let (d, r) = try? await URLSession.shared.data(for: req), (r as? HTTPURLResponse)?.statusCode == 200,
               let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { return nil }
-        return (o["results"] as? [[String: Any]] ?? []).compactMap { x in
+        return (o["results"] as? [[String: Any]] ?? []).compactMap { x -> WebResult? in
             guard let url = x["url"] as? String, let t = x["content"] as? String, !url.lowercased().contains("alltrails.") else { return nil }
-            return (url, t)
+            return WebResult(url: url, text: t)
         }
     }
 
-    static func exaStart(_ page: AllTrailsPage, until: Date) async -> [(url: String, text: String)]? {
+    static func exaStart(_ page: AllTrailsPage, until: Date) async -> [WebResult]? {
         guard let key = KeyStore.load(service: KeyStore.exaService), let u = URL(string: "https://api.exa.ai/search") else { return nil }
         var req = URLRequest(url: u, timeoutInterval: max(3, until.timeIntervalSinceNow))
         req.httpMethod = "POST"
@@ -775,31 +865,10 @@ enum WebLookup {
                                                                    "contents": ["text": ["maxCharacters": 1500]]])
         guard let (d, r) = try? await URLSession.shared.data(for: req), (r as? HTTPURLResponse)?.statusCode == 200,
               let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { return nil }
-        return (o["results"] as? [[String: Any]] ?? []).compactMap { x in
+        return (o["results"] as? [[String: Any]] ?? []).compactMap { x -> WebResult? in
             guard let url = x["url"] as? String, let t = x["text"] as? String, !url.lowercased().contains("alltrails.") else { return nil }
-            return (url, t)
+            return WebResult(url: url, text: t)
         }
-    }
-
-    /// Tavily basic, then deeper only if basic gave no usable point, then Exa. Stops at the first point that passes
-    /// every check; the start is our own car park or road end by it.
-    static func findStart(_ page: AllTrailsPage, here: LonLat, builder: RouteBuilder, places: [Place], until: Date) async
-        -> (start: LonLat, trailhead: String?, by: String)? {
-        let tries: [(String, () async -> [(url: String, text: String)]?)] = [
-            ("Tavily", { await tavilyStart(page, depth: "basic", until: until) }),
-            ("Tavily, deeper search", { await tavilyStart(page, depth: "advanced", until: until) }),
-            ("Exa", { await exaStart(page, until: until) }),
-        ]
-        for (src, get) in tries {
-            guard Date() < until, let res = await get(), !res.isEmpty else { continue }
-            guard Date() < until, let a = await WebNames.readStart(res, page: page, until: until) else { continue }
-            if let f = WebStartCheck.parse(a, results: res),
-               let s = WebStartCheck.ourStart(for: LonLat(f.lon, f.lat), page: page, here: here, builder: builder, places: places) {
-                let names = LookupNames.parse(a, sourceText: res.map(\.text).joined(separator: "\n"))
-                return (s, names?.trailhead, src)
-            }
-        }
-        return nil
     }
 
     static func tavily(_ page: AllTrailsPage) async -> String? {
@@ -898,7 +967,7 @@ enum WebNames {
 
     /// The start reading (Sharon's prompt of Dec 27, with the changes she was told): one read returns the names and
     /// the trailhead's parking point as the results write it. Code then checks the numbers against that result's text.
-    static func readStart(_ results: [(url: String, text: String)], page: AllTrailsPage, until: Date) async -> String? {
+    static func readStart(_ results: [WebResult], page: AllTrailsPage, until: Date) async -> String? {
         let res = results.enumerated().map { i, r in "[\(i + 1)] \(r.url)\n\(r.text.prefix(1500))" }.joined(separator: "\n\n")
         let prompt = """
         You are a strict extractor for a hiking app. Find the trailhead parking coordinates for this hike in the search \

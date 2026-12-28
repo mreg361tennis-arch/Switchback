@@ -178,6 +178,11 @@ final class AllTrailsBrowser: NSObject, ObservableObject, WKNavigationDelegate, 
     var webNames: LookupNames?
     /// which search gave the checked web start, for the look-up line ("Tavily", "Exa")
     var webStartBy: String?
+    /// this look-up's web searches, each read once: placing, the second check and the start share them; never kept
+    var webCache: [String: (results: [WebResult], answer: String?)] = [:]
+    /// the web check to run behind the card once it opens (the page's town and the title agree on the place)
+    var lateCheck: (AllTrailsPage, LonLat)?
+    weak var storeRef: DataStore?
     @Published private(set) var desktop = UserDefaults.standard.bool(forKey: "allTrailsDesktop")
     var onFile: ((Data) -> Void)?
 

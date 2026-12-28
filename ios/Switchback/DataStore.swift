@@ -108,6 +108,8 @@ struct ExternalTrail: Codable {
 
 @MainActor
 final class DataStore: ObservableObject {
+    /// cards whose web check is still running behind them
+    @Published var webChecking: Set<String> = []
     @Published private(set) var trails: [Trail] = []
     @Published private(set) var parks: [Park] = []
     @Published private(set) var regions: [RegionIndexEntry] = []
@@ -923,6 +925,16 @@ extension DataStore {
         var d = UserDefaults.standard.dictionary(forKey: "allTrailsMatchPages") as? [String: Data] ?? [:]
         d[id] = try? JSONEncoder().encode(page)
         UserDefaults.standard.set(d, forKey: "allTrailsMatchPages")
+    }
+    /// A web check that disagreed after the card opened: shown at the top of the card, and Navigate asks before starting.
+    func webNotice(_ t: Trail) -> String? {
+        (UserDefaults.standard.dictionary(forKey: "allTrailsWebNotices") as? [String: String])?[baseId(t)]
+    }
+    func setWebNotice(_ note: String?, for id: String) {
+        var d = UserDefaults.standard.dictionary(forKey: "allTrailsWebNotices") as? [String: String] ?? [:]
+        d[id] = note
+        UserDefaults.standard.set(d, forKey: "allTrailsWebNotices")
+        objectWillChange.send()
     }
     func setMatchNote(_ note: String, for id: String) {
         var d = UserDefaults.standard.dictionary(forKey: "allTrailsMatchNotes") as? [String: String] ?? [:]

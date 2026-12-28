@@ -6,6 +6,7 @@ struct NavigateView: View {
     @EnvironmentObject var hike: HikeSession
     @EnvironmentObject var app: AppState
     @State private var confirmFinish = false
+    @State private var confirmWeb = false
     @State private var locateToken = 0
     @State private var picked: Trail?
     @State private var showCard = false
@@ -135,7 +136,10 @@ struct NavigateView: View {
                 Text("mi").font(.headline)
             }
             Spacer()
-            Button { hike.start(trail: picked, builder: store.routeBuilder(at: picked?.start)) } label: {
+            Button {
+                if let t = picked, store.webNotice(t) != nil { confirmWeb = true }
+                else { hike.start(trail: picked, builder: store.routeBuilder(at: picked?.start)) }
+            } label: {
                 Label("Start", systemImage: "location.north.fill")
                     .font(.title3.weight(.semibold))
                     .lineLimit(1)
@@ -146,6 +150,10 @@ struct NavigateView: View {
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("startNavigation")
+            .confirmationDialog(picked.flatMap { store.webNotice($0) } ?? "", isPresented: $confirmWeb, titleVisibility: .visible) {
+                Button("Start anyway") { hike.start(trail: picked, builder: store.routeBuilder(at: picked?.start)) }
+                Button("Cancel", role: .cancel) {}
+            }
         }
         .padding(.horizontal, 20).padding(.vertical, 16)
         .frame(maxWidth: .infinity)
