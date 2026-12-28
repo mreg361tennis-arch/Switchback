@@ -264,6 +264,13 @@ def main(argv=None):
     cands = trails_mod.collect_candidates(od.named_ways, od.route_ways, nps, usfs, extra)
     log(f"candidates: {len(cands)} ({Counter(c.source for c in cands)})")
     chosen = trails_mod.choose(cands)
+    # OSM lines that another source's line of the same name replaced, or shorter copies left out: they still carry
+    # OSM's junctions (Dec 28: USGS's Trail Among the Trees replaced ours and Lime Kiln Loop lost its link to it), so
+    # their parts that no chosen line covers join the walking network as named links, never listed
+    kept_ids = {id(c) for c in chosen}
+    dropped_osm = [{"name": c.name, "coords": list(e.coords), "start": tuple(e.coords[0])}
+                   for c in cands if c.source == "osm" and id(c) not in kept_ids
+                   for e in c.piece.edges if len(e.coords) > 1] if os.environ.get("DROPPED_LINKS", "yes") != "no" else []
     chosen, closed_loops = trails_mod.close_named_loops(chosen, cands)
     for nm, by, gap in closed_loops:
         log(f"closed loop: {nm} by {by} ({gap} m gap)")
@@ -307,7 +314,7 @@ def main(argv=None):
         log(f"STOP: {len(trails)} trails, down from {prev} published. A source probably answered short; "
             "keeping the published data. Set ALLOW_SHRINK=1 to publish anyway.")
         sys.exit(3)
-    links = [simplify_m(c, 2.0) for c in network.useful_connectors(trails + edge_trails, od.connectors)]
+    links = [simplify_m(c, 2.0) for c in network.useful_connectors(trails + edge_trails + dropped_osm, od.connectors)]
     log(f"unnamed link paths: {len(links)} of {len(od.connectors)} touch the trails")
     # every drawn piece of a trail joins the walking network as a link with the trail's name, and short road cuts
     # join trailheads no path reaches (shown on a card as road, never listed as trails)
@@ -315,6 +322,11 @@ def main(argv=None):
     edge = network.edge_lines(edge_trails, [t["coords"] for t in trails] + [c for _, c in pieces] + links)
     log(f"neighbouring squares' trails joined at the edge: {len(edge)} parts of {len(edge_trails)} trails "
         f"({sum(line_length_m(c) for _, c, _ in edge) / 1609.344:.0f} mi not already on our lines)")
+    dropped = network.edge_lines(dropped_osm, [t["coords"] for t in trails] + [c for _, c in pieces] + links
+                                 + [c for _, c, _ in edge])
+    log(f"OSM lines replaced by another source's line, joined where no chosen line runs: {len(dropped)} parts "
+        f"({sum(line_length_m(c) for _, c, _ in dropped) / 1609.344:.1f} mi): {sorted({n for n, _, _ in dropped})[:30]}")
+    edge = edge + dropped
     n_own_pieces = len(pieces)
     pieces = pieces + [(n, c) for n, c, _ in edge]
     th_pts = [c for c, _ in od.trailheads] + list(od.parking) + [c for c, _ in od.public_parking]
