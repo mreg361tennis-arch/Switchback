@@ -2,8 +2,9 @@ import XCTest
 @testable import SwitchbackCore
 
 /// Grand Canyon's South Rim, a cut of our own map data (OpenStreetMap trails, 0.7.5 network measured on the full line and
-/// the slope). A title that names its start and its turnaround: the walk from that trailhead, closest to the page's length,
-/// is the one offered, not a copy from a car park farther back.
+/// the slope). A title that names its start and its turnaround: the walk from that trailhead to that place is the one
+/// offered, not a copy from a car park farther back, and not a shorter walk that turns around before the place. On our map
+/// Havasupai Gardens is 4.8 mi from the trailhead (the page says 9.0 mi there and back), so the card gives both figures.
 final class BrightAngelTests: XCTestCase {
     struct Fixture: Decodable { var network: TrailNetwork; var trails: [Trail]; var places: [Place] }
 
@@ -18,8 +19,9 @@ final class BrightAngelTests: XCTestCase {
     func testNamedTrailheadAndTheClosestLengthWin() throws {
         let r = try build("Bright Angel Trail to Havasupai Gardens", miles: 9.0, feet: 3018, type: "Out & back")
         let fit = try XCTUnwrap(r.first(where: \.fits), "\(r.map { ($0.trail.start, $0.fits, $0.score, $0.trail.lengthM / 1609.344) })")
-        XCTAssertEqual(fit.trail.lengthM / 1609.344, 9.0, accuracy: 0.2, "\(r.map { ($0.trail.start, $0.fits, $0.score, $0.trail.lengthM / 1609.344) })")
+        XCTAssertEqual(fit.trail.lengthM / 1609.344, 9.6, accuracy: 0.2, "\(r.map { ($0.trail.start, $0.fits, $0.score, $0.trail.lengthM / 1609.344) })")
         XCTAssertLessThan(Geo.distance(fit.trail.start, LonLat(-112.143631, 36.057282)), 150)
         XCTAssertLessThan(Geo.distance(try XCTUnwrap(fit.trail.coords.last), LonLat(-112.126628, 36.078939)), 400)
+        XCTAssertTrue((fit.trail.matchNote ?? "").contains("AllTrails 9.0 mi"), fit.trail.matchNote ?? "")
     }
 }

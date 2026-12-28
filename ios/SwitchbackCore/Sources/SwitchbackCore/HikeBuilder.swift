@@ -747,9 +747,7 @@ public enum HikeBuilder {
                     // a walk that misses a named part never ranks above one that reaches it, fit or best guess
                     out[i].0.score -= 1
                     if out[i].0.fits { out[i].0.fits = false; out[i].0.trail.matchNote = (t.matchNote ?? "") + " " + m }
-                } else if out[i].0.fits, roles.end != nil, abs(t.lengthM - L) / L > 0.07 {
-                    out[i].0.trail.matchNote = (t.matchNote ?? "") + String(format: " Our walk is %.1f mi; the page gives %.1f mi.", t.lengthM / 1609.344, L / 1609.344)
-                }
+                }   // the card already gives both lengths (AllTrails and ours)
             }
         }
         var res: [Built] = out.map { $0.0 }
