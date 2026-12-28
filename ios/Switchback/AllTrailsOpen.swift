@@ -124,7 +124,7 @@ extension AllTrailsBrowser {
             return
         }
         if mine.count > 1 {
-            choicePage = page; choices = Array(mine.prefix(3))
+            choicePage = page; choicesAreGuesses = false; choices = Array(mine.prefix(3))
             return
         }
 
@@ -150,7 +150,7 @@ extension AllTrailsBrowser {
             if let u = URL(string: page.url) { AllTrailsMatch.pin(u, for: t) }
             show(t.id, app: app)
         case .choose(let ts):
-            choicePage = page
+            choicePage = page; choicesAreGuesses = false
             choices = ts
         case .none:
             await makeCard(page, place: place, pool: pool, store: store, app: app)
@@ -160,11 +160,18 @@ extension AllTrailsBrowser {
     /// She picked one of the close choices.
     func pick(_ t: Trail, store: DataStore, app: AppState) {
         guard let page = choicePage else { return }
-        choices = []; choicePage = nil
+        let guesses = choicesAreGuesses
+        choices = []; choicePage = nil; choicesAreGuesses = false
         if t.isImported { store.linkExport(page.url, to: t.id) }   // her own route: remembered for this page
         if t.subtitle == "Built to match" {
             // one of the routes built for this page: it becomes the page's card
             var t = t; t.id = "at-" + Self.hashId(page.url)
+            if guesses {
+                // picked from best guesses: the card stays a best guess
+                t.subtitle = "Probable route"
+                t.matchNote = "Best guess, not verified: you picked this loop, but no start is named for \(page.name), so it may not be AllTrails' route. "
+                    + (t.matchNote ?? "").replacingOccurrences(of: "Built to match, not verified", with: "Probable route, not verified")
+            }
             store.putCard(t)
             store.setMatchPage(page, for: t.id)
             if let u = URL(string: page.url) { AllTrailsMatch.pin(u, for: t) }
@@ -180,7 +187,7 @@ extension AllTrailsBrowser {
     /// None of the choices: a new card, as when nothing matched.
     func noneOfThese(store: DataStore, app: AppState) async {
         guard let page = choicePage else { return }
-        choices = []; choicePage = nil
+        choices = []; choicePage = nil; choicesAreGuesses = false
         await makeCard(page, place: lastPlace, pool: store.matchPool(near: lastPlace), store: store, app: app, offerBuilt: false)
     }
 
@@ -197,6 +204,7 @@ extension AllTrailsBrowser {
         // 2. a hike built on our trails to the page's name and figures: one that fits everything is the card,
         // several are a choice, a partial one is only a probable route
         var partial: HikeBuilder.Built?
+        var figuresOnlyLoop = false   // a loop with no known start, when Sharon chose figures only for those
         if offerBuilt, let p = near, let b = store.matchBuilder(at: p) {
             message = "Building \(page.name) from our trails…"
             let ps = store.places.filter { Geo.distance($0.coord, p) <= 40_000 }
@@ -244,15 +252,22 @@ extension AllTrailsBrowser {
             let kept = built.filter { !ProbableRoute.loopBroken(page, $0.trail) }
             let fits = kept.filter { $0.fits }
             if fits.count == 1 { card = fits[0].trail }
-            if fits.count > 1 {
+            // a loop whose start nobody names: several fits are a choice of best guesses (or, if Sharon chooses
+            // figures only for such loops, no route at all)
+            let guesses = fits.count > 1 && fits.allSatisfy(\.loopStartUnknown)
+            if guesses, HikeBuilder.loopsWithoutStart == .figuresOnly {
+                // no choice and no best guess: AllTrails' figures only (handled below with card == nil)
+            } else if fits.count > 1 {
                 message = nil
+                choicesAreGuesses = guesses
                 choicePage = page; choices = fits.prefix(3).enumerated().map { i, f in var t = f.trail; t.id = id + "-\(i)"; return t }
                 return
             }
             partial = HikeBuilder.bestGuess(kept, near: p, pageGainFeet: page.gainFeet)
+            if HikeBuilder.loopsWithoutStart == .figuresOnly, kept.contains(where: \.loopStartUnknown) { figuresOnlyLoop = true }
         }
         // 3. a probable route: to a place the name gives, from our trails, a partly fitting built one, else live
-        if card != nil {
+        if card != nil || figuresOnlyLoop {
         } else if let p = near, let made = ProbableRoute.toNamedPlace(page, places: store.places.filter { Geo.distance($0.coord, p) <= 25_000 },
                                                                trails: pool, builder: store.routeBuilder(at: p), id: id) {
             // part of a longer trail, to a place the name gives ("Fremont Saddle via Peralta")
@@ -744,6 +759,7 @@ struct AllTrailsCardNote: View {
 struct MatchChoiceSheet: View {
     let page: AllTrailsPage
     let choices: [Trail]
+    var guesses = false
     let pick: (Trail) -> Void
     let none: () -> Void
     @Environment(\.dismiss) private var dismiss
@@ -789,7 +805,12 @@ struct MatchChoiceSheet: View {
                         }
                     } header: {
                         VStack(alignment: .leading, spacing: 4) {
-                            Text("Which one is AllTrails' \(page.name)?").font(.headline).foregroundStyle(.primary).textCase(nil)
+                            Text(guesses ? "Best guesses for AllTrails' \(page.name)" : "Which one is AllTrails' \(page.name)?")
+                                .font(.headline).foregroundStyle(.primary).textCase(nil)
+                            if guesses {
+                                Text("No start is named for this loop, so none of these may be right.")
+                                    .font(.subheadline).foregroundStyle(.orange).textCase(nil)
+                            }
                             if !page.figuresLine.isEmpty {
                                 Text("AllTrails: \(page.figuresLine)").font(.subheadline).foregroundStyle(.secondary).textCase(nil)
                             }

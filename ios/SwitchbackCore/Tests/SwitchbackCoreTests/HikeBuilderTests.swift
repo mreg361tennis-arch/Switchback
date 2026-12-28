@@ -42,6 +42,8 @@ final class HikeBuilderTests: XCTestCase {
         XCTAssertEqual(r.filter(\.fits).count, 0, "\(r.map { ($0.trail.lengthM, $0.coverage, $0.namedShare) })")
         XCTAssertTrue(r[0].trail.matchNote?.contains("our best guess") == true)
         XCTAssertNotNil(HikeBuilder.bestGuess(r, near: P(0, 0)))
+        XCTAssertTrue(r.allSatisfy(\.loopStartUnknown))
+        XCTAssertEqual(HikeBuilder.loopsWithoutStart, .bestGuess)   // Sharon's switch, as set now
         let t = r[0].trail
         XCTAssertEqual(t.lengthM, 4000, accuracy: 5)
         XCTAssertEqual(t.subtitle, "Built to match")

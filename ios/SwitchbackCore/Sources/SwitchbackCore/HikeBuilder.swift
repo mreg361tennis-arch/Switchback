@@ -38,7 +38,15 @@ public enum HikeBuilder {
         public var namedShare: Double
         /// misses the start, end or turnaround the title names ("from X", "to Y", "via X Trailhead")
         public var missesNamedPart = false
+        /// a loop through two or more named trails whose start nobody names (not the title, not the web's checked start):
+        /// any loop built for it is a best guess, and a choice of several is a choice of best guesses
+        public var loopStartUnknown = false
     }
+
+    /// What a loop with no known start gets. Sharon's call, one line: .bestGuess draws it labeled as our best guess
+    /// (and offers several as best guesses); .figuresOnly gives AllTrails' figures and no route.
+    public enum LoopsWithoutStart: Sendable { case bestGuess, figuresOnly }
+    public static let loopsWithoutStart: LoopsWithoutStart = .bestGuess
 
     /// 0.7.5: a built walk that doesn't fit is drawn as a best guess only when it is the named hike in the named place:
     /// every name the title gives is on or by the walk, it misses no start or end the title names, and it starts within
@@ -51,6 +59,7 @@ public enum HikeBuilder {
         built.first { b in
             // (a name that is only a place, "Coconino Overlook", has no trail to be on: share 0 is allowed there)
             guard !b.fits, b.coverage >= 0.99, !b.missesNamedPart, b.namedShare >= 0.3 || b.namedShare == 0,
+                  !(b.loopStartUnknown && loopsWithoutStart == .figuresOnly),
                   Geo.distance(b.trail.start, near) <= 10_000 else { return false }
             if let g = pageGainFeet, g >= 300, abs(b.trail.gainM * 3.28084 - g) > 0.4 * g { return false }
             return true
@@ -804,6 +813,7 @@ public enum HikeBuilder {
             .components(separatedBy: CharacterSet(charactersIn: ",&/")).flatMap { $0.components(separatedBy: " and ") }
             .filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }.count
         if loop, roles.start == nil, web?.start == nil, nameCount >= 2 {
+            for i in out.indices { out[i].0.loopStartUnknown = true }
             let fitIdx = out.indices.filter { out[$0].0.fits }
             if fitIdx.count == 1, let i = fitIdx.first {
                 out[i].0.fits = false

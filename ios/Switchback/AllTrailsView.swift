@@ -21,7 +21,7 @@ struct AllTrailsView: View {
                 .animation(.snappy, value: web.message)
                 .sheet(isPresented: Binding(get: { !web.choices.isEmpty }, set: { if !$0 { web.choices = [] } })) {
                     if let page = web.choicePage {
-                        MatchChoiceSheet(page: page, choices: web.choices,
+                        MatchChoiceSheet(page: page, choices: web.choices, guesses: web.choicesAreGuesses,
                                          pick: { web.pick($0, store: store, app: app) },
                                          none: { Task { await web.noneOfThese(store: store, app: app) } })
                     }
@@ -165,6 +165,8 @@ final class AllTrailsBrowser: NSObject, ObservableObject, WKNavigationDelegate, 
     /// Two or three of our routes about as likely: she picks one on a map.
     @Published var choices: [Trail] = []
     var choicePage: AllTrailsPage?
+    /// the choices are best guesses (a loop with no known start): the sheet says so, and a pick stays a best guess
+    var choicesAreGuesses = false
     /// set by Look up again: match as soon as the trail page loads
     var matchWhenLoaded = false
     @Published var pageLoads = 0
