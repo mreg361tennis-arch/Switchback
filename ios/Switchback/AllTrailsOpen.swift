@@ -39,7 +39,7 @@ extension AllTrailsBrowser {
         guard !matching, !exporting else { return }
         matching = true; message = nil; details = nil; offerApp = false
         defer { matching = false }
-        lookupStarted = Date(); lookup = nil; freshLookup = fresh; webNames = nil
+        lookupStarted = Date(); lookup = nil; freshLookup = fresh; webNames = nil; webStartBy = nil
         guard let read = await readTrailPage() else {
             message = "Switchback couldn't read a trail name on this page. Open a trail's own page, then tap again."
             return
@@ -195,17 +195,34 @@ extension AllTrailsBrowser {
             let ps = store.places.filter { Geo.distance($0.coord, p) <= 40_000 }
             let land = store.landAreas
             let plain = store.routeBuilder(at: p)
-            let web = webNames
-            let built = await Task.detached(priority: .userInitiated) {
-                let cut = HikeBuilder.build(page, at: p, places: ps, builder: b, land: land, id: id, web: web).map { r in
-                    var r = r
-                    if let pl = plain, let pcs = r.trail.pieces { r.trail.pieces = pl.renumber(pcs) }   // the data's own edge numbers
-                    return r
+            func buildWith(_ web: LookupNames?) async -> [HikeBuilder.Built] {
+                await Task.detached(priority: .userInitiated) {
+                    let cut = HikeBuilder.build(page, at: p, places: ps, builder: b, land: land, id: id, web: web).map { r in
+                        var r = r
+                        if let pl = plain, let pcs = r.trail.pieces { r.trail.pieces = pl.renumber(pcs) }   // the data's own edge numbers
+                        return r
+                    }
+                    // and on the data's own network, so no hike that fit before is lost
+                    guard let pl = plain, pl !== b else { return cut }
+                    return HikeBuilder.merge(cut, HikeBuilder.build(page, at: p, places: ps, builder: pl, land: land, id: id, web: web))
+                }.value
+            }
+            var built = await buildWith(webNames)
+            // 0.7.5 web step for the start: only when our map (trailheads, car parks, road ends, government points) gives
+            // no fitting walk. Tavily basic, then Tavily deeper, then Exa; the whole web part capped at 30 s. The web's point
+            // is checked in code and then replaced by our own car park or road end; it is never kept.
+            let cap = lookupStarted.addingTimeInterval(WebStartCheck.capSeconds)
+            if !built.contains(where: \.fits), WebLookup.hasKey, Date() < cap {
+                message = "Searching trail guides…"
+                if let f = await WebLookup.findStart(page, here: p, builder: b, places: ps, until: cap) {
+                    var w = webNames ?? LookupNames()
+                    w.start = f.start
+                    if w.trailhead == nil { w.trailhead = f.trailhead }
+                    webNames = w
+                    webStartBy = f.by
+                    built = await buildWith(w)
                 }
-                // and on the data's own network, so no hike that fit before is lost
-                guard let pl = plain, pl !== b else { return cut }
-                return HikeBuilder.merge(cut, HikeBuilder.build(page, at: p, places: ps, builder: pl, land: land, id: id, web: web))
-            }.value
+            }
             // a loop page: only routes that end where they start
             let kept = built.filter { !ProbableRoute.loopBroken(page, $0.trail) }
             let fits = kept.filter { $0.fits }
@@ -272,6 +289,7 @@ extension AllTrailsBrowser {
         message = nil
         if var l = lookup {
             l.seconds = Date().timeIntervalSince(lookupStarted)
+            if let by = webStartBy { l.web += "; start from the web (\(by)), checked on your map and moved to its car park or road end" }
             LookupInfo.save(l, for: id)
             lookup = nil
         }
@@ -720,6 +738,70 @@ enum WebLookup {
     static let managers = ["nps.gov", "fs.usda.gov", "blm.gov", "usgs.gov", "recreation.gov", "azstateparks.com", "mostateparks.com",
                            "stateparks.utah.gov", "mdc.mo.gov", "maricopacountyparks.net", "pima.gov", "stlouiscountymo.gov"]
 
+    /// The start search (0.7.5): the main trail's name, the town or park and state, "trailhead parking GPS coordinates".
+    /// Quotes only around a single name; climb stays out of the search (it goes to the reading step).
+    static func startQuery(_ page: AllTrailsPage) -> String {
+        var main = page.name
+        if let r = main.range(of: #"\s+via\s+"#, options: [.regularExpression, .caseInsensitive]) { main = String(main[..<r.lowerBound]) }
+        let combined = main.range(of: #"(,|\band\b|\bto\b|&)"#, options: [.regularExpression, .caseInsensitive]) != nil
+        var q = combined ? main : "\"\(main)\""
+        for part in [page.near, page.region].compactMap({ $0 }) where !part.isEmpty && !q.localizedCaseInsensitiveContains(part) { q += " " + part }
+        return q + " trailhead parking GPS coordinates"
+    }
+
+    static func tavilyStart(_ page: AllTrailsPage, depth: String, until: Date) async -> [(url: String, text: String)]? {
+        guard let key = KeyStore.load(service: KeyStore.tavilyService), let u = URL(string: "https://api.tavily.com/search") else { return nil }
+        var req = URLRequest(url: u, timeoutInterval: max(3, until.timeIntervalSinceNow))
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: ["query": startQuery(page), "max_results": 5, "search_depth": depth,
+                                                                   "include_raw_content": false, "exclude_domains": ["alltrails.com"]])
+        guard let (d, r) = try? await URLSession.shared.data(for: req), (r as? HTTPURLResponse)?.statusCode == 200,
+              let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { return nil }
+        return (o["results"] as? [[String: Any]] ?? []).compactMap { x in
+            guard let url = x["url"] as? String, let t = x["content"] as? String, !url.lowercased().contains("alltrails.") else { return nil }
+            return (url, t)
+        }
+    }
+
+    static func exaStart(_ page: AllTrailsPage, until: Date) async -> [(url: String, text: String)]? {
+        guard let key = KeyStore.load(service: KeyStore.exaService), let u = URL(string: "https://api.exa.ai/search") else { return nil }
+        var req = URLRequest(url: u, timeoutInterval: max(3, until.timeIntervalSinceNow))
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue(key, forHTTPHeaderField: "x-api-key")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: ["query": startQuery(page), "numResults": 5, "excludeDomains": ["alltrails.com"],
+                                                                   "contents": ["text": ["maxCharacters": 1500]]])
+        guard let (d, r) = try? await URLSession.shared.data(for: req), (r as? HTTPURLResponse)?.statusCode == 200,
+              let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { return nil }
+        return (o["results"] as? [[String: Any]] ?? []).compactMap { x in
+            guard let url = x["url"] as? String, let t = x["text"] as? String, !url.lowercased().contains("alltrails.") else { return nil }
+            return (url, t)
+        }
+    }
+
+    /// Tavily basic, then deeper only if basic gave no usable point, then Exa. Stops at the first point that passes
+    /// every check; the start is our own car park or road end by it.
+    static func findStart(_ page: AllTrailsPage, here: LonLat, builder: RouteBuilder, places: [Place], until: Date) async
+        -> (start: LonLat, trailhead: String?, by: String)? {
+        let tries: [(String, () async -> [(url: String, text: String)]?)] = [
+            ("Tavily", { await tavilyStart(page, depth: "basic", until: until) }),
+            ("Tavily, deeper search", { await tavilyStart(page, depth: "advanced", until: until) }),
+            ("Exa", { await exaStart(page, until: until) }),
+        ]
+        for (src, get) in tries {
+            guard Date() < until, let res = await get(), !res.isEmpty else { continue }
+            guard Date() < until, let a = await WebNames.readStart(res, page: page, until: until) else { continue }
+            if let f = WebStartCheck.parse(a, results: res),
+               let s = WebStartCheck.ourStart(for: LonLat(f.lon, f.lat), page: page, here: here, builder: builder, places: places) {
+                let names = LookupNames.parse(a, sourceText: res.map(\.text).joined(separator: "\n"))
+                return (s, names?.trailhead, src)
+            }
+        }
+        return nil
+    }
+
     static func tavily(_ page: AllTrailsPage) async -> String? {
         guard let key = KeyStore.load(service: KeyStore.tavilyService), let u = URL(string: "https://api.tavily.com/search") else { return nil }
         var req = URLRequest(url: u, timeoutInterval: 20)
@@ -814,6 +896,36 @@ enum WebNames {
         return LookupNames.parse(a, sourceText: text)
     }
 
+    /// The start reading (Sharon's prompt of Dec 27, with the changes she was told): one read returns the names and
+    /// the trailhead's parking point as the results write it. Code then checks the numbers against that result's text.
+    static func readStart(_ results: [(url: String, text: String)], page: AllTrailsPage, until: Date) async -> String? {
+        let res = results.enumerated().map { i, r in "[\(i + 1)] \(r.url)\n\(r.text.prefix(1500))" }.joined(separator: "\n\n")
+        let prompt = """
+        You are a strict extractor for a hiking app. Find the trailhead parking coordinates for this hike in the search \
+        results below, and the names around it.
+        TARGET: name "\(page.name)"; area \([page.near, page.region].compactMap { $0 }.joined(separator: ", ")); \
+        distance \(page.miles.map { String(format: "%.1f mi", $0) } ?? "unknown"); climb \(page.gainFeet.map { "\(Int($0)) ft" } ?? "unknown"); \
+        type \(page.routeType ?? "unknown").
+        RULES:
+        1. The result must be about this hike: the name and the area must match. Distance and climb only break ties \
+        between results (sites give one-way or other versions), never a reason to reject.
+        2. Only coordinates the text labels as the trailhead, parking area, access point or start. Never a summit, \
+        viewpoint, waterfall, visitor center (unless it is the trailhead) or the middle of a park.
+        3. Only numbers that appear in the text exactly (decimal degrees, or degrees-minutes-seconds converted from \
+        numbers in the text). Never estimate, average or recall coordinates.
+        4. Do not rank sources: an official page can be wrong. Prefer a point two results agree on.
+        5. If no labeled trailhead or parking coordinates appear, or the result may be another hike, status NOT_FOUND \
+        with null coordinates. Null is a success; a guess is a failure.
+        Reply with JSON only: {"status": "FOUND" or "NOT_FOUND", "latitude": number or null, "longitude": number or null, \
+        "location_type": "trailhead_parking" or "trailhead_sign" or "road_access" or null, "source_url": string or null, \
+        "town": string or null, "trailhead": string or null, "trails": [strings in walking order], "verification_note": \
+        "one sentence quoting the matching text"}
+        RESULTS:
+        \(res.prefix(9_000))
+        """
+        return await ask(prompt, maxTokens: 400, until: until)
+    }
+
     static func recall(_ page: AllTrailsPage) async -> LookupNames? {
         let prompt = """
         For the hike "\(page.name)"\(page.region.map { " in \($0)" } ?? ""), reply with JSON only: {"town": string or null, \
@@ -824,15 +936,15 @@ enum WebNames {
         return LookupNames.parse(a, sourceText: nil)
     }
 
-    private static func ask(_ prompt: String) async -> String? {
+    private static func ask(_ prompt: String, maxTokens: Int = 200, until: Date? = nil) async -> String? {
         guard let key = KeyStore.load(), let u = URL(string: "https://openrouter.ai/api/v1/chat/completions") else { return nil }
-        var req = URLRequest(url: u, timeoutInterval: 12)
+        var req = URLRequest(url: u, timeoutInterval: until.map { max(3, min(15, $0.timeIntervalSinceNow)) } ?? 12)
         req.httpMethod = "POST"
         req.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue("Switchback", forHTTPHeaderField: "X-Title")
         req.httpBody = try? JSONSerialization.data(withJSONObject: ["model": model, "messages": [["role": "user", "content": prompt]],
-                                                                   "temperature": 0, "max_tokens": 200, "reasoning": ["enabled": false]])
+                                                                   "temperature": 0, "max_tokens": maxTokens, "reasoning": ["enabled": false]])
         guard let (d, r) = try? await URLSession.shared.data(for: req), (r as? HTTPURLResponse)?.statusCode == 200,
               let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { return nil }
         return ((o["choices"] as? [[String: Any]])?.first?["message"] as? [String: Any])?["content"] as? String

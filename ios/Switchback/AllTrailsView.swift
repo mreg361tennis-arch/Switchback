@@ -176,6 +176,8 @@ final class AllTrailsBrowser: NSObject, ObservableObject, WKNavigationDelegate, 
     var lastPlace: LonLat?
     /// what the web's text named for this hike (trailhead, trails in walking order): only names, read once, never kept
     var webNames: LookupNames?
+    /// which search gave the checked web start, for the look-up line ("Tavily", "Exa")
+    var webStartBy: String?
     @Published private(set) var desktop = UserDefaults.standard.bool(forKey: "allTrailsDesktop")
     var onFile: ((Data) -> Void)?
 
