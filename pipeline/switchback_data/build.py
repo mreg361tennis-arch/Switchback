@@ -277,6 +277,10 @@ def main(argv=None):
         if kept:
             gov_credit = sorted({ {"usfs": "USDA Forest Service Recreation Opportunities", "ridb": "Recreation.gov RIDB"}[s] for _, _, s, _ in kept})
             extra_credits["trailheads"] = "Trailhead names: " + ", ".join(gov_credit) + " (checked against our own trails; start points are ours)"
+    # trails that start in a neighbouring square but come within the read margin: they join this square's walking
+    # network as named links (never listed here), so a hike, a loop or directions can cross the square's edge
+    edge_trails = [t for t in trails if not owned(t["start"]) and t.get("source") not in ("combo", "via")
+                   and len(t.get("coords") or []) > 1] if os.environ.get("EDGE_LINKS", "yes") != "no" else []
     trails = [t for t in trails if owned(t["start"])]
     trails.sort(key=lambda t: t["name"])
     trails, aliases, merged = dedupe.dedupe(trails)
@@ -287,11 +291,15 @@ def main(argv=None):
         log(f"STOP: {len(trails)} trails, down from {prev} published. A source probably answered short; "
             "keeping the published data. Set ALLOW_SHRINK=1 to publish anyway.")
         sys.exit(3)
-    links = [simplify_m(c, 2.0) for c in network.useful_connectors(trails, od.connectors)]
+    links = [simplify_m(c, 2.0) for c in network.useful_connectors(trails + edge_trails, od.connectors)]
     log(f"unnamed link paths: {len(links)} of {len(od.connectors)} touch the trails")
     # every drawn piece of a trail joins the walking network as a link with the trail's name, and short road cuts
     # join trailheads no path reaches (shown on a card as road, never listed as trails)
     pieces = network.trail_pieces(trails)
+    edge_lines = [(t["name"], t["coords"]) for t in edge_trails] + network.trail_pieces(edge_trails)
+    log(f"neighbouring squares' trails joined at the edge: {len(edge_trails)} "
+        f"({sum(line_length_m(c) for _, c in edge_lines) / 1609.344:.0f} mi)")
+    pieces = pieces + edge_lines
     th_pts = [c for c, _ in od.trailheads] + list(od.parking) + [c for c, _ in od.public_parking]
     roads = [simplify_m(c, 2.0) for c in network.road_links([t["coords"] for t in trails] + [c for _, c in pieces] + links,
                                                               th_pts, getattr(od, "long_roads", []),
