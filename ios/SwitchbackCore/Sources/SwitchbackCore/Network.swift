@@ -623,6 +623,27 @@ public final class RouteBuilder: @unchecked Sendable {
         return (d, filled)
     }
 
+    /// Climb and descent of a walk, 0.7.5: where one stretch meets the next, two trails drawn on the same path (South
+    /// Kaibab and the Hayduke Trail) can read 30 to 50 m apart from their own smoothed profiles; that step isn't walked,
+    /// so each stretch's change counts and the step at the join doesn't. Climbs and descents still add up across joins.
+    public func climb(_ pieces: [RoutePiece]) -> (gain: Double, loss: Double) {
+        var seq: [Double] = [], shift = 0.0, last: Double?
+        for p in pieces {
+            guard let prof = profiles[p.line] else { continue }
+            let n = max(1, Int((p.length / 10).rounded(.up)))
+            for i in 0...n {
+                let a = p.from + (p.to - p.from) * Double(i) / Double(n)
+                let v = Self.interp(prof.d, prof.e, a * prof.scale)
+                if i == 0 {
+                    if let l = last { shift += l - (v + shift) }
+                    if !seq.isEmpty { last = v + shift; continue }
+                }
+                seq.append(v + shift); last = v + shift
+            }
+        }
+        return TrailStats.gainLoss(seq)
+    }
+
     static func interp(_ xs: [Double], _ ys: [Double], _ x: Double) -> Double {
         guard let f = xs.first, let l = xs.last else { return 0 }
         if x <= f { return ys[0] }
@@ -725,7 +746,7 @@ public final class RouteBuilder: @unchecked Sendable {
             let e = network.edges[p.edge], span = abs(e.a1 - e.a0)
             return sum + p.length * (span > 0 ? max(1, e.length / span) : 1)
         }
-        let (up, down) = TrailStats.gainLoss(e)
+        let (up, down) = climb(pieces)
         let walk = outAndBack ? 2 * length : length
         let gain = outAndBack ? up + down : up, loss = outAndBack ? up + down : down
         let step = max(1, d.count / 300)
