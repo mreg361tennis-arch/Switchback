@@ -605,6 +605,7 @@ public enum HikeBuilder {
                 + ". Not AllTrails' own line. " + ProbableRoute.compare(page, t)
                 + (unchecked.isEmpty ? "" : " The page's \(unchecked.map { "“\($0)”" }.joined(separator: " and ")) isn't checked.")
                 + (partial.isEmpty ? "" : " Part of a trail's name only: \(partial.sorted().joined(separator: ", ")).")
+                + (inferredNames.contains(c.start) ? " Start is our best guess: a car park or road end by the trail that no trailhead of ours marks." : "")
             outWalk.append(c.walk); outStart.append(c.start); outAllUsed.append(allUsed || c.turn != nil || c.oneWay)
             out.append((Built(trail: t, fits: fits, score: score, coverage: cov, namedShare: share), ks))
         }

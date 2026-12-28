@@ -161,6 +161,43 @@ extension HikeLocator {
 /// 0.7.5 web step for the start (Sharon's design, Dec 27 2026): a point the reading model copies out of a search
 /// result counts only when code finds the same numbers in that result's text, it isn't AllTrails', it lies in the hike's
 /// area, by a trail the title names on our map, and by a car park or road end of ours; the start is then OUR point.
+/// One web search result: its page address and the text the search returned (read once, never kept).
+public struct WebResult: Equatable, Sendable {
+    public var url: String
+    public var text: String
+    public init(url: String, text: String) { self.url = url; self.text = text }
+}
+
+/// How the web's checked start compares with ours (0.7.5): more than about 300 m apart, she picks.
+public enum StartAgreement: Equatable, Sendable { case agree, differ(Double), none }
+
+/// What the web step came to, for the card's look-up line and for tests.
+public enum WebOutcome: Equatable, Sendable {
+    case found(start: LonLat, by: String)
+    case noKey, noAnswer, failedChecks, capReached
+}
+
+/// The web step's order, with the searches and the reading passed in (so it can be tested with made-up answers):
+/// each source in turn (Tavily basic, Tavily deeper, Exa), stopping at the first point that passes every check, or
+/// when the time cap is reached. A source already searched for placing the hike is reused, never searched again.
+public enum WebStartFlow {
+    public typealias Fetch = () async -> (results: [WebResult], answer: String?)?
+    public static func run(tries: [(name: String, fetch: Fetch)], hasKey: Bool, until: Date, now: () -> Date = Date.init,
+                           check: (LonLat) -> LonLat?) async -> WebOutcome {
+        guard hasKey else { return .noKey }
+        var failed = false
+        for t in tries {
+            guard now() < until else { return .capReached }
+            guard let f = await t.fetch(), !f.results.isEmpty else { continue }
+            guard now() < until else { return .capReached }
+            guard let a = f.answer, let found = WebStartCheck.parse(a, results: f.results) else { continue }
+            if let s = check(LonLat(found.lon, found.lat)) { return .found(start: s, by: t.name) }
+            failed = true
+        }
+        return failed ? .failedChecks : .noAnswer
+    }
+}
+
 public enum WebStartCheck {
     public static let capSeconds: Double = 30   // the whole web part; one constant, to change after real timings
 
@@ -171,7 +208,7 @@ public enum WebStartCheck {
     }
 
     /// The model's JSON ({"status","latitude","longitude","source_url",...}) checked against the results it read.
-    public static func parse(_ answer: String, results: [(url: String, text: String)]) -> Found? {
+    public static func parse(_ answer: String, results: [WebResult]) -> Found? {
         guard let a = answer.firstIndex(of: "{"), let b = answer.lastIndex(of: "}"), a < b,
               let o = try? JSONSerialization.jsonObject(with: Data(answer[a...b].utf8)) as? [String: Any],
               (o["status"] as? String)?.uppercased() == "FOUND",
@@ -208,6 +245,13 @@ public enum WebStartCheck {
             }
         }
         return false
+    }
+
+    /// The web's checked start against the route's own start: within about 300 m they agree.
+    public static func compare(ours: LonLat, web: LonLat?) -> StartAgreement {
+        guard let w = web else { return .none }
+        let d = Geo.distance(ours, w)
+        return d <= 300 ? .agree : .differ(d)
     }
 
     /// Our own start for a checked web point: by a trail the title names (150 m) and a car park or road end of ours
