@@ -301,3 +301,13 @@ extension HikeBuilderTests {
         XCTAssertEqual(Set(fits.compactMap { $0.trail.parking?.name }), ["Ridge Trailhead", "North Lot"], "\(fits.map { $0.trail.matchNote ?? "" })")
     }
 }
+
+final class TitleTrailheadTests: XCTestCase {
+    func testTheTrailheadATitleStartsFrom() {
+        XCTAssertEqual(HikeBuilder.titleTrailhead("Paradise Trail via Gateway Trailhead"), "Gateway")
+        XCTAssertEqual(HikeBuilder.titleTrailhead("Bear Canyon Trail from Sabino Canyon Trailhead"), "Sabino Canyon")
+        XCTAssertEqual(HikeBuilder.titleTrailhead("Lost Dog Trailhead to Ringtail"), "Lost Dog")
+        XCTAssertNil(HikeBuilder.titleTrailhead("Rim Trail: Mather Point to Bright Angel Trailhead"))
+        XCTAssertNil(HikeBuilder.titleTrailhead("Cathedral Rock via Baldwin"))
+    }
+}

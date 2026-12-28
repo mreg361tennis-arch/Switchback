@@ -49,6 +49,17 @@ public enum HikeBuilder {
     /// How far an inferred start (car park, road end) may be from a trail the name gives (the build snaps car parks
     /// within 150 m of a trail; 50 and 100 m were measured against it, Dec 27 2026).
     public static var inferredStartM = 150.0
+    /// The trailhead a title starts from: "Paradise Trail via Gateway Trailhead" -> "Gateway"; "Lost Dog Trailhead to
+    /// Ringtail" -> "Lost Dog". Not a trailhead the hike ends at ("Mather Point to Bright Angel Trailhead").
+    public static func titleTrailhead(_ name: String) -> String? {
+        for pat in [#"(?i)\b(?:via|from)\s+(?:the\s+)?(.+?)\s+trail ?head\b"#, #"(?i)^(.+?)\s+trail ?head\s+to\b"#] {
+            if let re = try? NSRegularExpression(pattern: pat),
+               let m = re.firstMatch(in: name, range: NSRange(name.startIndex..., in: name)), let r = Range(m.range(at: 1), in: name) {
+                return String(name[r]).trimmingCharacters(in: .whitespaces)
+            }
+        }
+        return nil
+    }
     static let numberWords = ["1": "one", "2": "two", "3": "three", "4": "four", "5": "five", "6": "six", "7": "seven",
                               "8": "eight", "9": "nine", "10": "ten"]
 
@@ -622,6 +633,21 @@ public enum HikeBuilder {
         if !inferredNames.isEmpty {
             let real = out.indices.contains { out[$0].0.fits && !inferredNames.contains(outStart[$0]) && !outStart[$0].hasSuffix(" start") }
             for i in out.indices where inferredNames.contains(outStart[i]) && out[i].0.fits && (real || !outAllUsed[i]) { out[i].0.fits = false }
+        }
+        // 0.7.5: a title that names its trailhead ("via Gateway Trailhead", "from X Trailhead", "X Trailhead to ...") fits
+        // only from a start of that name (each ";" part of a place's names counts) or the web's checked point for it;
+        // otherwise the card says its start is our best guess
+        if let th = titleTrailhead(page.name) {
+            let tw = Set(TrailMatcher.tokens(th))
+            for i in out.indices where out[i].0.fits {
+                let named = outStart[i].split(separator: ";").contains { !tw.isEmpty && tw.isSubset(of: Set(TrailMatcher.tokens(String($0)))) }
+                let webAt = web?.start.map { Geo.distance($0, out[i].0.trail.start) <= 300 } ?? false
+                if !named && !webAt {
+                    out[i].0.fits = false
+                    out[i].0.trail.matchNote = (out[i].0.trail.matchNote ?? "")
+                        + " The start doesn't match the title's \(th) Trailhead. Start is our best guess."
+                }
+            }
         }
         var res: [Built] = out.map { $0.0 }
         // fits first, so the four kept always hold the fits there are
