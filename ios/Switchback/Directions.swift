@@ -30,6 +30,7 @@ struct DirectionsView: View {
     /// Suggested hikes to this landmark from different sides ("Cathedral Rock via Baldwin"), from the data.
     @State private var suggested: [Trail] = []
     @State private var pickedSuggestion: Trail?
+    @State private var loadedFor: [String] = []
     /// A suggested hike's own page, opened over Directions; closing it leaves the same hike picked.
     @State private var cardFor: Trail?
 
@@ -305,11 +306,35 @@ struct DirectionsView: View {
     }
 
     private func compute() {
+        let single = store.routeBuilder(at: to?.coord ?? from?.coord)
+        compute(with: single)
+        guard options.isEmpty, suggested.isEmpty, to != nil else { return }
+        // 0.7.5: a trip into a neighbouring map square: the squares around both ends, joined at shared junctions
+        let trip = store.tripBuilder(from: from?.coord ?? loc.location, to: to?.coord)
+        if let jb = trip.builder, jb !== single {
+            let firstProblem = problem, firstSuggestion = suggestion
+            compute(with: jb)
+            if options.isEmpty && trip.missing.isEmpty { problem = firstProblem; suggestion = firstSuggestion }
+        }
+        // squares the trip may cross that aren't on the phone: load them once and try again, never a half route
+        if options.isEmpty, !trip.missing.isEmpty {
+            let ids = trip.missing.map(\.id)
+            if loadedFor != ids {
+                loadedFor = ids
+                problem = "Loading the map square\(ids.count == 1 ? "" : "s") this trip crosses…"
+                Task { @MainActor in await store.openAreas(ids); compute() }
+            } else {
+                problem = "This trip crosses into a map square that isn't on your phone yet. Connect to the internet and try again."
+            }
+        }
+    }
+
+    private func compute(with builder: RouteBuilder?) {
         options = []; problem = nil; suggestion = nil; selected = 0; trailheadChoices = []; walkStart = nil
         pickedSuggestion = nil
         // until a start is chosen, a landmark lists its suggested hikes instead of guessing a trailhead
         suggested = from == nil ? Array(store.vias(to: to?.name ?? "").prefix(3)) : []
-        guard let b = store.routeBuilder(at: to?.coord ?? from?.coord) else { problem = "Directions need the latest trail data. Connect to the internet once and open the app again."; return }
+        guard let b = builder else { problem = "Directions need the latest trail data. Connect to the internet once and open the app again."; return }
         guard let to else { return }
         guard let toPt = b.snap(to.coord, within: 400) else {
             // a hill of the same name that a trail does reach, nearest first

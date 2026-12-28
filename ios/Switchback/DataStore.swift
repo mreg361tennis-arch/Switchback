@@ -148,6 +148,41 @@ final class DataStore: ObservableObject {
         matchCache = [src.key: b]
         return b
     }
+    /// 0.7.5: for a trip between two points, the loaded squares around both (0.15 degrees past them) joined into one
+    /// builder when there are several, and the squares there that aren't on the phone yet. Each stretch is kept from
+    /// the square it lies in and squares meet only at a junction both hold at the same point (JoinedNetwork).
+    private var tripCache: (key: String, builder: RouteBuilder)?
+    func tripBuilder(from a: LonLat?, to b: LonLat?) -> (builder: RouteBuilder?, missing: [RegionIndexEntry]) {
+        let pts = [a, b].compactMap { $0 }
+        guard !pts.isEmpty else { return (nil, []) }
+        let box = [pts.map(\.lon).min()! - 0.15, pts.map(\.lat).min()! - 0.15, pts.map(\.lon).max()! + 0.15, pts.map(\.lat).max()! + 0.15]
+        let squareIds = Set(areas.map(\.id))
+        let parts = builders.map(\.0).filter { r in squareIds.contains(r.id) && r.bbox.count == 4
+            && r.bbox[0] < box[2] && r.bbox[2] > box[0] && r.bbox[1] < box[3] && r.bbox[3] > box[1] }
+            .sorted { $0.id < $1.id }
+        let loaded = Set(builders.map(\.0.id))
+        let missing = areas.filter { $0.overlaps(box) && !loaded.contains($0.id) }
+        guard parts.count >= 2 else { return (nil, missing) }
+        let srcs = parts.compactMap { r in matchSources[r.id].map { (r, $0) } }
+        guard srcs.count == parts.count else { return (nil, missing) }
+        let key = srcs.map(\.1.key).joined(separator: "+")
+        if let c = tripCache, c.key == key { return (c.builder, missing) }
+        let net = JoinedNetwork.join(srcs.map { JoinedNetwork.Part(network: $0.1.net, bbox: $0.0.bbox) })
+        let rb = RouteBuilder(network: net, trails: srcs.flatMap(\.1.trails), routes: srcs.flatMap(\.1.routes))
+        tripCache = (key, rb)
+        return (rb, missing)
+    }
+    /// Opens squares a trip needs (Directions), at most four, and reloads.
+    func openAreas(_ ids: [String]) async {
+        for id in ids.prefix(4) {
+            guard let e = areas.first(where: { $0.id == id }) else { continue }
+            openedAreaIds.removeAll { $0 == id }
+            openedAreaIds.insert(id, at: 0)
+            if !fm.fileExists(atPath: areaFile(id).path) { _ = await fetchArea(e) }
+        }
+        if openedAreaIds.count > 6 { openedAreaIds.removeLast(openedAreaIds.count - 6) }
+        await reloadBundles()
+    }
     /// The route builder for the region or square holding this point (the first region's when none does).
     func routeBuilder(at p: LonLat?) -> RouteBuilder? {
         guard let p else { return routeBuilder }
