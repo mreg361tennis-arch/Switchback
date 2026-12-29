@@ -457,7 +457,9 @@ public enum HikeBuilder {
                 let nm = !s.name.isEmpty ? s.name : s.kind == "parking" ? "the car park by \(by.t.name)" : "the road end of \(by.t.name)"
                 extra.append((s.node, nm, d))
             }
-            extra.sort { $0.d != $1.d ? $0.d < $1.d : $0.node < $1.node }
+            // the 12 kept are the ones nearest the hike's place: a long named trail has road ends along all of it
+            let toHere = Dictionary(uniqueKeysWithValues: extra.map { ($0.node, Geo.distance(net.nodes[$0.node], here)) })
+            extra.sort { toHere[$0.node]! != toHere[$1.node]! ? toHere[$0.node]! < toHere[$1.node]! : $0.node < $1.node }
             starts += extra.prefix(12)
             inferredNames.formUnion(extra.prefix(12).map(\.name))
         }
