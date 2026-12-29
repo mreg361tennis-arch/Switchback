@@ -269,9 +269,8 @@ def main(argv=None):
     # their parts that no chosen line covers join the walking network as named links, never listed
     # only lines another source's line replaced: shorter OSM copies of a chosen OSM line stay out, as before
     kept_ids = {id(c) for c in chosen}
-    replaced_keys = {c.key for c in chosen if c.source != "osm" and not c.meta.get("fold_only")}
     dropped_osm = [{"name": c.name, "coords": list(e.coords), "start": tuple(e.coords[0])}
-                   for c in cands if c.source == "osm" and id(c) not in kept_ids and c.key in replaced_keys
+                   for c in cands if c.source == "osm" and id(c) not in kept_ids and c.meta.get("replaced_by")
                    for e in c.piece.edges if len(e.coords) > 1] if os.environ.get("DROPPED_LINKS", "yes") != "no" else []
     chosen, closed_loops = trails_mod.close_named_loops(chosen, cands)
     for nm, by, gap in closed_loops:

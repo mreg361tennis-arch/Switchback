@@ -191,6 +191,8 @@ def choose(cands: Sequence[Candidate], near_m: float = 150.0) -> List[Candidate]
                 pick = best_off
                 pick.meta = dict(pick.meta)
                 pick.meta["dropped_m"] = round(sum(m.length for m in off if m is not best_off), 1)
+                for m in osm:          # OSM's own lines of this trail, kept aside for their junctions (build.py)
+                    m.meta = {**m.meta, "replaced_by": best_off.source}
                 if best_osm:
                     pick.name = best_osm.name  # OSM names are usually the signed names
             chosen.append(pick)
