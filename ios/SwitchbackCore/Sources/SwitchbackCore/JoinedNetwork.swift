@@ -68,7 +68,7 @@ public enum JoinedNetwork {
             var tg = PointGrid(), hg = PointGrid()
             for e in net.edges where e.n0 < net.nodes.count && e.n1 < net.nodes.count {
                 guard let line = pl[e.line] else { continue }
-                let isTrail = connectorIndex(e.line) == nil
+                let isTrail = connectorIndex(e.line).map { $0 >= net.connectors.count || part.trailLines[e.line] != nil } ?? true
                 let a = net.nodes[e.n0], b = net.nodes[e.n1]
                 let mid = LonLat((a.lon + b.lon) / 2, (a.lat + b.lat) / 2)
                 guard isTrail || inside(mid, part.bbox) else { continue }
@@ -119,7 +119,7 @@ public enum JoinedNetwork {
             }
             for e in net.edges where e.n0 < net.nodes.count && e.n1 < net.nodes.count {
                 var ne = e
-                if let i = connectorIndex(e.line) {
+                if let i = connectorIndex(e.line), i < net.connectors.count, part.trailLines[e.line] == nil {
                     let a = net.nodes[e.n0], b = net.nodes[e.n1]
                     let mid = LonLat((a.lon + b.lon) / 2, (a.lat + b.lat) / 2)
                     let pts = polys[pi][e.line].map { samples($0, e.a0, e.a1, step: 10) } ?? [mid]

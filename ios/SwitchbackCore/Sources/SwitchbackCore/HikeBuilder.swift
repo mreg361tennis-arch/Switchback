@@ -338,7 +338,13 @@ public enum HikeBuilder {
                     lids.append(lid); names.insert(TrailMatcher.tokens(t.name).joined(separator: " "))
                 }
             }
-            if names.count == 1 { for lid in lids { named[lid, default: []].insert(w) }; partial.insert(w) }
+            if names.count == 1 { for lid in lids { named[lid, default: []].insert(w) }; partial.insert(w); continue }
+            // Dec 29: a word whose trails read "<word> Trail ..." names that family ("Zombie" for Zombie Trail East and
+            // Zombie Trail West, "Al Foster and Zombie Short Loop"): the walk has to use one of them
+            let fam = lids.filter { b.trailInfo[$0]!.name.lowercased().split(separator: " ").prefix(2).map(String.init) == [w, "trail"] }
+            if Set(fam.map { b.trailInfo[$0]!.name.lowercased() }).count >= 2 {
+                for lid in fam { named[lid, default: []].insert(w) }; partial.insert(w)
+            }
         }
         // drawn pieces of a named trail that its walking line leaves out (branches, parts past a gap) count as that trail
         if let cn = net.connectorNames {
