@@ -332,6 +332,26 @@ extension HikeBuilderTests {
         XCTAssertLessThan(Geo.distance(f?.trail.start ?? P(0, 0), P(-60, 0)), 10)
     }
 
+    func testTheInferredStartsKeptAreTheOnesNearestTheHike() {
+        // Mule Deer Trail (Maricopa Trail), Dec 29: a long named trail has road ends all along it, and only 12 are
+        // tried; they are the 12 nearest the hike's place, not the 12 nearest the line
+        let xs = stride(from: -400.0, through: 6000, by: 400).map { $0 }          // 17 points along one trail
+        let long = trail("long", "Long Trail", xs.map { P($0, 0) }) { _ in 500 }
+        // node ids: the point at x = 0 (where the hike is) gets the highest id, so a tie on the line puts it last
+        var ids = Array(0..<xs.count); let at0 = xs.firstIndex(of: 0)!
+        ids.remove(at: at0); ids.append(at0)                                      // ids[k] = position index of node k
+        let nodeOf = Dictionary(uniqueKeysWithValues: ids.enumerated().map { ($1, $0) })
+        let edges = (0..<(xs.count - 1)).map { i in
+            NetEdge(line: "long", a0: Double(i) * 400, a1: Double(i + 1) * 400, n0: nodeOf[i]!, n1: nodeOf[i + 1]!, length: 400) }
+        var net = TrailNetwork(nodes: ids.map { P(xs[$0], 0) }, connectors: [], edges: edges)
+        net.starts = (0..<xs.count).filter { $0 != at0 && $0 != 0 }.map { NetStart(node: nodeOf[$0]!, kind: "road", name: "") }
+            + [NetStart(node: nodeOf[at0]!, kind: "parking", name: "")]
+        let b = RouteBuilder(network: net, trails: [long], routes: [], places: [])
+        let r = HikeBuilder.build(page("Long Trail", 2400, "Out & back"), at: P(0, 0), places: [], builder: b, id: "m")
+        let starts = r.map { $0.trail.start }
+        XCTAssertTrue(starts.contains { Geo.distance($0, P(0, 0)) < 10 }, "\(r.map { ($0.trail.lengthM, $0.fits, Geo.distance($0.trail.start, P(0, 0))) })")
+    }
+
     func testNumbersInAPlaceNameMustAgree() {
         let pw = HikeBuilder.pageWords("1.5 Mile Resthouse via Bright Angel Trail")
         XCTAssertNil(HikeBuilder.accounts("3 Mile Resthouse", in: pw))
