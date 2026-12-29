@@ -352,6 +352,22 @@ extension HikeBuilderTests {
         XCTAssertTrue(starts.contains { Geo.distance($0, P(0, 0)) < 10 }, "\(r.map { ($0.trail.lengthM, $0.fits, Geo.distance($0.trail.start, P(0, 0))) })")
     }
 
+    func testAWordThatBeginsAFamilyOfTrailsNamesThem() {
+        // "Al Foster and Zombie Short Loop" (Dec 29): "Zombie" is on Zombie Trail East and Zombie Trail West, so it
+        // names that family and the loop on Al Foster Trail and Zombie Trail West counts both names
+        let foster = trail("foster", "Al Foster Trail", [P(0, 0), P(1000, 0), P(1000, 500)]) { _ in 150 }
+        let west = trail("west", "Zombie Trail West", [P(1000, 500), P(0, 500), P(0, 0)]) { _ in 150 }
+        let east = trail("east", "Zombie Trail East", [P(3000, 0), P(4000, 0)]) { _ in 150 }
+        let net = TrailNetwork(nodes: [P(0, 0), P(1000, 500), P(3000, 0), P(4000, 0)], connectors: [], edges: [
+            NetEdge(line: "foster", a0: 0, a1: 1500, n0: 0, n1: 1, length: 1500),
+            NetEdge(line: "west", a0: 0, a1: 1500, n0: 1, n1: 0, length: 1500),
+            NetEdge(line: "east", a0: 0, a1: 1000, n0: 2, n1: 3, length: 1000)])
+        let b = RouteBuilder(network: net, trails: [foster, west, east], routes: [], places: [])
+        let th = [Place(name: "Sherman Beach", kind: "trailhead", coord: P(0, 0))]
+        let r = HikeBuilder.build(page("Al Foster and Zombie Short Loop", 3000, "Loop"), at: P(0, 0), places: th, builder: b, id: "z")
+        XCTAssertTrue(r.contains { $0.coverage >= 0.99 }, "\(r.map { ($0.trail.lengthM, $0.coverage, $0.namedShare, $0.fits) })")
+    }
+
     func testNumbersInAPlaceNameMustAgree() {
         let pw = HikeBuilder.pageWords("1.5 Mile Resthouse via Bright Angel Trail")
         XCTAssertNil(HikeBuilder.accounts("3 Mile Resthouse", in: pw))
