@@ -35,10 +35,12 @@ def write(es, path):
     es = sorted(es, key=lambda e: (norm(e["name"]), e["region"]))
     towns, parks, regions = {}, {}, {}
     def idx(d, v): return d.setdefault(v or "", len(d))
-    rows = {"name": [], "lon": [], "lat": [], "w": [], "h": [], "len": [], "park": [], "town": [], "region": [], "kind": [], "alt": []}
+    rows = {"name": [], "lon": [], "lat": [], "bw": [], "bs": [], "be": [], "bn": [], "len": [], "park": [], "town": [], "region": [], "kind": [], "alt": []}
     for i, e in enumerate(es):
         rows["name"].append(e["name"]); rows["lon"].append(round(e["at"][0] * 1e5)); rows["lat"].append(round(e["at"][1] * 1e5))
-        b = e["box"]; rows["w"].append(round((b[2] - b[0]) * 1e4)); rows["h"].append(round((b[3] - b[1]) * 1e4))
+        b = e["box"]; x, y = e["at"]   # the box as distances from the point, west, south, east, north (1e-4 degree)
+        rows["bw"].append(round((x - b[0]) * 1e4 + 0.5)); rows["bs"].append(round((y - b[1]) * 1e4 + 0.5))
+        rows["be"].append(round((b[2] - x) * 1e4 + 0.5)); rows["bn"].append(round((b[3] - y) * 1e4 + 0.5))
         rows["len"].append(round(e["len"])); rows["park"].append(idx(parks, e.get("park"))); rows["town"].append(idx(towns, e.get("town")))
         rows["region"].append(idx(regions, e["region"])); rows["kind"].append(1 if e.get("kind") == "route" else 0)
         for a in e.get("alt") or []: rows["alt"].append([i, a])

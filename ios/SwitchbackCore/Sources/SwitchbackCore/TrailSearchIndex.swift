@@ -1,0 +1,94 @@
+import Foundation
+
+/// Trail names across whole states and countries, for search beyond the squares we built (0.7.5, Dec 30).
+/// One entry per trail (its pieces of one name joined where they lie within 1 km); the same name in two places
+/// is two entries, told apart by park, town and state. Built on GitHub from OpenStreetMap extracts (ci/search).
+public struct TrailSearchIndex: Sendable {
+    public struct Hit: Hashable, Identifiable, Sendable {
+        public var name: String
+        public var coord: LonLat
+        public var box: [Double]          // minLon, minLat, maxLon, maxLat
+        public var lengthM: Double        // all its pieces together, as mapped (not a walk)
+        public var park: String
+        public var town: String
+        public var region: String         // a state, "Utah / Arizona" across a line, or a country
+        public var isRoute: Bool          // a named hiking route (Appalachian Trail, Pennine Way)
+        public var id: String { "\(name)|\(Int(coord.lon * 1e4))|\(Int(coord.lat * 1e4))" }
+        /// "Zion National Park · Springdale, Utah"
+        public var placeLine: String {
+            let near = town.isEmpty ? region : "\(town), \(region)"
+            return [park, near].filter { !$0.isEmpty }.joined(separator: " · ")
+        }
+        public func contains(_ p: LonLat, padDeg: Double = 0.01) -> Bool {
+            box.count == 4 && p.lon >= box[0] - padDeg && p.lon <= box[2] + padDeg && p.lat >= box[1] - padDeg && p.lat <= box[3] + padDeg
+        }
+    }
+
+    public private(set) var names: [String] = []
+    private var folded: [String] = []
+    private var lon: [Int32] = [], lat: [Int32] = [], bw: [Int32] = [], bs: [Int32] = [], be: [Int32] = [], bn: [Int32] = [], len: [Int32] = []
+    private var park: [Int32] = [], town: [Int32] = [], region: [Int32] = [], kind: [UInt8] = []
+    private var parks: [String] = [], towns: [String] = [], regions: [String] = []
+    private var alts: [(Int, String)] = []
+    public var count: Int { names.count }
+
+    public init() {}
+
+    /// From the file's JSON (already inflated). Several files (the US, other countries) add together.
+    public mutating func add(json data: Data) throws {
+        guard let o = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let n = o["name"] as? [String] else { throw CocoaError(.fileReadCorruptFile) }
+        func ints(_ k: String) -> [Int32] { (o[k] as? [NSNumber] ?? []).map { Int32(truncating: $0) } }
+        let base = names.count, pBase = Int32(parks.count), tBase = Int32(towns.count), rBase = Int32(regions.count)
+        let lo = ints("lon"), la = ints("lat"), b0 = ints("bw"), b1 = ints("bs"), b2 = ints("be"), b3 = ints("bn"), ll = ints("len")
+        let pk = ints("park"), tw = ints("town"), rg = ints("region"), kd = ints("kind")
+        guard [lo.count, la.count, b0.count, b1.count, b2.count, b3.count, ll.count, pk.count, tw.count, rg.count, kd.count].allSatisfy({ $0 == n.count })
+        else { throw CocoaError(.fileReadCorruptFile) }
+        names += n; folded += n.map { Search.fold($0) }
+        lon += lo; lat += la; bw += b0; bs += b1; be += b2; bn += b3; len += ll
+        park += pk.map { $0 + pBase }; town += tw.map { $0 + tBase }; region += rg.map { $0 + rBase }; kind += kd.map { UInt8($0) }
+        parks += o["parks"] as? [String] ?? []; towns += o["towns"] as? [String] ?? []; regions += o["regions"] as? [String] ?? []
+        for a in o["alt"] as? [[Any]] ?? [] {
+            if a.count == 2, let i = (a[0] as? NSNumber)?.intValue, let s = a[1] as? String { alts.append((base + i, s)) }
+        }
+    }
+
+    public func hit(_ i: Int) -> Hit {
+        let c = LonLat(Double(lon[i]) / 1e5, Double(lat[i]) / 1e5)
+        // the box is kept as distances from the point, rounded up
+        let box = [c.lon - Double(bw[i]) / 1e4, c.lat - Double(bs[i]) / 1e4, c.lon + Double(be[i]) / 1e4, c.lat + Double(bn[i]) / 1e4]
+        func s(_ a: [String], _ k: Int32) -> String { Int(k) < a.count ? a[Int(k)] : "" }
+        return Hit(name: names[i], coord: c, box: box, lengthM: Double(len[i]), park: s(parks, park[i]), town: s(towns, town[i]),
+                   region: s(regions, region[i]), isRoute: kind[i] == 1)
+    }
+
+    /// Best first, by the same score as search on our own trails: the exact name first wherever it is, then trails
+    /// within 50 km of `near`, then the better match, then the nearer. A name needs every word of the query
+    /// (joining words like "trail" and "to" aside).
+    public func search(_ query: String, near: LonLat, limit: Int = 40) -> [Hit] {
+        let all = Search.fold(query).split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
+        let q = all.allSatisfy { Search.joining.contains($0) } ? all : all.filter { !Search.joining.contains($0) }
+        guard let first = q.max(by: { $0.count < $1.count }), first.count >= 3 || q.joined().count >= 4 else { return [] }
+        var found: [(Int, Int)] = []
+        for i in folded.indices where folded[i].contains(first) {
+            let s = Search.score(query, name: names[i], place: "")
+            if s > 0 { found.append((i, s)) }
+        }
+        var seen = Set(found.map(\.0))
+        for (i, a) in alts where !seen.contains(i) {
+            let s = Search.score(query, name: a, place: "")
+            if s > 0 { found.append((i, s - 1)); seen.insert(i) }
+        }
+        let ranked = found.map { (i, s) -> (Int, Int, Double) in
+            (i, s, Geo.distance(near, LonLat(Double(lon[i]) / 1e5, Double(lat[i]) / 1e5)))
+        }.sorted { a, b in
+            let ea = a.1 >= 100, eb = b.1 >= 100
+            if ea != eb { return ea }
+            let na = a.2 < 50_000, nb = b.2 < 50_000
+            if na != nb { return na }
+            if a.1 != b.1 { return a.1 > b.1 }
+            return a.2 < b.2
+        }
+        return ranked.prefix(limit).map { hit($0.0) }
+    }
+}
