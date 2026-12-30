@@ -1,6 +1,9 @@
 name: Probe trail name search (by hand)
 on:
   workflow_dispatch: {}
+  push:
+    branches: [next]
+    paths: [ci/search/probe_photon.py, ci/search/run-probe]
 permissions:
   contents: read
 jobs:
