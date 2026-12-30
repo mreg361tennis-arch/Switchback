@@ -68,6 +68,7 @@ struct ExploreView: View {
     @State private var showAllLoops = false
     @StateObject private var preloader = PhotoPreloader.shared
     @StateObject private var recommend = RecommendStore.shared
+    @StateObject private var worldSearch = TrailSearchStore.shared
     @Environment(\.scenePhase) private var scenePhase
     @State private var handle = MapHandle()
     // area downloads
@@ -150,7 +151,7 @@ struct ExploreView: View {
             }
             .toolbar(.hidden, for: .navigationBar)
             .onChange(of: app.openTrailId) { _, id in openFromElsewhere(id) }
-            .onAppear { openFromElsewhere(app.openTrailId) }
+            .onAppear { openFromElsewhere(app.openTrailId); worldSearch.start() }
             // UI test pictures: a trail opened as from an AllTrails page, with its note
             .onChange(of: store.trails.count) { _, _ in
                 guard Config.isUITest, ProcessInfo.processInfo.arguments.contains("-CardDemo"), !demoShown,
@@ -683,12 +684,21 @@ struct ExploreView: View {
             ForEach(Array(found.loops.prefix(showAllLoops ? 60 : 3).enumerated()), id: \.element.id) { i, t in resultRow(t, rank: 100 + i) }
         }
         let elsewhere = store.searchAreaNames(query, near: center)
-        if found.trails.isEmpty && found.loops.isEmpty && elsewhere.isEmpty {
+        // trails beyond our squares, from the country-wide name list (none inside a square: the square answers there)
+        let world = worldSearch.search(query, near: center, areas: store.areas)
+        if found.trails.isEmpty && found.loops.isEmpty && elsewhere.isEmpty && world.isEmpty {
             Text("No trails match \u{201C}\(query)\u{201D}.").foregroundStyle(.secondary)
         }
         if !elsewhere.isEmpty {
             Text("In other areas").font(.headline)
             ForEach(elsewhere.prefix(15)) { n in areaNameRow(n) }
+        }
+        if !world.isEmpty {
+            Text("More trails").font(.headline)
+            Text("Outside the areas Switchback has built. A tap draws a simple version from live OpenStreetMap.")
+                .font(.caption).foregroundStyle(.secondary)
+            if let p = worldSearch.problem { Text(p).font(.caption).foregroundStyle(.orange) }
+            ForEach(world) { h in worldRow(h) }
         }
         TrailSplitsSearch(query: query)
     }
@@ -708,6 +718,37 @@ struct ExploreView: View {
     private func closeCard() {
         guard selectedId != nil else { return }
         withAnimation(.snappy) { selectedId = nil; tapHits = []; tapIndex = 0 }
+    }
+
+    /// A trail from the country-wide list: name, park, town and state, how far; a tap makes its simple card.
+    private func worldRow(_ h: TrailSearchIndex.Hit) -> some View {
+        Button {
+            Task {
+                guard let id = await worldSearch.open(h, store: store) else { return }
+                path = NavigationPath()
+                query = ""
+                selectedId = id
+                withAnimation(.snappy) { detent = .peek }
+                focusToken += 1
+            }
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: h.isRoute ? "signpost.right.and.left" : "figure.hiking")
+                    .font(.title3).frame(width: 24).foregroundStyle(Color.brand)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(h.name).font(.headline)
+                    Text([h.placeLine, Units.miles(Geo.distance(center, h.coord)) + " away"].filter { !$0.isEmpty }.joined(separator: " · "))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+                if worldSearch.opening == h.id { ProgressView() }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(worldSearch.opening != nil)
+        .accessibilityIdentifier("worldResult-\(h.name)")
     }
 
     /// A trail or place in a square not loaded yet: shows where it is; tapping loads the square and opens it.

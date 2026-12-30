@@ -599,8 +599,21 @@ enum LiveOSM {
         return ProbableRoute.walk(line, eles, page: page, id: id).map { .trail($0) } ?? .none
     }
 
+    /// The trail ways (or a hiking route's ways) with exactly this name in a box, for a search result outside our squares.
+    /// nil when no server gave a real answer.
+    static func named(_ name: String, box b: [Double], route: Bool) async -> [[LonLat]]? {
+        // a regex inside an Overpass string: its backslashes doubled, its quotes escaped
+        let esc = NSRegularExpression.escapedPattern(for: name).replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "\"", with: "\\\"")
+        let n = "^" + esc + "$"
+        let bb = "(\(b[1]),\(b[0]),\(b[3]),\(b[2]))"
+        let q = "[out:json][timeout:25];(way[\"highway\"~\"^(path|footway|track|bridleway|steps)$\"][\"name\"~\"\(n)\",i]\(bb);"
+            + (route ? "relation[\"route\"~\"^(hiking|foot)$\"][\"name\"~\"\(n)\",i]\(bb);way(r)\(bb);" : "") + ");out geom;"
+        return await fetch(q, anyName: true).map { $0.map(\.line) }
+    }
+
     /// nil when no server gave a real answer (busy, down, offline): never read as "no trail there".
-    private static func fetch(_ q: String) async -> [(name: String, line: [LonLat])]? {
+    private static func fetch(_ q: String, anyName: Bool = false) async -> [(name: String, line: [LonLat])]? {
         var allowed = CharacterSet.alphanumerics; allowed.insert(charactersIn: "-._~")
         let body = ("data=" + (q.addingPercentEncoding(withAllowedCharacters: allowed) ?? "")).data(using: .utf8)
         for e in endpoints {
@@ -619,7 +632,8 @@ enum LiveOSM {
                 guard let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
                       let els = o["elements"] as? [[String: Any]], o["remark"] == nil else { continue }
                 return els.compactMap { el in
-                    guard let name = (el["tags"] as? [String: Any])?["name"] as? String, let g = el["geometry"] as? [[String: Any]] else { return nil }
+                    guard let g = el["geometry"] as? [[String: Any]] else { return nil }
+                    guard let name = (el["tags"] as? [String: Any])?["name"] as? String ?? (anyName ? "" : nil) else { return nil }
                     let line = g.compactMap { pt -> LonLat? in
                         guard let lat = (pt["lat"] as? NSNumber)?.doubleValue, let lon = (pt["lon"] as? NSNumber)?.doubleValue else { return nil }
                         return LonLat(lon, lat)

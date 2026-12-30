@@ -9,6 +9,10 @@ enum Config {
     static let areasBase = URL(string: "https://github.com/mreg361tennis-arch/Switchback/releases/download/data-areas")!
     static var areasIndexURL: URL { areasBase.appendingPathComponent("areas.json") }
     static var areaNamesURL: URL { areasBase.appendingPathComponent("names.json.deflate") }
+    /// Trail names across the US and other countries, for search beyond our squares: its own release, apart from
+    /// the squares' names file, so a phone on an older version is never touched by it.
+    static let searchBase = URL(string: "https://github.com/mreg361tennis-arch/Switchback/releases/download/data-search")!
+    static let searchFiles = ["search-us.json.deflate", "search-more.json.deflate"]
     static let userAgent = "SwitchbackHikingApp/0.4 (personal hiking app; https://github.com/mreg361tennis-arch/Switchback)"
 
     /// OpenFreeMap allows offline downloads of at most 3,000 tiles and 50 MB each (terms, Dec 19, 2026).
