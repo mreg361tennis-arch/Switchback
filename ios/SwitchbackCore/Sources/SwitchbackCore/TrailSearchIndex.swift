@@ -161,14 +161,27 @@ public struct TrailSearchIndex: Sendable {
                 for i in park.indices where hitParks.contains(park[i]) && !parks[Int(park[i])].isEmpty { found.append((i, 1)) }
             }
         }
-        let ranked = found.map { (i, s) -> (Int, Int, Double) in
-            (i, s, Geo.distance(near, LonLat(Double(lon[i]) / 1e5, Double(lat[i]) / 1e5)))
-        }.sorted { a, b in
+        // among the same name far away, the one other trails and places nearby are named after first: Zion's The Narrows
+        // has The Narrows Day Hike Section and the Zion Narrows routes beside it; a saddle called The Narrows has none
+        let near50 = 50_000.0
+        let dist = Dictionary(found.map { ($0.0, Geo.distance(near, LonLat(Double(lon[$0.0]) / 1e5, Double(lat[$0.0]) / 1e5))) },
+                              uniquingKeysWith: { a, _ in a })
+        let candPts = cand.map { (Int($0), Double(lon[Int($0)]) / 1e5, Double(lat[Int($0)]) / 1e5) }
+        var fame: [Int: Int] = [:]
+        for (i, sc) in found where sc >= 100 && dist[i]! >= near50 {
+            let x = Double(lon[i]) / 1e5, y = Double(lat[i]) / 1e5, c = cos(y * .pi / 180)
+            fame[i] = candPts.reduce(0) { n, p in
+                p.0 != i && abs(p.2 - y) < 0.045 && abs(p.1 - x) * c < 0.045 ? n + 1 : n
+            }
+        }
+        let ranked = found.map { (i, s) -> (Int, Int, Double) in (i, s, dist[i]!) }.sorted { a, b in
             let ea = a.1 >= 100, eb = b.1 >= 100
             if ea != eb { return ea }
-            let na = a.2 < 50_000, nb = b.2 < 50_000
+            let na = a.2 < near50, nb = b.2 < near50
             if na != nb { return na }
             if a.1 != b.1 { return a.1 > b.1 }
+            let fa = fame[a.0] ?? 0, fb = fame[b.0] ?? 0
+            if fa != fb { return fa > fb }
             return a.2 < b.2
         }
         // trails our own data has there are hidden here (our card answers for them), before the limit, so a common

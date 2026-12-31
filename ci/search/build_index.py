@@ -118,7 +118,12 @@ def search(query, near, limit=25):
     if not found:
         for i, e in enumerate(merged):
             if e.get("park") and score(query, "", e["park"]) > 0: found.append((i, 1))
-    found.sort(key=lambda f: (-(f[1] >= 100), -(dist(near, merged[f[0]]["at"]) < 50000), -f[1], dist(near, merged[f[0]]["at"])))
+    fame = {}
+    for i, sc in found:
+        if sc >= 100 and dist(near, merged[i]["at"]) >= 50000:
+            x, y = merged[i]["at"]; c = math.cos(math.radians(y))
+            fame[i] = sum(1 for j in cand if j != i and abs(merged[j]["at"][1] - y) < 0.045 and abs(merged[j]["at"][0] - x) * c < 0.045)
+    found.sort(key=lambda f: (-(f[1] >= 100), -(dist(near, merged[f[0]]["at"]) < 50000), -f[1], -fame.get(f[0], 0), dist(near, merged[f[0]]["at"])))
     out, places = [], 0
     for i, sc in found:
         if len(out) >= limit: break

@@ -140,4 +140,21 @@ final class TrailSearchIndexTests: XCTestCase {
         let r = ix.search("eagle rock", near: LonLat(-90, 38.5), limit: 25)
         XCTAssertEqual(r.count, 25); XCTAssertLessThanOrEqual(r.filter { $0.placeKind != nil }.count, 8)
     }
+
+    func testAmongTheSameNameFarAwayTheOneOthersAreNamedAfterFirst() throws {
+        // a saddle called The Narrows nearer St. Louis, and Zion's canyon with trails named after it: Zion's first
+        let o: [String: Any] = ["v": 1, "parks": ["", "Zion National Park"], "towns": ["Scotia", "Springdale"], "regions": ["Missouri", "Utah"],
+            "pkinds": ["Saddle", "Canyon"],
+            "name": ["The Narrows", "The Narrows", "The Narrows Day Hike Section", "Zion Narrows Top-Down Route"],
+            "lon": [-9115000, -11294700, -11294800, -11293000], "lat": [3780000, 3730500, 3729900, 3732000],
+            "bw": [5, 5, 30, 30], "bs": [5, 5, 30, 30], "be": [5, 5, 30, 30], "bn": [5, 5, 30, 30],
+            "len": [0, 0, 9000, 26000], "park": [0, 1, 1, 1], "town": [0, 1, 1, 1], "region": [0, 1, 1, 1],
+            "kind": [2, 2, 0, 1], "pkind": [0, 1, -1, -1], "alt": [[Any]]()]
+        var ix = TrailSearchIndex()
+        try ix.add(json: try JSONSerialization.data(withJSONObject: o))
+        let r = ix.search("the narrows", near: LonLat(-90.6, 38.6))
+        XCTAssertEqual(r.first?.region, "Utah"); XCTAssertEqual(r.first?.placeKind, "Canyon")
+        // within 50 km the nearer one still comes first
+        XCTAssertEqual(ix.search("the narrows", near: LonLat(-91.2, 37.8)).first?.region, "Missouri")
+    }
 }

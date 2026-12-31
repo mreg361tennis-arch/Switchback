@@ -3,7 +3,7 @@ on:
   workflow_dispatch: {}
   push:
     branches: [next]
-    paths: [pipeline/switchback_data/search_index.py, ci/search/build_index.py, ci/search/run-index]
+    paths: [pipeline/switchback_data/search_index.py, ci/search/run-index]
 permissions:
   contents: read
 jobs:
