@@ -25,11 +25,14 @@ public struct TrailSearchIndex: Sendable {
     }
 
     public private(set) var names: [String] = []
-    private var folded: [String] = []
     private var lon: [Int32] = [], lat: [Int32] = [], bw: [Int32] = [], bs: [Int32] = [], be: [Int32] = [], bn: [Int32] = [], len: [Int32] = []
     private var park: [Int32] = [], town: [Int32] = [], region: [Int32] = [], kind: [UInt8] = []
     private var parks: [String] = [], towns: [String] = [], regions: [String] = []
     private var alts: [(Int, String)] = []
+    /// every word of every name (and other name), sorted, with the trails that have it: a typed word finds the
+    /// words it begins in a few steps, so a keystroke never reads all the names
+    private var wordList: [String] = []
+    private var wordTrails: [[Int32]] = []
     public var count: Int { names.count }
 
     public init() {}
@@ -44,13 +47,34 @@ public struct TrailSearchIndex: Sendable {
         let pk = ints("park"), tw = ints("town"), rg = ints("region"), kd = ints("kind")
         guard [lo.count, la.count, b0.count, b1.count, b2.count, b3.count, ll.count, pk.count, tw.count, rg.count, kd.count].allSatisfy({ $0 == n.count })
         else { throw CocoaError(.fileReadCorruptFile) }
-        names += n; folded += n.map { Search.fold($0) }
+        names += n
         lon += lo; lat += la; bw += b0; bs += b1; be += b2; bn += b3; len += ll
         park += pk.map { $0 + pBase }; town += tw.map { $0 + tBase }; region += rg.map { $0 + rBase }; kind += kd.map { UInt8($0) }
         parks += o["parks"] as? [String] ?? []; towns += o["towns"] as? [String] ?? []; regions += o["regions"] as? [String] ?? []
         for a in o["alt"] as? [[Any]] ?? [] {
             if a.count == 2, let i = (a[0] as? NSNumber)?.intValue, let s = a[1] as? String { alts.append((base + i, s)) }
         }
+        var byWord: [String: [Int32]] = [:]
+        for (w, ids) in zip(wordList, wordTrails) { byWord[w] = ids }
+        func addWords(_ text: String, _ i: Int) {
+            for w in Search.fold(text).split(whereSeparator: { !$0.isLetter && !$0.isNumber }) where !Search.joining.contains(String(w)) {
+                byWord[String(w), default: []].append(Int32(i))
+            }
+        }
+        for i in base..<names.count { addWords(names[i], i) }
+        for (i, a) in alts where i >= base { addWords(a, i) }
+        wordList = byWord.keys.sorted()
+        wordTrails = wordList.map { byWord[$0]! }
+    }
+
+    /// The trails with a word that begins with `w`.
+    private func trails(withWordStarting w: String) -> Set<Int32> {
+        var lo = 0, hi = wordList.count
+        while lo < hi { let m = (lo + hi) / 2; if wordList[m] < w { lo = m + 1 } else { hi = m } }
+        var out = Set<Int32>()
+        var k = lo
+        while k < wordList.count, wordList[k].hasPrefix(w) { out.formUnion(wordTrails[k]); k += 1 }
+        return out
     }
 
     public func hit(_ i: Int) -> Hit {
@@ -67,17 +91,18 @@ public struct TrailSearchIndex: Sendable {
     /// (joining words like "trail" and "to" aside). With no such name, the trails in a park whose name has them.
     public func search(_ query: String, near: LonLat, limit: Int = 40) -> [Hit] {
         let all = Search.fold(query).split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
-        let q = all.allSatisfy { Search.joining.contains($0) } ? all : all.filter { !Search.joining.contains($0) }
-        guard let first = q.max(by: { $0.count < $1.count }), first.count >= 3 || q.joined().count >= 4 else { return [] }
+                // a query of joining words alone ("trail") would list every trail: it finds nothing here
+        let words = all.filter { !Search.joining.contains($0) }
+        guard let first = words.max(by: { $0.count < $1.count }), first.count >= 3 || words.joined().count >= 4 else { return [] }
+        var cand = trails(withWordStarting: first)
+        for w in words where w != first && cand.count > 2000 { cand.formIntersection(trails(withWordStarting: w)) }
+        let altOf = Dictionary(alts.filter { cand.contains(Int32($0.0)) }.map { ($0.0, [$0.1]) }, uniquingKeysWith: +)
         var found: [(Int, Int)] = []
-        for i in folded.indices where folded[i].contains(first) {
+        for c in cand {
+            let i = Int(c)
             let s = Search.score(query, name: names[i], place: "")
-            if s > 0 { found.append((i, s)) }
-        }
-        var seen = Set(found.map(\.0))
-        for (i, a) in alts where !seen.contains(i) {
-            let s = Search.score(query, name: a, place: "")
-            if s > 0 { found.append((i, s - 1)); seen.insert(i) }
+            if s > 0 { found.append((i, s)); continue }
+            if let a = altOf[i]?.map({ Search.score(query, name: $0, place: "") }).max(), a > 0 { found.append((i, a - 1)) }
         }
         // no trail with those words: the trails in a park with them ("Starved Rock", "Hocking Hills"), ranked after names
         if found.isEmpty {

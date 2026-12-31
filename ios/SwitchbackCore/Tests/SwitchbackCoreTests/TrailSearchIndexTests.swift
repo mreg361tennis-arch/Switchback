@@ -36,7 +36,8 @@ final class TrailSearchIndexTests: XCTestCase {
         XCTAssertEqual(ix.search("angels landing", near: LonLat(-80, 35)).first?.placeLine, "Zion National Park · Springdale, Utah")
         XCTAssertTrue(ix.search("appalachian", near: LonLat(-80, 35)).first?.isRoute == true)
         XCTAssertEqual(ix.search("old name", near: LonLat(-80, 35)).first?.name, "Skyline Trail")     // its other name
-        XCTAssertTrue(ix.search("trail", near: LonLat(-80, 35)).count == 6)
+        XCTAssertTrue(ix.search("trail", near: LonLat(-80, 35)).isEmpty)                            // joining words alone
+        XCTAssertEqual(ix.search("angel", near: LonLat(-80, 35)).first?.name, "Angels Landing Trail")   // a word being typed
         XCTAssertTrue(ix.search("landing zion", near: LonLat(-80, 35)).isEmpty)                      // every word on the name
         // a park's name finds the trails in it, after any trail with the name
         XCTAssertEqual(ix.search("zion", near: LonLat(-80, 35)).first?.name, "Angels Landing Trail")
