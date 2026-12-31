@@ -60,3 +60,22 @@ jobs:
           path: |
             out/
           retention-days: 14
+  publish:
+    # only when ci/search/publish says yes (Sharon's go): the two search files to their own release, data-search
+    needs: combine
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - id: ok
+        run: echo "go=$(tr -d ' \n' < ci/search/publish 2>/dev/null || echo no)" >> "$GITHUB_OUTPUT"
+      - if: steps.ok.outputs.go == 'yes'
+        uses: actions/download-artifact@v4
+        with: {name: trail-search, path: out}
+      - if: steps.ok.outputs.go == 'yes'
+        env: {GH_TOKEN: "${{ github.token }}"}
+        run: |
+          gh release view data-search >/dev/null 2>&1 || gh release create data-search --prerelease --title "Trail search names" \
+            --notes "Trail names for search across the US and other countries. Data: OpenStreetMap contributors, ODbL. Built from Geofabrik extracts."
+          gh release upload data-search out/search-us.json.deflate out/search-more.json.deflate --clobber
