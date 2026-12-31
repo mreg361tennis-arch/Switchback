@@ -3,7 +3,7 @@ on:
   workflow_dispatch: {}
   push:
     branches: [next]
-    paths: [ci/search/probe_photon.py, ci/search/run-probe]
+    paths: [ci/search/probe_overpass.py, ci/search/run-probe]
 permissions:
   contents: read
 jobs:
@@ -12,4 +12,4 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      - run: python3 ci/search/probe_photon.py
+      - run: python3 ci/search/probe_overpass.py
