@@ -121,8 +121,8 @@ def search(query, near, limit=25):
     fame = {}
     for i, sc in found:
         if sc >= 100 and dist(near, merged[i]["at"]) >= 50000:
-            x, y = merged[i]["at"]; c = math.cos(math.radians(y))
-            fame[i] = sum(1 for j in cand if j != i and abs(merged[j]["at"][1] - y) < 0.045 and abs(merged[j]["at"][0] - x) * c < 0.045)
+            x, y = merged[i]["at"]; b = merged[i]["box"]; dy = 0.045; dx = 0.045 / max(0.2, math.cos(math.radians(y)))
+            fame[i] = sum(1 for j in cand if j != i and b[0] - dx <= merged[j]["at"][0] <= b[2] + dx and b[1] - dy <= merged[j]["at"][1] <= b[3] + dy)
     found.sort(key=lambda f: (-(f[1] >= 100), -(dist(near, merged[f[0]]["at"]) < 50000), -f[1], -fame.get(f[0], 0), dist(near, merged[f[0]]["at"])))
     out, places = [], 0
     for i, sc in found:

@@ -168,11 +168,12 @@ public struct TrailSearchIndex: Sendable {
                               uniquingKeysWith: { a, _ in a })
         let candPts = cand.map { (Int($0), Double(lon[Int($0)]) / 1e5, Double(lat[Int($0)]) / 1e5) }
         var fame: [Int: Int] = [:]
+        // (nearby: within about 5 km of it, along its whole length for a long trail)
         for (i, sc) in found where sc >= 100 && dist[i]! >= near50 {
-            let x = Double(lon[i]) / 1e5, y = Double(lat[i]) / 1e5, c = cos(y * .pi / 180)
-            fame[i] = candPts.reduce(0) { n, p in
-                p.0 != i && abs(p.2 - y) < 0.045 && abs(p.1 - x) * c < 0.045 ? n + 1 : n
-            }
+            let x = Double(lon[i]) / 1e5, y = Double(lat[i]) / 1e5, dy = 0.045, dx = 0.045 / max(0.2, cos(y * .pi / 180))
+            let w = x - Double(bw[i]) / 1e4 - dx, e = x + Double(be[i]) / 1e4 + dx
+            let s = y - Double(bs[i]) / 1e4 - dy, n = y + Double(bn[i]) / 1e4 + dy
+            fame[i] = candPts.reduce(0) { k, p in p.0 != i && p.1 >= w && p.1 <= e && p.2 >= s && p.2 <= n ? k + 1 : k }
         }
         let ranked = found.map { (i, s) -> (Int, Int, Double) in (i, s, dist[i]!) }.sorted { a, b in
             let ea = a.1 >= 100, eb = b.1 >= 100
