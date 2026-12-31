@@ -56,8 +56,14 @@ final class TrailSearchStore: ObservableObject {
     /// Trails outside our squares (inside one, the square's own trails and names answer, never this list).
     func search(_ q: String, near: LonLat, areas: [RegionIndexEntry]) -> [TrailSearchIndex.Hit] {
         guard index.count > 0 else { return [] }
-        return index.search(q, near: near, limit: 60).filter { h in !areas.contains { $0.contains(h.coord) } }.prefix(25).map { $0 }
+        // the list redraws often while she types: the same query near the same place is read once
+        let key = "\(q)|\(Int(near.lon * 20))|\(Int(near.lat * 20))|\(areas.count)|\(index.count)"
+        if key == lastKey { return lastHits }
+        lastKey = key
+        lastHits = index.search(q, near: near, limit: 60).filter { h in !areas.contains { $0.contains(h.coord) } }.prefix(25).map { $0 }
+        return lastHits
     }
+    private var lastKey = "", lastHits: [TrailSearchIndex.Hit] = []
 
     /// The simple card for a trail outside our squares: OpenStreetMap's lines with that name in the trail's box,
     /// joined into one line, its climb from terrain tiles. nil, with `problem` set, when it can't be made now.
