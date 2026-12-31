@@ -64,7 +64,7 @@ public struct TrailSearchIndex: Sendable {
 
     /// Best first, by the same score as search on our own trails: the exact name first wherever it is, then trails
     /// within 50 km of `near`, then the better match, then the nearer. A name needs every word of the query
-    /// (joining words like "trail" and "to" aside).
+    /// (joining words like "trail" and "to" aside). With no such name, the trails in a park whose name has them.
     public func search(_ query: String, near: LonLat, limit: Int = 40) -> [Hit] {
         let all = Search.fold(query).split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
         let q = all.allSatisfy { Search.joining.contains($0) } ? all : all.filter { !Search.joining.contains($0) }
@@ -78,6 +78,13 @@ public struct TrailSearchIndex: Sendable {
         for (i, a) in alts where !seen.contains(i) {
             let s = Search.score(query, name: a, place: "")
             if s > 0 { found.append((i, s - 1)); seen.insert(i) }
+        }
+        // no trail with those words: the trails in a park with them ("Starved Rock", "Hocking Hills"), ranked after names
+        if found.isEmpty {
+            let hitParks = Set(parks.indices.filter { Search.score(query, name: "", place: parks[$0]) > 0 }.map { Int32($0) })
+            if !hitParks.isEmpty {
+                for i in park.indices where hitParks.contains(park[i]) && !parks[Int(park[i])].isEmpty { found.append((i, 1)) }
+            }
         }
         let ranked = found.map { (i, s) -> (Int, Int, Double) in
             (i, s, Geo.distance(near, LonLat(Double(lon[i]) / 1e5, Double(lat[i]) / 1e5)))

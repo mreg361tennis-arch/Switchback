@@ -38,6 +38,8 @@ final class TrailSearchIndexTests: XCTestCase {
         XCTAssertEqual(ix.search("old name", near: LonLat(-80, 35)).first?.name, "Skyline Trail")     // its other name
         XCTAssertTrue(ix.search("trail", near: LonLat(-80, 35)).count == 6)
         XCTAssertTrue(ix.search("landing zion", near: LonLat(-80, 35)).isEmpty)                      // every word on the name
+        // a park's name finds the trails in it, after any trail with the name
+        XCTAssertEqual(ix.search("zion", near: LonLat(-80, 35)).first?.name, "Angels Landing Trail")
         let h = ix.search("angels landing", near: LonLat(-80, 35))[0]
         XCTAssertTrue(h.contains(LonLat(-112.95, 37.271)))
     }
@@ -54,7 +56,7 @@ final class TrailSearchIndexTests: XCTestCase {
         let t = Date()
         for q in ["cedar", "bear creek", "eagle hollow trail", "pine 12"] { _ = ix.search(q, near: LonLat(-100, 40)) }
         let ms = Date().timeIntervalSince(t) * 1000 / 4
-        print("SEARCH300K ms per search:", Int(ms))
+        print("SPEED trail search, 300,000 names: ms per search", Int(ms))
         XCTAssertLessThan(ms, 2000)
     }
 }
