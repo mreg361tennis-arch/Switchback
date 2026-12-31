@@ -14,6 +14,10 @@ public struct GPXFile: Sendable {
 
     public var fromAllTrails: Bool { creator.lowercased().contains("alltrails") }
 
+    public init(name: String, creator: String, points: [LonLat], elevations: [Double?], isRouteOnly: Bool) {
+        self.name = name; self.creator = creator; self.points = points; self.elevations = elevations; self.isRouteOnly = isRouteOnly
+    }
+
     /// Reads the longest track (all its segments joined) or, failing that, the longest route.
     public static func parse(_ data: Data) -> GPXFile? {
         let p = Parser()
