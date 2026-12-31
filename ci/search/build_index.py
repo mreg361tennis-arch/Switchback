@@ -76,7 +76,8 @@ def score(query, name, place):
     q = al if all(w in JOIN for w in al) else [w for w in al if w not in JOIN]
     n, p = fold(name), fold(place); s = 0
     phrase, whole = " ".join(q), " ".join(al)
-    if n in (phrase, phrase + " trail", whole, whole + " trail"): s += 100
+    if whole != phrase and n in (whole, whole + " trail"): s += 120
+    elif n in (phrase, phrase + " trail", whole, whole + " trail"): s += 100
     elif n.startswith(phrase): s += 15
     for w in q:
         if n.startswith(w): s += 30

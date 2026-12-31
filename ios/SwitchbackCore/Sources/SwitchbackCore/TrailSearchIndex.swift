@@ -31,6 +31,7 @@ public struct TrailSearchIndex: Sendable {
     private var park: [Int32] = [], town: [Int32] = [], region: [Int32] = [], kind: [UInt8] = []
     private var parks: [String] = [], towns: [String] = [], regions: [String] = [], placeKinds: [String] = []
     private var pkind: [Int32] = []
+    private var foldedParks: [String] = [], foldedTowns: [String] = []
     private var alts: [(Int, String)] = []
     /// every word of every name (and other name), sorted, with the trails that have it: a typed word finds the
     /// words it begins in a few steps, so a keystroke never reads all the names
@@ -57,6 +58,7 @@ public struct TrailSearchIndex: Sendable {
         park += pk.map { $0 + pBase }; town += tw.map { $0 + tBase }; region += rg.map { $0 + rBase }; kind += kd.map { UInt8($0) }
         pkind += pkd.map { $0 < 0 ? -1 : $0 + pkBase }; placeKinds += o["pkinds"] as? [String] ?? []
         parks += o["parks"] as? [String] ?? []; towns += o["towns"] as? [String] ?? []; regions += o["regions"] as? [String] ?? []
+        foldedParks = parks.map(Search.fold); foldedTowns = towns.map(Search.fold)
         for a in o["alt"] as? [[Any]] ?? [] {
             if a.count == 2, let i = (a[0] as? NSNumber)?.intValue, let s = a[1] as? String { alts.append((base + i, s)) }
         }
@@ -117,13 +119,31 @@ public struct TrailSearchIndex: Sendable {
         guard let first = words.max(by: { $0.count < $1.count }), first.count >= 3 || words.joined().count >= 4 else { return [] }
         // a trail whose name has a word that a query word begins; the other words may be in its park or town
         // ("Manitou Incline" is The Incline in Manitou Springs), but at least one is in its name
-        var cand = Set<Int32>()
-        for w in Set(words) { cand.formUnion(trails(withWordStarting: w)) }
+        let byWord = Dictionary(Set(words).map { ($0, trails(withWordStarting: $0)) }, uniquingKeysWith: { a, _ in a })
+        // for each word, the parks and towns that have it (their names folded once, when the file was read)
+        func having(_ list: [String], _ w: String) -> Set<Int32> {
+            Set(list.indices.filter { !list[$0].isEmpty && list[$0].contains(w) }.map { Int32($0) })
+        }
+        let parksWith = Dictionary(Set(words).map { ($0, having(foldedParks, $0)) }, uniquingKeysWith: { a, _ in a })
+        let townsWith = Dictionary(Set(words).map { ($0, having(foldedTowns, $0)) }, uniquingKeysWith: { a, _ in a })
+        func inPlace(_ w: String, _ i: Int) -> Bool { parksWith[w]!.contains(park[i]) || townsWith[w]!.contains(town[i]) }
+        // words no park or town has must be on the name: the candidates are the trails with all of those
+        let mustName = Set(words).filter { parksWith[$0]!.isEmpty && townsWith[$0]!.isEmpty }
+        var cand: Set<Int32>
+        if let w0 = mustName.min(by: { byWord[$0]!.count < byWord[$1]!.count }) {
+            cand = byWord[w0]!
+            for w in mustName where w != w0 { cand.formIntersection(byWord[w]!) }
+        } else {
+            cand = []; for (_, t) in byWord { cand.formUnion(t) }
+        }
         let altOf = Dictionary(alts.filter { cand.contains(Int32($0.0)) }.map { ($0.0, [$0.1]) }, uniquingKeysWith: +)
         func s(_ a: [String], _ k: Int32) -> String { Int(k) < a.count && k >= 0 ? a[Int(k)] : "" }
         var found: [(Int, Int)] = []
         for c in cand {
             let i = Int(c)
+            // every word on a name, or in this trail's park or town (cheap checks before any scoring)
+            let missing = words.filter { !byWord[$0]!.contains(c) }
+            if !missing.allSatisfy({ inPlace($0, i) }) { continue }
             let place = s(parks, park[i]) + " " + s(towns, town[i])
             let nameScore = Search.score(query, name: names[i], place: "")
             if nameScore > 0 { found.append((i, nameScore)); continue }

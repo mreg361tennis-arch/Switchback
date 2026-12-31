@@ -66,7 +66,9 @@ public enum Search {
         var s = 0
         let phrase = q.joined(separator: " "), whole = all.joined(separator: " ")
         // the whole name typed, joining words and all ("The Narrows"), is as exact as its main words
-        if n == phrase || n == phrase + " trail" || n == whole || n == whole + " trail" { s += 100 }
+        // and above the main words alone ("the narrows" puts The Narrows before Narrows Trail)
+        if whole != phrase && (n == whole || n == whole + " trail") { s += 120 }
+        else if n == phrase || n == phrase + " trail" || n == whole || n == whole + " trail" { s += 100 }
         else if n.hasPrefix(phrase) { s += 15 }
         for w in q {
             if n.hasPrefix(w) { s += 30 }
