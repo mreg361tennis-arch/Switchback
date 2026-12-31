@@ -64,8 +64,9 @@ public enum Search {
         let q = all.allSatisfy { joining.contains($0) } ? all : all.filter { !joining.contains($0) }
         let n = fold(name), p = fold(place)
         var s = 0
-        let phrase = q.joined(separator: " ")
-        if n == phrase || n == phrase + " trail" { s += 100 }
+        let phrase = q.joined(separator: " "), whole = all.joined(separator: " ")
+        // the whole name typed, joining words and all ("The Narrows"), is as exact as its main words
+        if n == phrase || n == phrase + " trail" || n == whole || n == whole + " trail" { s += 100 }
         else if n.hasPrefix(phrase) { s += 15 }
         for w in q {
             if n.hasPrefix(w) { s += 30 }

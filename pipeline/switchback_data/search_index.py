@@ -14,9 +14,23 @@ from shapely.geometry import Point
 from shapely import wkb as swkb
 from shapely.strtree import STRtree
 
-from .osm import _usable_trail, open_to_vehicles, ROUTE_KINDS, PARK_TAGS, other_names
+from .osm import _usable_trail, open_to_vehicles, ROUTE_KINDS, PARK_TAGS, other_names, landmark_kind
 
 JOIN_M = 1000.0
+NEAR_TRAIL_DEG = 0.003      # a place counts when a trail way (named or not) passes within about 300 m
+PLACE_KINDS = {"peak": "Peak", "arch": "Arch", "waterfall": "Waterfall", "rock": "Rock", "saddle": "Saddle",
+               "viewpoint": "Viewpoint", "cave": "Cave", "pool": "Lake", "spring": "Spring", "attraction": "Sight",
+               "canyon": "Canyon"}
+
+
+def place_kind(t):
+    """Named places people hike to: canyons and valleys, peaks, viewpoints, waterfalls, arches, rocks, lakes."""
+    if not t.get("name"):
+        return None
+    if t.get("natural") in ("gorge", "valley", "canyon") or t.get("geological") == "canyon":
+        return "canyon"
+    k = landmark_kind(t)
+    return k if k in PLACE_KINDS else None
 PLACES = {"city": 3, "town": 2, "village": 1, "hamlet": 0}
 
 
@@ -47,11 +61,18 @@ class Main(osmium.SimpleHandler):
     def __init__(self, routes):
         super().__init__(); self.routes = routes; self.pieces = []; self.route_lines = defaultdict(list)
         self.places = []; self.parks = []; self.wkb = osmium.geom.WKBFactory()
+        self.sights = []; self.trail_cells = set()
+
+    def sight(self, t, pt):
+        k = place_kind(t)
+        if k: self.sights.append((t.get("name"), other_names(t), pt, k))
 
     def node(self, n):
         p = n.tags.get("place")
         if p in PLACES and n.tags.get("name"):
             self.places.append((n.location.lon, n.location.lat, n.tags.get("name"), PLACES[p]))
+        if n.tags.get("name") and not p:
+            self.sight({k: v for k, v in n.tags}, (n.location.lon, n.location.lat))
 
     def way(self, w):
         t = {k: v for k, v in w.tags}
@@ -62,6 +83,14 @@ class Main(osmium.SimpleHandler):
             return
         if len(pts) < 2: return
         for i in rels: self.route_lines[i].append(pts)
+        if t.get("name") and not t.get("highway"):
+            self.sight(t, pts[len(pts) // 2])                 # a canyon's or lake's line or outline: a point on it
+        if t.get("highway") and _usable_trail(t) and not open_to_vehicles(t, bool(rels)):
+            for (x0, y0), (x1, y1) in zip(pts, pts[1:]):     # along each segment, a point every half cell
+                n = max(1, int(max(abs(x1 - x0), abs(y1 - y0)) / (NEAR_TRAIL_DEG / 2)))
+                for i in range(n + 1):
+                    x, y = x0 + (x1 - x0) * i / n, y0 + (y1 - y0) * i / n
+                    self.trail_cells.add((math.floor(x / NEAR_TRAIL_DEG), math.floor(y / NEAR_TRAIL_DEG)))
         name = t.get("name")
         if not name or not re.search(r"[A-Za-z]{3}", name): return
         if not _usable_trail(t) or open_to_vehicles(t, bool(rels)): return
@@ -69,6 +98,12 @@ class Main(osmium.SimpleHandler):
 
     def area(self, a):
         t = a.tags
+        if t.get("name") and not a.from_way() and place_kind({k: v for k, v in t}):
+            try:
+                g = swkb.loads(self.wkb.create_multipolygon(a), hex=True)
+                rp = g.representative_point(); self.sight({k: v for k, v in t}, (rp.x, rp.y))
+            except Exception:
+                pass
         if not t.get("name") or not any(t.get(k) == v for k, v in PARK_TAGS): return
         try:
             g = swkb.loads(self.wkb.create_multipolygon(a), hex=True)
@@ -108,6 +143,7 @@ def groups(pieces):
                 l = sum(seg_m(a, b) for a, b in zip(pts, pts[1:]))
                 names[n] += l + 1; alts.update(al); L += l; allpts.extend(pts)
                 if k == "route": kind = "route"
+                elif k.startswith("place:"): kind = k
             bx = (min(boxes[i][0] for i in idx), min(boxes[i][1] for i in idx), max(boxes[i][2] for i in idx), max(boxes[i][3] for i in idx))
             cx, cy = (bx[0] + bx[2]) / 2, (bx[1] + bx[3]) / 2
             mid = min(allpts, key=lambda q: (q[0] - cx) ** 2 + (q[1] - cy) ** 2)
@@ -120,9 +156,13 @@ def run(pbf, region, out_path):
     r = Routes(); r.apply_file(pbf)
     m = Main(r); m.apply_file(pbf, locations=True, idx="flex_mem")
     pieces = [(n, al, pts, "trail") for n, al, pts in m.pieces]
+    near = lambda p: any((math.floor(p[0] / NEAR_TRAIL_DEG) + dx, math.floor(p[1] / NEAR_TRAIL_DEG) + dy) in m.trail_cells
+                         for dx in (-1, 0, 1) for dy in (-1, 0, 1))
+    kept = [(n, al, [pt], "place:" + PLACE_KINDS[k]) for n, al, pt, k in m.sights if near(pt)]
+    print(f"{region}: {len(m.sights)} named places, {len(kept)} with a trail within about 300 m")
     for i, lines in m.route_lines.items():
         for pts in lines: pieces.append((r.names[i], [], pts, "route"))
-    entries = groups(pieces)
+    entries = groups(pieces) + groups(kept)
     # a route and its own named ways: one entry (the route's), when they share the name and place
     tree = STRtree([g for g, _ in m.parks]) if m.parks else None
     grid = defaultdict(list)

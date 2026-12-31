@@ -69,6 +69,11 @@ final class TrailSearchStore: ObservableObject {
         lastHits = index.search(q, near: near, limit: 25, hiding: own)
         return lastHits
     }
+    /// Trails from the list near a place, leaving out those our own data has there.
+    func trailsNear(_ p: LonLat, store: DataStore) -> [TrailSearchIndex.Hit] {
+        _ = search("", near: p, store: store)       // keeps the list of our own trails current
+        return index.trailsNear(p).filter { !own.has($0) }
+    }
     private var own = OwnTrails([]), lastOwnKey = -1
     private var lastKey = "", lastHits: [TrailSearchIndex.Hit] = []
 

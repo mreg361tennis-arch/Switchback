@@ -65,6 +65,9 @@ struct ExploreView: View {
     @State private var path = NavigationPath()
     @State private var drawing = false
     @State private var directionsTo: Place?
+    /// A named place from the country-wide list (a canyon, a peak…): its sheet shows where it is and the trails near it.
+    @State private var placeShown: TrailSearchIndex.Hit?
+    @State private var shownPin: Landmark?
     @State private var showAllLoops = false
     @StateObject private var preloader = PhotoPreloader.shared
     @StateObject private var recommend = RecommendStore.shared
@@ -88,7 +91,13 @@ struct ExploreView: View {
     /// Named places on the map as single pins (caves, peaks, arches, pools...), shown from zoom 12.
     private var mapPlaces: [Landmark] {
         store.places.filter { LandmarkKind.all.contains($0.kind) }
-            .map { Landmark(along: 0, kind: $0.kind, name: $0.name, coord: $0.coord) }
+            .map { Landmark(along: 0, kind: $0.kind, name: $0.name, coord: $0.coord) } + (shownPin.map { [$0] } ?? [])
+    }
+
+    /// The landmark kind the map draws for a place from the list ("Canyon" has none of its own: a sight).
+    private func landmarkKind(_ label: String) -> String {
+        ["Peak": "peak", "Arch": "arch", "Waterfall": "waterfall", "Rock": "rock", "Saddle": "saddle", "Viewpoint": "viewpoint",
+         "Cave": "cave", "Lake": "pool", "Spring": "spring"][label] ?? "attraction"
     }
 
     /// The town most trails in view belong to, with its state.
@@ -165,6 +174,10 @@ struct ExploreView: View {
             }
             .fullScreenCover(isPresented: $drawing) { RouteEditorView(mode: .draw).environmentObject(store) }
             .fullScreenCover(item: $directionsTo) { p in DirectionsView(to: p).environmentObject(store).environmentObject(app) }
+            .sheet(item: $placeShown) { h in
+                NavigationStack { placeSheet(h) }
+                    .presentationDetents([.medium, .large])
+            }
             .sheet(item: $plan, onDismiss: { plan = nil }) { p in
                 AreaPartsSheet(plan: p).environmentObject(offline).environmentObject(store)
                     .presentationDetents([.fraction(0.45), .large])
@@ -721,19 +734,14 @@ struct ExploreView: View {
     }
 
     /// A trail from the country-wide list: name, park, town and state, how far; a tap makes its simple card.
+    /// A place (a canyon, a peak…) has no line: a tap shows where it is and the trails near it.
     private func worldRow(_ h: TrailSearchIndex.Hit) -> some View {
         Button {
-            Task {
-                guard let id = await worldSearch.open(h, store: store) else { return }
-                path = NavigationPath()
-                query = ""
-                selectedId = id
-                withAnimation(.snappy) { detent = .peek }
-                focusToken += 1
-            }
+            if h.placeKind != nil { placeShown = h; return }
+            openWorldTrail(h)
         } label: {
             HStack(spacing: 10) {
-                Image(systemName: h.isRoute ? "signpost.right.and.left" : "figure.hiking")
+                Image(systemName: h.placeKind != nil ? "mappin.circle.fill" : h.isRoute ? "signpost.right.and.left" : "figure.hiking")
                     .font(.title3).frame(width: 24).foregroundStyle(Color.brand)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(h.name).font(.headline)
@@ -749,6 +757,68 @@ struct ExploreView: View {
         .buttonStyle(.plain)
         .disabled(worldSearch.opening != nil)
         .accessibilityIdentifier("worldResult-\(h.name)")
+    }
+
+    private func openWorldTrail(_ h: TrailSearchIndex.Hit) {
+        Task {
+            guard let id = await worldSearch.open(h, store: store) else { return }
+            placeShown = nil
+            path = NavigationPath()
+            query = ""
+            selectedId = id
+            withAnimation(.snappy) { detent = .peek }
+            focusToken += 1
+        }
+    }
+
+    /// Our own trails that pass within 3 km of a point, nearest first.
+    private func ownTrails(near p: LonLat) -> [Trail] {
+        store.trails.compactMap { t -> (Trail, Double)? in
+            guard !t.coords.isEmpty else { return nil }
+            let d = stride(from: 0, to: t.coords.count, by: max(1, t.coords.count / 40)).map { Geo.distance(p, t.coords[$0]) }.min() ?? .infinity
+            return d < 3000 ? (t, d) : nil
+        }.sorted { $0.1 < $1.1 }.prefix(12).map(\.0)
+    }
+
+    /// Where a named place is and the trails near it. The place itself has no line and none is drawn: a canyon walked
+    /// in a river has no route to draw. A trail near it opens as any trail does (ours, or OpenStreetMap's mapped line).
+    @ViewBuilder private func placeSheet(_ h: TrailSearchIndex.Hit) -> some View {
+        let ours = ownTrails(near: h.coord)
+        let theirs = worldSearch.trailsNear(h.coord, store: store).filter { t in !ours.contains { $0.name == t.name } }
+        List {
+            Section {
+                Text(h.placeLine).font(.subheadline).foregroundStyle(.secondary)
+                Button {
+                    shownPin = Landmark(along: 0, kind: landmarkKind(h.placeKind ?? ""), name: h.name, coord: h.coord)
+                    placeShown = nil; path = NavigationPath(); query = ""
+                    withAnimation(.snappy) { detent = .peek }
+                    handle.map?.setCenter(CLLocationCoordinate2D(latitude: h.coord.lat, longitude: h.coord.lon), zoomLevel: 14, animated: true)
+                } label: { Label("Show on the map", systemImage: "map") }
+                Button { placeShown = nil; directionsTo = Place(name: h.name, kind: landmarkKind(h.placeKind ?? ""), coord: h.coord) } label: {
+                    Label("Directions", systemImage: "car")
+                }
+            } footer: {
+                Text("A place, not a trail: Switchback draws no line for it. The trails below pass near it.")
+            }
+            Section("Trails near it") {
+                if ours.isEmpty && theirs.isEmpty { Text("No named trails within 2 miles.").foregroundStyle(.secondary) }
+                ForEach(ours) { t in
+                    Button {
+                        placeShown = nil; path = NavigationPath(); query = ""; selectedId = t.id
+                        withAnimation(.snappy) { detent = .peek }; focusToken += 1
+                    } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(t.name).font(.headline)
+                            Text(Units.miles(Geo.length(t.coords))).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }.buttonStyle(.plain)
+                }
+                if let p = worldSearch.problem { Text(p).font(.caption).foregroundStyle(.orange) }
+                ForEach(theirs) { t in worldRow(t) }
+            }
+        }
+        .navigationTitle(h.name)
+        .navigationBarTitleDisplayMode(.inline)
     }
 
     /// A trail or place in a square not loaded yet: shows where it is; tapping loads the square and opens it.

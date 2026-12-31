@@ -11,7 +11,7 @@ for p in sorted(glob.glob(os.path.join(sys.argv[1], "*", "part.json"))):
     parts += json.load(open(p))
 # the same trail on both sides of a state line: one entry, both states named
 by = defaultdict(list)
-for e in parts: by[(e["country"], norm(e["name"]))].append(e)
+for e in parts: by[(e["country"], norm(e["name"]), str(e.get("kind", "")).startswith("place:"))].append(e)
 pad = 0.01
 merged = []
 for k, es in by.items():
@@ -35,21 +35,24 @@ def write(es, path):
     es = sorted(es, key=lambda e: (norm(e["name"]), e["region"]))
     towns, parks, regions = {}, {}, {}
     def idx(d, v): return d.setdefault(v or "", len(d))
-    rows = {"name": [], "lon": [], "lat": [], "bw": [], "bs": [], "be": [], "bn": [], "len": [], "park": [], "town": [], "region": [], "kind": [], "alt": []}
+    rows = {"name": [], "lon": [], "lat": [], "bw": [], "bs": [], "be": [], "bn": [], "len": [], "park": [], "town": [], "region": [], "kind": [], "pkind": [], "alt": []}
+    pkinds = {}
     for i, e in enumerate(es):
         rows["name"].append(e["name"]); rows["lon"].append(round(e["at"][0] * 1e5)); rows["lat"].append(round(e["at"][1] * 1e5))
         b = e["box"]; x, y = e["at"]   # the box as distances from the point, west, south, east, north (1e-4 degree)
         rows["bw"].append(round((x - b[0]) * 1e4 + 0.5)); rows["bs"].append(round((y - b[1]) * 1e4 + 0.5))
         rows["be"].append(round((b[2] - x) * 1e4 + 0.5)); rows["bn"].append(round((b[3] - y) * 1e4 + 0.5))
         rows["len"].append(round(e["len"])); rows["park"].append(idx(parks, e.get("park"))); rows["town"].append(idx(towns, e.get("town")))
-        rows["region"].append(idx(regions, e["region"])); rows["kind"].append(1 if e.get("kind") == "route" else 0)
+        rows["region"].append(idx(regions, e["region"])); k = e.get("kind") or ""
+        rows["kind"].append(1 if k == "route" else 2 if k.startswith("place:") else 0)
+        rows["pkind"].append(idx(pkinds, k[6:]) if k.startswith("place:") else -1)
         for a in e.get("alt") or []: rows["alt"].append([i, a])
     doc = {"v": 1, "built": time.strftime("%Y-%m-%d"), "source": "OpenStreetMap contributors (ODbL), Geofabrik extracts",
-           "parks": list(parks), "towns": list(towns), "regions": list(regions), **rows}
+           "parks": list(parks), "towns": list(towns), "regions": list(regions), "pkinds": list(pkinds), **rows}
     raw = json.dumps(doc, separators=(",", ":"), ensure_ascii=False).encode()
     c = zlib.compressobj(9, zlib.DEFLATED, -15); z = c.compress(raw) + c.flush()
     open(path, "wb").write(z)
-    say(f"{path}: {len(es)} trails, {len(raw)/1e6:.1f} MB raw, {len(z)/1e6:.1f} MB deflated, {len(parks)} parks, {len(towns)} towns")
+    say(f"{path}: {sum(1 for e in es if not str(e.get('kind','')).startswith('place:'))} trails and {sum(1 for e in es if str(e.get('kind','')).startswith('place:'))} places, {len(raw)/1e6:.1f} MB raw, {len(z)/1e6:.1f} MB deflated, {len(parks)} parks, {len(towns)} towns")
 
 us = [e for e in merged if e["country"] == "US"]; more = [e for e in merged if e["country"] != "US"]
 write(us, "out/search-us.json.deflate"); write(more, "out/search-more.json.deflate")
@@ -59,18 +62,80 @@ by_region = defaultdict(int)
 for e in us: by_region[e["region"].split(" / ")[0]] += 1
 say("US states with entries:", len(by_region), dict(sorted(by_region.items())))
 
-# the sample: found when an entry with that name (or holding it) is in the right state or country
-idxn = defaultdict(list)
-for e in merged: idxn[norm(e["name"])].append(e)
+# the sample, searched the way the app searches (a mirror of TrailSearchIndex.search and Search.score), from St. Louis:
+# found when one of the first 10 results is in the right state or country
+JOIN = {"trail", "trails", "to", "via", "the", "and", "from", "of", "a", "loop"}
+import unicodedata
+def fold(s):
+    s = unicodedata.normalize("NFKD", s or ""); s = "".join(c for c in s if not unicodedata.combining(c))
+    return s.lower().replace("'", "").replace("\u2019", "")
+def toks(s): return [t for t in re.split(r"[^0-9a-z]+", fold(s)) if t]
+def score(query, name, place):
+    al = toks(query)
+    if not al: return 1
+    q = al if all(w in JOIN for w in al) else [w for w in al if w not in JOIN]
+    n, p = fold(name), fold(place); s = 0
+    phrase, whole = " ".join(q), " ".join(al)
+    if n in (phrase, phrase + " trail", whole, whole + " trail"): s += 100
+    elif n.startswith(phrase): s += 15
+    for w in q:
+        if n.startswith(w): s += 30
+        elif (" " + w) in n: s += 20
+        elif w in n: s += 10
+        elif w in p: s += 5
+        else: return 0
+    for w in al:
+        if w not in q and w in n: s += 2
+    return s
+import math
+def dist(a, b): return math.hypot((a[0]-b[0])*111320*math.cos(math.radians(a[1])), (a[1]-b[1])*110540)
+words = defaultdict(set)
+for i, e in enumerate(merged):
+    for t in [e["name"]] + list(e.get("alt") or []):
+        for w in toks(t):
+            if w not in JOIN: words[w].add(i)
+wl = sorted(words)
+import bisect
+def starting(w):
+    out = set(); k = bisect.bisect_left(wl, w)
+    while k < len(wl) and wl[k].startswith(w): out |= words[wl[k]]; k += 1
+    return out
+def search(query, near, limit=25):
+    al = toks(query); ws = [w for w in al if w not in JOIN]
+    if not ws or (max(len(w) for w in ws) < 3 and len("".join(ws)) < 4): return []
+    cand = set()
+    for w in set(ws): cand |= starting(w)
+    found = []
+    for i in cand:
+        e = merged[i]; place = (e.get("park") or "") + " " + (e.get("town") or "")
+        own = score(query, e["name"], "")
+        if own > 0: found.append((i, own)); continue
+        alt = max([score(query, a, "") for a in e.get("alt") or []] or [0])
+        if alt > 0: found.append((i, alt - 1)); continue
+        wp = max([score(query, n, place) for n in [e["name"]] + list(e.get("alt") or []) if any(w in fold(n) for w in ws)] or [0])
+        if wp > 0: found.append((i, max(2, min(wp, 99) - 60)))
+    if not found:
+        for i, e in enumerate(merged):
+            if e.get("park") and score(query, "", e["park"]) > 0: found.append((i, 1))
+    found.sort(key=lambda f: (-(f[1] >= 100), -(dist(near, merged[f[0]]["at"]) < 50000), -f[1], dist(near, merged[f[0]]["at"])))
+    out, places = [], 0
+    for i, sc in found:
+        if len(out) >= limit: break
+        if str(merged[i].get("kind", "")).startswith("place:"):
+            if places >= max(3, limit // 3): continue
+            places += 1
+        out.append(merged[i])
+    return out
+STL = (-90.6, 38.6)
 rows = [l.rstrip("\n").split("\t") for l in open("ci/search/sample.tsv") if l.strip() and not l.startswith("#")]
 okc = defaultdict(lambda: [0, 0])
 for name, where, kind in rows:
-    q = norm(name); hits = idxn.get(q, [])
-    if not hits: hits = [e for k, v in idxn.items() if q in k or k in q and len(k) >= 6 for e in v]
-    good = [e for e in hits if where.lower() in e["region"].lower() or (where == "United Kingdom" and e["country"] == "GB")]
-    grp = "US" if kind.startswith("US") else where
+    res = search(name, STL)[:10]
+    good = [e for e in res if where.lower() in e["region"].lower() or (where == "United Kingdom" and e["country"] == "GB")]
+    grp = ("US" if kind.startswith("US") else "abroad") + (" untuned" if "untuned" in kind else "")
     okc[grp][1] += 1; okc[grp][0] += bool(good)
-    show = good[:2] or hits[:2]
+    show = good[:2] or res[:2]
     say("SAMPLE", "FOUND" if good else "MISSED", "|", name, "|", where, "|",
-        [(e["name"], e["region"], e.get("park"), e.get("town"), round(e["len"] / 1609, 1)) for e in show], "| same name:", len(hits))
-for g, (a, b) in okc.items(): say("FOUND", g, a, "of", b)
+        [(e["name"], e.get("kind"), e["region"], e.get("park"), e.get("town"), round(e["len"] / 1609, 1)) for e in show],
+        "| place in the first 10:", res.index(good[0]) + 1 if good else "-")
+for g, (a, b) in sorted(okc.items()): say("FOUND", g, a, "of", b)

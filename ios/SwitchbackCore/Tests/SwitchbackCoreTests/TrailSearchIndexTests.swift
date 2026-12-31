@@ -38,7 +38,9 @@ final class TrailSearchIndexTests: XCTestCase {
         XCTAssertEqual(ix.search("old name", near: LonLat(-80, 35)).first?.name, "Skyline Trail")     // its other name
         XCTAssertTrue(ix.search("trail", near: LonLat(-80, 35)).isEmpty)                            // joining words alone
         XCTAssertEqual(ix.search("angel", near: LonLat(-80, 35)).first?.name, "Angels Landing Trail")   // a word being typed
-        XCTAssertTrue(ix.search("landing zion", near: LonLat(-80, 35)).isEmpty)                      // every word on the name
+        // a word may be the park's, as long as one is on the name
+        XCTAssertEqual(ix.search("landing zion", near: LonLat(-80, 35)).first?.name, "Angels Landing Trail")
+        XCTAssertTrue(ix.search("landing yosemite", near: LonLat(-80, 35)).isEmpty)                  // but every word somewhere
         // a park's name finds the trails in it, after any trail with the name
         XCTAssertEqual(ix.search("zion", near: LonLat(-80, 35)).first?.name, "Angels Landing Trail")
         let h = ix.search("angels landing", near: LonLat(-80, 35))[0]
@@ -90,5 +92,52 @@ final class TrailSearchIndexTests: XCTestCase {
         let ms = Date().timeIntervalSince(t) * 1000 / 4
         print("SPEED trail search, 300,000 names: ms per search", Int(ms))
         XCTAssertLessThan(ms, 2000)
+    }
+
+    func testPlacesAndTownWords() throws {
+        // The Narrows is a canyon (a place, no line); the trails beside it are trails. The Incline is in Manitou Springs.
+        let o: [String: Any] = ["v": 1, "parks": ["Zion National Park", ""], "towns": ["Springdale", "Manitou Springs"],
+            "regions": ["Utah", "Colorado"], "pkinds": ["Canyon"],
+            "name": ["The Narrows", "The Narrows Day Hike Section", "Riverside Walk", "The Incline", "Narrows Trail", "Lake Trail"],
+            "lon": [-11294700, -11294800, -11295000, -10492400, -15000000, -11295100],
+            "lat": [3730500, 3729900, 3728500, 3885700, 6100000, 3728600],
+            "bw": [10, 30, 20, 10, 20, 20], "bs": [10, 30, 20, 10, 20, 20], "be": [10, 30, 20, 10, 20, 20], "bn": [10, 30, 20, 10, 20, 20],
+            "len": [0, 9000, 3500, 1400, 2000, 2000], "park": [0, 0, 0, 1, 1, 0], "town": [0, 0, 0, 1, 1, 0],
+            "region": [0, 0, 0, 1, 0, 0], "kind": [2, 0, 0, 0, 0, 0], "pkind": [0, -1, -1, -1, -1, -1],
+            "alt": [[3, "Manitou Incline"]]]
+        var ix = TrailSearchIndex()
+        try ix.add(json: try JSONSerialization.data(withJSONObject: o))
+        let stl = LonLat(-90.6, 38.6)
+        let r = ix.search("the narrows", near: stl)
+        XCTAssertEqual(r.first?.name, "The Narrows"); XCTAssertEqual(r.first?.placeKind, "Canyon")
+        XCTAssertEqual(r.first?.placeLine, "Canyon · Zion National Park · Springdale, Utah")
+        XCTAssertTrue(r.contains { $0.name == "The Narrows Day Hike Section" && $0.placeKind == nil })
+        // near the place: trails only, nearest first; never the place itself
+        let near = ix.trailsNear(r[0].coord)
+        XCTAssertEqual(near.first?.name, "The Narrows Day Hike Section"); XCTAssertFalse(near.contains { $0.placeKind != nil })
+        XCTAssertFalse(near.contains { $0.name == "Narrows Trail" })                                   // far away
+        XCTAssertEqual(ix.search("manitou incline", near: stl).first?.name, "The Incline")             // its other name
+        // a town word beside a name word: found, ranked below full name matches
+        let z = ix.search("narrows springdale", near: stl)
+        XCTAssertEqual(Set(z.prefix(2).map(\.name)), ["The Narrows", "The Narrows Day Hike Section"])
+        XCTAssertFalse(z.contains { $0.name == "Riverside Walk" })                                       // no word on its name
+        let lake = ix.search("lake zion", near: stl)
+        XCTAssertEqual(lake.first?.name, "Lake Trail")
+    }
+
+    func testPlacesNeverCrowdOutTrails() throws {
+        var names: [String] = [], kinds: [Int] = [], pk: [Int] = []
+        for i in 0..<30 { names.append("Eagle Rock \(i)"); kinds.append(2); pk.append(0) }
+        for i in 0..<30 { names.append("Eagle Rock Trail \(i)"); kinds.append(0); pk.append(-1) }
+        let n = names.count
+        let o: [String: Any] = ["v": 1, "parks": [""], "towns": [""], "regions": ["Missouri"], "pkinds": ["Rock"], "name": names,
+            "lon": (0..<n).map { -9000000 - $0 * 100 }, "lat": [Int](repeating: 3850000, count: n),
+            "bw": [Int](repeating: 5, count: n), "bs": [Int](repeating: 5, count: n), "be": [Int](repeating: 5, count: n), "bn": [Int](repeating: 5, count: n),
+            "len": [Int](repeating: 1000, count: n), "park": [Int](repeating: 0, count: n), "town": [Int](repeating: 0, count: n),
+            "region": [Int](repeating: 0, count: n), "kind": kinds, "pkind": pk, "alt": [[Any]]()]
+        var ix = TrailSearchIndex()
+        try ix.add(json: try JSONSerialization.data(withJSONObject: o))
+        let r = ix.search("eagle rock", near: LonLat(-90, 38.5), limit: 25)
+        XCTAssertEqual(r.count, 25); XCTAssertLessThanOrEqual(r.filter { $0.placeKind != nil }.count, 8)
     }
 }

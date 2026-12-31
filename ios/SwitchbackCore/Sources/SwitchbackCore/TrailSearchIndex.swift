@@ -13,11 +13,13 @@ public struct TrailSearchIndex: Sendable {
         public var town: String
         public var region: String         // a state, "Utah / Arizona" across a line, or a country
         public var isRoute: Bool          // a named hiking route (Appalachian Trail, Pennine Way)
+        /// A named place people hike to (Canyon, Peak, Viewpoint, Waterfall, Arch, Rock, Lake…), not a trail: it has no line.
+        public var placeKind: String? = nil
         public var id: String { "\(name)|\(Int(coord.lon * 1e4))|\(Int(coord.lat * 1e4))" }
-        /// "Zion National Park · Springdale, Utah"
+        /// "Zion National Park · Springdale, Utah", with "Canyon · " first for a place
         public var placeLine: String {
             let near = town.isEmpty ? region : "\(town), \(region)"
-            return [park, near].filter { !$0.isEmpty }.joined(separator: " · ")
+            return [placeKind ?? "", park, near].filter { !$0.isEmpty }.joined(separator: " · ")
         }
         public func contains(_ p: LonLat, padDeg: Double = 0.01) -> Bool {
             box.count == 4 && p.lon >= box[0] - padDeg && p.lon <= box[2] + padDeg && p.lat >= box[1] - padDeg && p.lat <= box[3] + padDeg
@@ -27,7 +29,8 @@ public struct TrailSearchIndex: Sendable {
     public private(set) var names: [String] = []
     private var lon: [Int32] = [], lat: [Int32] = [], bw: [Int32] = [], bs: [Int32] = [], be: [Int32] = [], bn: [Int32] = [], len: [Int32] = []
     private var park: [Int32] = [], town: [Int32] = [], region: [Int32] = [], kind: [UInt8] = []
-    private var parks: [String] = [], towns: [String] = [], regions: [String] = []
+    private var parks: [String] = [], towns: [String] = [], regions: [String] = [], placeKinds: [String] = []
+    private var pkind: [Int32] = []
     private var alts: [(Int, String)] = []
     /// every word of every name (and other name), sorted, with the trails that have it: a typed word finds the
     /// words it begins in a few steps, so a keystroke never reads all the names
@@ -45,11 +48,14 @@ public struct TrailSearchIndex: Sendable {
         let base = names.count, pBase = Int32(parks.count), tBase = Int32(towns.count), rBase = Int32(regions.count)
         let lo = ints("lon"), la = ints("lat"), b0 = ints("bw"), b1 = ints("bs"), b2 = ints("be"), b3 = ints("bn"), ll = ints("len")
         let pk = ints("park"), tw = ints("town"), rg = ints("region"), kd = ints("kind")
+        let pkBase = Int32(placeKinds.count)
+        var pkd = ints("pkind"); if pkd.count != n.count { pkd = [Int32](repeating: -1, count: n.count) }
         guard [lo.count, la.count, b0.count, b1.count, b2.count, b3.count, ll.count, pk.count, tw.count, rg.count, kd.count].allSatisfy({ $0 == n.count })
         else { throw CocoaError(.fileReadCorruptFile) }
         names += n
         lon += lo; lat += la; bw += b0; bs += b1; be += b2; bn += b3; len += ll
         park += pk.map { $0 + pBase }; town += tw.map { $0 + tBase }; region += rg.map { $0 + rBase }; kind += kd.map { UInt8($0) }
+        pkind += pkd.map { $0 < 0 ? -1 : $0 + pkBase }; placeKinds += o["pkinds"] as? [String] ?? []
         parks += o["parks"] as? [String] ?? []; towns += o["towns"] as? [String] ?? []; regions += o["regions"] as? [String] ?? []
         for a in o["alt"] as? [[Any]] ?? [] {
             if a.count == 2, let i = (a[0] as? NSNumber)?.intValue, let s = a[1] as? String { alts.append((base + i, s)) }
@@ -83,7 +89,22 @@ public struct TrailSearchIndex: Sendable {
         let box = [c.lon - Double(bw[i]) / 1e4, c.lat - Double(bs[i]) / 1e4, c.lon + Double(be[i]) / 1e4, c.lat + Double(bn[i]) / 1e4]
         func s(_ a: [String], _ k: Int32) -> String { Int(k) < a.count ? a[Int(k)] : "" }
         return Hit(name: names[i], coord: c, box: box, lengthM: Double(len[i]), park: s(parks, park[i]), town: s(towns, town[i]),
-                   region: s(regions, region[i]), isRoute: kind[i] == 1)
+                   region: s(regions, region[i]), isRoute: kind[i] == 1,
+                   placeKind: kind[i] == 2 ? (pkind[i] >= 0 ? s(placeKinds, pkind[i]) : "Place") : nil)
+    }
+
+    /// Trails (not places) within `m` metres of a point, nearest first: what's near a tapped place.
+    public func trailsNear(_ p: LonLat, within m: Double = 3000, limit: Int = 12) -> [Hit] {
+        let dLat = m / 111_000, dLon = m / (111_000 * max(0.2, cos(p.lat * .pi / 180)))
+        var out: [(Int, Double)] = []
+        for i in names.indices where kind[i] != 2 {
+            let x = Double(lon[i]) / 1e5, y = Double(lat[i]) / 1e5
+            // inside its box widened by m, then the distance to its point
+            guard x + Double(be[i]) / 1e4 >= p.lon - dLon, x - Double(bw[i]) / 1e4 <= p.lon + dLon,
+                  y + Double(bn[i]) / 1e4 >= p.lat - dLat, y - Double(bs[i]) / 1e4 <= p.lat + dLat else { continue }
+            out.append((i, Geo.distance(p, LonLat(x, y))))
+        }
+        return out.sorted { $0.1 < $1.1 }.prefix(limit).map { hit($0.0) }
     }
 
     /// Best first, by the same score as search on our own trails: the exact name first wherever it is, then trails
@@ -94,15 +115,24 @@ public struct TrailSearchIndex: Sendable {
                 // a query of joining words alone ("trail") would list every trail: it finds nothing here
         let words = all.filter { !Search.joining.contains($0) }
         guard let first = words.max(by: { $0.count < $1.count }), first.count >= 3 || words.joined().count >= 4 else { return [] }
-        var cand = trails(withWordStarting: first)
-        for w in words where w != first && cand.count > 2000 { cand.formIntersection(trails(withWordStarting: w)) }
+        // a trail whose name has a word that a query word begins; the other words may be in its park or town
+        // ("Manitou Incline" is The Incline in Manitou Springs), but at least one is in its name
+        var cand = Set<Int32>()
+        for w in Set(words) { cand.formUnion(trails(withWordStarting: w)) }
         let altOf = Dictionary(alts.filter { cand.contains(Int32($0.0)) }.map { ($0.0, [$0.1]) }, uniquingKeysWith: +)
+        func s(_ a: [String], _ k: Int32) -> String { Int(k) < a.count && k >= 0 ? a[Int(k)] : "" }
         var found: [(Int, Int)] = []
         for c in cand {
             let i = Int(c)
-            let s = Search.score(query, name: names[i], place: "")
-            if s > 0 { found.append((i, s)); continue }
-            if let a = altOf[i]?.map({ Search.score(query, name: $0, place: "") }).max(), a > 0 { found.append((i, a - 1)) }
+            let place = s(parks, park[i]) + " " + s(towns, town[i])
+            let nameScore = Search.score(query, name: names[i], place: "")
+            if nameScore > 0 { found.append((i, nameScore)); continue }
+            let alt = altOf[i]?.map({ Search.score(query, name: $0, place: "") }).max() ?? 0
+            if alt > 0 { found.append((i, alt - 1)); continue }
+            // with its place: ranked below any full name match, each word on the name still counting for the order
+            let withPlace = ([names[i]] + (altOf[i] ?? [])).filter { n in let f = Search.fold(n); return words.contains { f.contains($0) } }
+                .map { Search.score(query, name: $0, place: place) }.max() ?? 0
+            if withPlace > 0 { found.append((i, max(2, min(withPlace, 99) - 60))) }
         }
         // no trail with those words: the trails in a park with them ("Starved Rock", "Hocking Hills"), ranked after names
         if found.isEmpty {
@@ -123,10 +153,12 @@ public struct TrailSearchIndex: Sendable {
         }
         // trails our own data has there are hidden here (our card answers for them), before the limit, so a common
         // word near a built area still shows trails elsewhere
-        var out: [Hit] = []
+        // places at most a third of the list, so they never crowd out trails
+        var out: [Hit] = [], places = 0
         for r in ranked where out.count < limit {
             let h = hit(r.0)
             if let own, own.has(h) { continue }
+            if h.placeKind != nil { if places >= max(3, limit / 3) { continue }; places += 1 }
             out.append(h)
         }
         return out
