@@ -89,7 +89,7 @@ public struct TrailSearchIndex: Sendable {
     /// Best first, by the same score as search on our own trails: the exact name first wherever it is, then trails
     /// within 50 km of `near`, then the better match, then the nearer. A name needs every word of the query
     /// (joining words like "trail" and "to" aside). With no such name, the trails in a park whose name has them.
-    public func search(_ query: String, near: LonLat, limit: Int = 40) -> [Hit] {
+    public func search(_ query: String, near: LonLat, limit: Int = 40, hiding own: OwnTrails? = nil) -> [Hit] {
         let all = Search.fold(query).split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
                 // a query of joining words alone ("trail") would list every trail: it finds nothing here
         let words = all.filter { !Search.joining.contains($0) }
@@ -121,6 +121,35 @@ public struct TrailSearchIndex: Sendable {
             if a.1 != b.1 { return a.1 > b.1 }
             return a.2 < b.2
         }
-        return ranked.prefix(limit).map { hit($0.0) }
+        // trails our own data has there are hidden here (our card answers for them), before the limit, so a common
+        // word near a built area still shows trails elsewhere
+        var out: [Hit] = []
+        for r in ranked where out.count < limit {
+            let h = hit(r.0)
+            if let own, own.has(h) { continue }
+            out.append(h)
+        }
+        return out
+    }
+}
+
+/// The trails in Switchback's own data (built squares and regions), by name and place: a search result is hidden
+/// only where our data has a trail of that name at that place, never for being inside a square's box (a square is a
+/// rectangle filled from one state, so the next state's side of it, and trails our data lacks, would vanish).
+public struct OwnTrails: Sendable {
+    private var byKey: [String: [LonLat]] = [:]
+    public init(_ items: [(name: String, at: LonLat)]) {
+        for (n, p) in items { let k = Self.key(n); if !k.isEmpty { byKey[k, default: []].append(p) } }
+    }
+    /// "Peralta Trail #102" and "Peralta Trail" read the same: case, accents, "trail", "the" and trail numbers aside.
+    public static func key(_ name: String) -> String {
+        Search.fold(name).split(whereSeparator: { !$0.isLetter && !$0.isNumber })
+            .map(String.init).filter { !["trail", "trails", "the", "tr", "trl"].contains($0) && !$0.allSatisfy(\.isNumber) }
+            .joined(separator: " ")
+    }
+    /// Ours has it: a trail of the same name within 3 km of the result's point, or inside its box widened by 1 km.
+    public func has(_ h: TrailSearchIndex.Hit) -> Bool {
+        guard let ps = byKey[Self.key(h.name)] else { return false }
+        return ps.contains { Geo.distance($0, h.coord) <= 3000 || h.contains($0, padDeg: 0.01) }
     }
 }

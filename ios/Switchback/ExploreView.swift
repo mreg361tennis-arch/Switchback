@@ -684,8 +684,8 @@ struct ExploreView: View {
             ForEach(Array(found.loops.prefix(showAllLoops ? 60 : 3).enumerated()), id: \.element.id) { i, t in resultRow(t, rank: 100 + i) }
         }
         let elsewhere = store.searchAreaNames(query, near: center)
-        // trails beyond our squares, from the country-wide name list (none inside a square: the square answers there)
-        let world = worldSearch.search(query, near: center, areas: store.areas)
+        // trails from the country-wide name list that our own data doesn't have there (where it does, our card is above)
+        let world = worldSearch.search(query, near: center, store: store)
         if found.trails.isEmpty && found.loops.isEmpty && elsewhere.isEmpty && world.isEmpty {
             Text("No trails match \u{201C}\(query)\u{201D}.").foregroundStyle(.secondary)
         }
@@ -695,7 +695,7 @@ struct ExploreView: View {
         }
         if !world.isEmpty {
             Text("More trails").font(.headline)
-            Text("Outside the areas Switchback has built. A tap draws a simple version from live OpenStreetMap.")
+            Text("Not in Switchback\u{2019}s own trail data. A tap draws a simple version from live OpenStreetMap.")
                 .font(.caption).foregroundStyle(.secondary)
             if let p = worldSearch.problem { Text(p).font(.caption).foregroundStyle(.orange) }
             ForEach(world) { h in worldRow(h) }

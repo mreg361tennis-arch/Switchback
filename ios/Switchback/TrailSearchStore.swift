@@ -1,7 +1,7 @@
 import Foundation
 import SwitchbackCore
 
-/// Search for trails anywhere in the US (and the other countries in the files), beyond the squares we built.
+/// Search for trails anywhere in the US (and the other countries in the files) that our own data doesn't have.
 /// The names come from a file built from OpenStreetMap; a tapped trail outside our squares gets a simple card
 /// made from OpenStreetMap's live lines, measured on the phone, and labeled as that.
 @MainActor
@@ -53,16 +53,23 @@ final class TrailSearchStore: ObservableObject {
         index = ix
     }
 
-    /// Trails outside our squares (inside one, the square's own trails and names answer, never this list).
-    func search(_ q: String, near: LonLat, areas: [RegionIndexEntry]) -> [TrailSearchIndex.Hit] {
+    /// Trails our own data doesn't have at that place (where it does, our own search answers with our card).
+    func search(_ q: String, near: LonLat, store: DataStore) -> [TrailSearchIndex.Hit] {
         guard index.count > 0 else { return [] }
         // the list redraws often while she types: the same query near the same place is read once
-        let key = "\(q)|\(Int(near.lon * 20))|\(Int(near.lat * 20))|\(areas.count)|\(index.count)"
+        let ownKey = store.areaNames.count &+ store.trails.count
+        if ownKey != lastOwnKey {
+            var items: [(name: String, at: LonLat)] = store.areaNames.filter { !$0.trailId.isEmpty }.map { ($0.name, $0.coord) }
+            for t in store.trails where !t.coords.isEmpty { items.append((t.name, t.start)); items.append((t.name, t.coords[t.coords.count / 2])) }
+            own = OwnTrails(items); lastOwnKey = ownKey; lastKey = ""
+        }
+        let key = "\(q)|\(Int(near.lon * 20))|\(Int(near.lat * 20))|\(index.count)"
         if key == lastKey { return lastHits }
         lastKey = key
-        lastHits = index.search(q, near: near, limit: 60).filter { h in !areas.contains { $0.contains(h.coord) } }.prefix(25).map { $0 }
+        lastHits = index.search(q, near: near, limit: 25, hiding: own)
         return lastHits
     }
+    private var own = OwnTrails([]), lastOwnKey = -1
     private var lastKey = "", lastHits: [TrailSearchIndex.Hit] = []
 
     /// The simple card for a trail outside our squares: OpenStreetMap's lines with that name in the trail's box,
@@ -91,7 +98,7 @@ final class TrailSearchStore: ObservableObject {
         t.source = "osm-live"
         t.subtitle = "Simple version from live OpenStreetMap"
         let part = wide || Geo.length(line) < 0.8 * h.lengthM
-        t.matchNote = "Simple version from live OpenStreetMap, outside the areas Switchback has built. The line is OpenStreetMap's "
+        t.matchNote = "Simple version from live OpenStreetMap: Switchback's own trail data doesn't have this trail here. The line is OpenStreetMap's "
             + "pieces named \(h.name) joined into one\(part ? ", and it is only part of the trail: the part around where it was found" : "")"
             + ". Distance is measured on that line; climb is from terrain tiles. No trailhead, parking or loop checks were made."
         store.addExternal(t)

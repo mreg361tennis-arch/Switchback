@@ -45,6 +45,37 @@ final class TrailSearchIndexTests: XCTestCase {
         XCTAssertTrue(h.contains(LonLat(-112.95, 37.271)))
     }
 
+    func testHiddenOnlyWhereOurOwnDataHasTheTrail() throws {
+        // a Missouri square's box reaches into Illinois (mo-n38w91 is -91 to -90, 38 to 39): an Illinois trail there
+        // that our Missouri data lacks still shows; a trail our square has is hidden (our card answers), a namesake far away isn't
+        var ix = TrailSearchIndex()
+        try ix.add(json: doc([
+            ("Goat Cliff Trail", -90.41, 38.97, "Pere Marquette State Park", "Grafton", "Illinois", 0),
+            ("Al Foster Trail", -90.62, 38.54, "", "Sherman", "Missouri", 0),
+            ("Al Foster Trail", -84.0, 40.0, "", "Lima", "Ohio", 0),
+            ("Peralta Trail #102", -111.35, 33.40, "Superstition Wilderness", "Gold Canyon", "Arizona", 0)]))
+        let own = OwnTrails([(name: "Al Foster Trail", at: LonLat(-90.624987, 38.543065)), (name: "Peralta Trail", at: LonLat(-111.348, 33.398))])
+        let stl = LonLat(-90.6, 38.6)
+        XCTAssertEqual(ix.search("goat cliff", near: stl, hiding: own).first?.region, "Illinois")
+        XCTAssertEqual(ix.search("al foster", near: stl, hiding: own).map(\.region), ["Ohio"])
+        XCTAssertTrue(ix.search("peralta", near: LonLat(-111.4, 33.4), hiding: own).isEmpty)      // "#102" and "Trail" aside
+    }
+
+    func testACommonWordNearABuiltAreaStillShowsTrailsElsewhere() throws {
+        // 80 "Creek" trails our own data has near St. Louis, and one it doesn't, far away: the hidden ones don't use up the list
+        var rows: [(String, Double, Double, String, String, String, Int)] = []
+        var ownItems: [(name: String, at: LonLat)] = []
+        for i in 0..<80 {
+            let p = LonLat(-90.6 + Double(i) * 0.01, 38.6)
+            rows.append(("Creek \(i) Trail", p.lon, p.lat, "", "Eureka", "Missouri", 0)); ownItems.append((name: "Creek \(i) Trail", at: p))
+        }
+        rows.append(("Creek Bend Trail", -105.0, 40.0, "", "Lyons", "Colorado", 0))
+        var ix = TrailSearchIndex()
+        try ix.add(json: doc(rows))
+        let hits = ix.search("creek", near: LonLat(-90.6, 38.6), limit: 25, hiding: OwnTrails(ownItems))
+        XCTAssertEqual(hits.map(\.name), ["Creek Bend Trail"])
+    }
+
     func testSpeedOnALargeIndex() throws {
         var rows: [(String, Double, Double, String, String, String, Int)] = []
         let words = ["Ridge", "Creek", "Canyon", "Lake", "Falls", "Pine", "Oak", "Cedar", "Bear", "Eagle", "Hollow", "Mesa"]
