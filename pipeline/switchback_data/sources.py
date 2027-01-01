@@ -188,8 +188,10 @@ def nps_trails(bbox) -> List[dict]:
 
 def usfs_trails(bbox) -> List[dict]:
     return arcgis_query(USFS_TRAILS, bbox, "trail_name,trail_no,trail_type,admin_org,managing_org,"
-                                         "hiker_pedestrian_managed,hiker_pedestrian_accpt,trail_class,"
-                                         "national_trail_designation,gis_miles")
+                                         "hiker_pedestrian_managed,hiker_pedestrian_accpt,hiker_pedestrian_accpt_disc,"
+                                         "terra_motorized,motorcycle_managed,motorcycle_accpt,motorcycle_accpt_disc,"
+                                         "atv_managed,atv_accpt,atv_accpt_disc,fourwd_managed,fourwd_accpt,fourwd_accpt_disc,"
+                                         "trail_class,national_trail_designation,gis_miles")
 
 
 USGS_TRAILS = "https://carto.nationalmap.gov/arcgis/rest/services/transportation/MapServer/37/query"
@@ -198,7 +200,7 @@ USGS_TRAILS = "https://carto.nationalmap.gov/arcgis/rest/services/transportation
 def nps_trails_from_usgs(bbox) -> List[dict]:
     """The Park Service's trail lines as USGS's National Map serves them (its trails layer, public domain), shaped
     like the NPS service's features, for when the NPS service doesn't answer."""
-    feats = arcgis_query(USGS_TRAILS, bbox, "name,namealternate,trailtype,hikerpedestrian,sourceoriginator,primarytrailmaintainer",
+    feats = arcgis_query(USGS_TRAILS, bbox, "name,namealternate,trailtype,hikerpedestrian,motorcycle,ohvover50inches,ohvisorunder50inches,sourceoriginator,primarytrailmaintainer",
                          where="sourceoriginator='National Park Service'")
     out = []
     for f in feats:
@@ -210,7 +212,7 @@ def nps_trails_from_usgs(bbox) -> List[dict]:
                     "properties": {"TRLNAME": nm, "TRLALTNAME": p.get("namealternate") or "", "MAPLABEL": nm,
                                    "UNITCODE": "", "UNITNAME": "", "TRLSTATUS": "", "PUBLICDISPLAY": "",
                                    "trailtype": p.get("trailtype") or "", "hikerpedestrian": p.get("hikerpedestrian") or "",
-                                   "VIA": "USGS National Map"}})
+                                   **{k: p.get(k) or "" for k in ("motorcycle", "ohvover50inches", "ohvisorunder50inches")}, "VIA": "USGS National Map"}})
     return out
 
 
@@ -261,7 +263,7 @@ def missing_from(answer: List[dict], copy: List[dict], near_m: float = 30.0, cov
 def usfs_trails_from_usgs(bbox) -> List[dict]:
     """The Forest Service's trail lines from USGS's National Map, shaped like the Forest Service service's
     features, for when that service doesn't answer."""
-    feats = arcgis_query(USGS_TRAILS, bbox, "name,trailnumber,trailtype,hikerpedestrian,sourceoriginator,primarytrailmaintainer,lengthmiles",
+    feats = arcgis_query(USGS_TRAILS, bbox, "name,trailnumber,trailtype,hikerpedestrian,motorcycle,ohvover50inches,ohvisorunder50inches,sourceoriginator,primarytrailmaintainer,lengthmiles",
                          where="sourceoriginator='U.S. Forest Service'")
     out = []
     for f in feats:
@@ -273,7 +275,7 @@ def usfs_trails_from_usgs(bbox) -> List[dict]:
                     "properties": {"trail_name": nm, "trail_no": p.get("trailnumber") or "",
                                    "trail_type": (p.get("trailtype") or "").upper(), "admin_org": "",
                                    "gis_miles": p.get("lengthmiles"), "hikerpedestrian": p.get("hikerpedestrian") or "",
-                                   "via": "USGS National Map"}})
+                                   **{k: p.get(k) or "" for k in ("motorcycle", "ohvover50inches", "ohvisorunder50inches")}, "via": "USGS National Map"}})
     return out
 
 
@@ -282,14 +284,15 @@ AZ_STATE_PARKS = ("https://services1.arcgis.com/KbxwQRRfWyEYLgp4/arcgis/rest/ser
                   "Arizona_State_Parks_and_Trails_Freedom_250/FeatureServer/62/query")
 NPS_POIS = ("https://mapservices.nps.gov/arcgis/rest/services/NationalDatasets/NPS_Public_POIs/FeatureServer/0/query",
             "https://mapservices.nps.gov/arcgis/rest/services/NationalDatasets/NPS_Public_POIs_Geographic/FeatureServer/0/query")
-_NOT_HIKING = re.compile(r"snowmobil|\bohv\b|\borv\b|\batv\b|\butv\b|motor|jeep|4x4|water trail|canoe|kayak|paddl|"
-                         r"enduro|race|bike only|ski\b|road\b|\bproposed\b", re.I)
+# names that say a line isn't for walking; "jeep" and "road" alone don't (the line's own fields decide, trails.py)
+_NOT_HIKING = re.compile(r"snowmobil|\bohv\b|\borv\b|\batv\b|\butv\b|motori[sz]ed|motorcycle|4x4|water trail|canoe|kayak|paddl|"
+                         r"enduro|race|bike only|ski\b|\bproposed\b", re.I)
 
 
 def usgs_trails(bbox) -> List[dict]:
     """USGS National Digital Trails (public domain) where walking is allowed, from originators other than the Park
     Service and the Forest Service (their own services already give those)."""
-    feats = arcgis_query(USGS_TRAILS, bbox, "name,namealternate,trailnumber,hikerpedestrian,trailtype,sourceoriginator",
+    feats = arcgis_query(USGS_TRAILS, bbox, "name,namealternate,trailnumber,hikerpedestrian,motorcycle,ohvover50inches,ohvisorunder50inches,trailtype,sourceoriginator",
                          where="hikerpedestrian IN ('Yes','Y') AND trailtype='Terra Trail'")
     out = []
     for f in feats:
@@ -299,7 +302,8 @@ def usgs_trails(bbox) -> List[dict]:
         if not nm or _NOT_HIKING.search(nm) or org in ("National Park Service", "U.S. Forest Service"):
             continue
         out.append({"type": "Feature", "geometry": f.get("geometry"),
-                    "properties": {"name": nm, "org": org, "hikerpedestrian": "Yes"}})
+                    "properties": {"name": nm, "org": org, "hikerpedestrian": "Yes",
+                                   **{k: p.get(k) or "" for k in ("motorcycle", "ohvover50inches", "ohvisorunder50inches")}}})
     return out
 
 
