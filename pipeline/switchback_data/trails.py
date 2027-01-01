@@ -121,14 +121,16 @@ def on_vehicle_roads(trails: List[dict], roads: Sequence[Sequence[Coord]], sourc
     return keep, out
 
 
-def hiker_use(p: dict) -> bool:
+def hiker_use(p: dict, accepted: bool = True) -> bool:
     """The line's own fields say hikers use it: NPS TRLUSE Hiker/Pedestrian, USGS hikerpedestrian Yes, or a Forest
-    Service hiker season (01/01-12/31), managed or accepted."""
+    Service hiker season (01/01-12/31): managed, or with `accepted` also merely accepted. Only a managed season
+    exempts a line from the rule on lines lying on roads open to vehicles (Jan 1 2027 test: an accepted season
+    brought back Terry Flat Trail, a road, and the Great Western Trail, a motor route)."""
     use = str(p.get("TRLUSE") or "").lower()
+    keys = ("hiker_pedestrian_managed", "hiker_pedestrian_accpt", "hiker_pedestrian_accpt_disc") if accepted else ("hiker_pedestrian_managed",)
     return ("hiker" in use or "pedestrian" in use or str(p.get("hikerpedestrian") or "").lower() in ("yes", "y")
             or str(p.get("Foot") or p.get("foot") or "").lower() in ("yes", "y")
-            or any(_DATE.match(str(p.get(k) or "")) for k in ("hiker_pedestrian_managed", "hiker_pedestrian_accpt",
-                                                             "hiker_pedestrian_accpt_disc")))
+            or any(_DATE.match(str(p.get(k) or "")) for k in keys))
 
 
 def motor_use(p: dict) -> bool:
@@ -216,7 +218,7 @@ def collect_candidates(osm_named: Dict[str, List], osm_routes: Dict[str, List],
         g = ("nps", k, str(p.get("UNITCODE") or ""))
         groups[g] += lines_from_feature(f)
         names[g] = nm
-        metas[g] = {"unit": p.get("UNITCODE"), "unit_name": p.get("UNITNAME"), "hiker": hiker_use(p) or metas.get(g, {}).get("hiker", False)}
+        metas[g] = {"unit": p.get("UNITCODE"), "unit_name": p.get("UNITNAME"), "hiker": hiker_use(p, accepted=False) or metas.get(g, {}).get("hiker", False)}
     for f in usfs:
         p = f.get("properties", {})
         nm = p.get("trail_name")
@@ -233,7 +235,7 @@ def collect_candidates(osm_named: Dict[str, List], osm_routes: Dict[str, List],
         g = ("usfs", k, str(p.get("trail_no") or ""))
         groups[g] += lines_from_feature(f)
         names[g] = nm
-        metas[g] = {"trail_no": p.get("trail_no"), "admin_org": p.get("admin_org"), "hiker": hiker_use(p) or metas.get(g, {}).get("hiker", False)}
+        metas[g] = {"trail_no": p.get("trail_no"), "admin_org": p.get("admin_org"), "hiker": hiker_use(p, accepted=False) or metas.get(g, {}).get("hiker", False)}
     for src, feats in (extra or {}).items():
         for f in feats:
             nm = (f.get("properties") or {}).get("name")
@@ -248,7 +250,7 @@ def collect_candidates(osm_named: Dict[str, List], osm_routes: Dict[str, List],
             groups[g] += lines_from_feature(f)
             names[g] = nm
             metas[g] = {"org": (f.get("properties") or {}).get("org"),
-                        "hiker": hiker_use(f.get("properties") or {}) or metas.get(g, {}).get("hiker", False)}
+                        "hiker": hiker_use(f.get("properties") or {}, accepted=False) or metas.get(g, {}).get("hiker", False)}
     for g, segs in groups.items():
         src, k = g[0], g[1]
         if k:
