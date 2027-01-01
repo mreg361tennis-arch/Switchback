@@ -5,7 +5,7 @@ import json
 import os
 import subprocess
 import time
-from typing import Dict, List, Sequence, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple
 
 import re
 import requests
@@ -62,17 +62,83 @@ def osm_extract(cache: str, bbox: Sequence[float], url: str = GEOFABRIK_AZ, regi
 
 
 def arcgis_query(url: str, bbox: Sequence[float], out_fields: str, where: str = "1=1",
-                 page: int = 1000) -> List[dict]:
-    """Paged envelope query returning GeoJSON features in WGS84. Checks the total against the server's own
-    count and retries with smaller pages if pages came back short (Dec 22 2026: one run got 51 of 427)."""
+                 page: int = 200) -> List[dict]:
+    """Every feature in the envelope, as GeoJSON in WGS84, or an error: never a short answer.
+
+    Asks the service for the ids of every matching feature first (an answer that isn't limited by its page size),
+    then fetches them by id in that fixed order and checks that each one came back. Paging with resultOffset and no
+    order can repeat some features and skip others on some servers, and the old check (total against the count)
+    passed such an answer (Jan 1 2027). A service that leaves ids out after retries raises, so the build keeps the
+    live square rather than publish the short answer."""
+    ids, oid = _arcgis_ids(url, bbox, where)
+    if ids is None:
+        # a layer that doesn't give ids: the old way, pages checked against the count
+        return _arcgis_paged_checked(url, bbox, out_fields, where)
+    got: Dict[int, dict] = {}
+    for attempt in range(3):
+        todo = [i for i in ids if i not in got]
+        for k in range(0, len(todo), page):
+            chunk = todo[k:k + page]
+            fields = out_fields if out_fields.strip() == "*" or oid in out_fields.split(",") else out_fields + "," + oid
+            data = _arcgis_get(url, {"objectIds": ",".join(str(i) for i in chunk), "outFields": fields,
+                                     "outSR": "4326", "returnGeometry": "true", "f": "geojson"})
+            for f in data.get("features", []):
+                fid = f.get("id")
+                if fid is None:
+                    fid = (f.get("properties") or {}).get(oid)
+                if fid is not None:
+                    got[int(fid)] = f
+        if len(got) >= len(ids):
+            break
+        print(f"{url}: {len(got)} of {len(ids)} features after try {attempt + 1}; asking again for the rest", flush=True)
+        time.sleep(5 * (attempt + 1))
+    missing = [i for i in ids if i not in got]
+    if missing:
+        raise RuntimeError(f"{url}: only {len(got)} of {len(ids)} features after retries (ids left out: {missing[:10]})")
+    return [got[i] for i in ids]
+
+
+def _arcgis_get(url: str, params: dict) -> dict:
+    for attempt in range(4):
+        try:
+            r = requests.get(url, params=params, timeout=120, headers=UA)
+            r.raise_for_status()
+            data = r.json()
+            if "error" in data:
+                raise RuntimeError(f"{url}: {data['error']}")
+            return data
+        except Exception:
+            if attempt == 3:
+                raise
+            time.sleep(3 * (attempt + 1))
+    return {}
+
+
+def _arcgis_ids(url: str, bbox, where: str):
+    """The sorted ids of every feature matching, and the id field's name; (None, None) if the layer won't say."""
+    try:
+        data = _arcgis_get(url, {"where": where, "geometry": ",".join(str(v) for v in bbox),
+                                 "geometryType": "esriGeometryEnvelope", "inSR": "4326",
+                                 "spatialRel": "esriSpatialRelIntersects", "returnIdsOnly": "true", "f": "json"})
+    except Exception as e:
+        raise RuntimeError(f"{url}: no list of ids: {e}")
+    ids = data.get("objectIds")
+    if ids is None and "objectIdFieldName" not in data:
+        return None, None
+    return sorted(int(i) for i in (ids or [])), data.get("objectIdFieldName") or "OBJECTID"
+
+
+def _arcgis_paged_checked(url: str, bbox, out_fields: str, where: str) -> List[dict]:
     expected = arcgis_count(url, bbox, where)
-    for size in (page, 200, 100):
+    if expected is None:
+        raise RuntimeError(f"{url}: gives neither ids nor a count, so a short answer couldn't be told")
+    for size in (1000, 200, 100):
         feats = _arcgis_pages(url, bbox, out_fields, where, size)
-        if expected is None or len(feats) >= expected:
+        if len(feats) == expected:
             return feats
         print(f"{url}: got {len(feats)} of {expected} features with page size {size}; retrying", flush=True)
         time.sleep(5)
-    raise RuntimeError(f"{url}: only {len(feats)} of {expected} features after retries")
+    raise RuntimeError(f"{url}: {len(feats)} features, not the {expected} the service counts, after retries")
 
 
 def arcgis_count(url: str, bbox, where: str = "1=1"):
@@ -90,31 +156,10 @@ def _arcgis_pages(url: str, bbox, out_fields: str, where: str, page: int) -> Lis
     feats: List[dict] = []
     offset = 0
     while True:
-        params = {
-            "where": where,
-            "geometry": ",".join(str(v) for v in bbox),
-            "geometryType": "esriGeometryEnvelope",
-            "inSR": "4326",
-            "spatialRel": "esriSpatialRelIntersects",
-            "outFields": out_fields,
-            "outSR": "4326",
-            "returnGeometry": "true",
-            "resultOffset": str(offset),
-            "resultRecordCount": str(page),
-            "f": "geojson",
-        }
-        for attempt in range(4):
-            try:
-                r = requests.get(url, params=params, timeout=120, headers=UA)
-                r.raise_for_status()
-                data = r.json()
-                break
-            except Exception:
-                if attempt == 3:
-                    raise
-                time.sleep(3 * (attempt + 1))
-        if "error" in data:
-            raise RuntimeError(f"{url}: {data['error']}")
+        data = _arcgis_get(url, {
+            "where": where, "geometry": ",".join(str(v) for v in bbox), "geometryType": "esriGeometryEnvelope",
+            "inSR": "4326", "spatialRel": "esriSpatialRelIntersects", "outFields": out_fields, "outSR": "4326",
+            "returnGeometry": "true", "resultOffset": str(offset), "resultRecordCount": str(page), "f": "geojson"})
         batch = data.get("features", [])
         feats.extend(batch)
         exceeded = data.get("exceededTransferLimit") or data.get("properties", {}).get("exceededTransferLimit")
@@ -169,10 +214,24 @@ def nps_trails_from_usgs(bbox) -> List[dict]:
     return out
 
 
-def missing_from(answer: List[dict], copy: List[dict], near_m: float = 30.0, covered: float = 0.5) -> List[dict]:
+def _trail_name_key(n: str) -> str:
+    n = re.sub(r"#\s*\w+", " ", (n or "").lower())
+    return " ".join(w for w in re.findall(r"[a-z0-9]+", n) if w not in ("trail", "trails", "tr", "no"))
+
+
+def missing_from(answer: List[dict], copy: List[dict], near_m: float = 30.0, covered: float = 0.5,
+                 name_field: Optional[str] = None) -> List[dict]:
     """The lines of `copy` (USGS's copy of an agency's trails) that the agency's own `answer` leaves out: under
     `covered` of the line lies within `near_m` of any answered line. A service can answer for some parks and
-    silently leave others out, so its answer is topped up from the copy, never replaced."""
+    silently leave others out, so its answer is topped up from the copy, never replaced.
+
+    With `name_field`, a copy line whose name the answer already has is never added: the agency has that trail, and
+    the copy's line for it is an older or other alignment that would be stitched onto the agency's line under the
+    same name (Jan 1 2027: Kentucky Camp #164, 16.9 mi from the Forest Service, listed as 19.2 mi with the copy's
+    4.8 mi line joined to it)."""
+    if name_field:
+        have_names = {_trail_name_key((f.get("properties") or {}).get(name_field) or "") for f in answer}
+        copy = [f for f in copy if _trail_name_key((f.get("properties") or {}).get(name_field) or "") not in have_names]
     from shapely.geometry import LineString
     from shapely.ops import unary_union
     import math as _m
