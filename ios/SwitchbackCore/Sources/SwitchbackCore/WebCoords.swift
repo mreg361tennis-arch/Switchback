@@ -28,8 +28,12 @@ public enum WebCoords {
     /// Latitude and longitude pairs in a text: "51.32684, -116.1834", "51.3266° N, 116.1834° W", "N 51.32664 W 116.18344",
     /// "N 36° 14.123' W 112° 3.456'", "51°19'36.6\"N 116°11'00.4\"W". Each number needs at least three decimals (or
     /// seconds), so years and distances aren't read as places.
-    public static func extract(_ text: String) -> [LonLat] {
+    public static func extract(_ raw: String) -> [LonLat] {
         var out: [LonLat] = []
+        // links print pairs as "45.49585%2C-121.82248"; typeset pages use curly quotes for minutes and seconds
+        let text = raw.replacingOccurrences(of: "%2C", with: ",", options: .caseInsensitive).replacingOccurrences(of: "%20", with: " ")
+            .replacingOccurrences(of: "\u{2019}", with: "'").replacingOccurrences(of: "\u{2018}", with: "'")
+            .replacingOccurrences(of: "\u{201D}", with: "\"").replacingOccurrences(of: "\u{201C}", with: "\"")
         let ns = text as NSString
         func d(_ m: NSTextCheckingResult, _ i: Int) -> String? {
             let r = m.range(at: i); return r.location == NSNotFound ? nil : ns.substring(with: r)
@@ -63,6 +67,12 @@ public enum WebCoords {
         for m in (try? NSRegularExpression(pattern: hd, options: [.caseInsensitive]))?.matches(in: text, range: NSRange(location: 0, length: ns.length)) ?? [] {
             guard let a = d(m, 2).flatMap(Double.init), let b = d(m, 4).flatMap(Double.init) else { continue }
             add(sign(a, d(m, 1)), sign(b, d(m, 3)))
+        }
+        // map links: "lat=40.3119&lon=-105.6457", "!3d37.7349161!4d-119.5665017"
+        let kv = #"\blat(?:itude)?=(-?\d{1,2}\.\d{3,})&(?:amp;)?(?:lon|lng|long|longitude)=(-?\d{1,3}\.\d{3,})|!3d(-?\d{1,2}\.\d{3,})!4d(-?\d{1,3}\.\d{3,})"#
+        for m in (try? NSRegularExpression(pattern: kv, options: [.caseInsensitive]))?.matches(in: text, range: NSRange(location: 0, length: ns.length)) ?? [] {
+            if let a = d(m, 1).flatMap(Double.init), let b = d(m, 2).flatMap(Double.init) { add(a, b) }
+            if let a = d(m, 3).flatMap(Double.init), let b = d(m, 4).flatMap(Double.init) { add(a, b) }
         }
         // decimal degrees, hemisphere after or a sign: "51.3266° N, 116.1834° W", "51.32684, -116.1834"
         let dd = num + #"\s*°?\s*([NS])?\s*[,;/ ]\s*"# + num + #"\s*°?\s*([EW])?"#
@@ -105,9 +115,12 @@ public enum WebCoords {
     }
 
     /// Where the printed points agree. `keep` says whether a point lies where the page says the hike is (its state or
-    /// country); `anchors` are the places our list or map gives for the hike's name.
+    /// country); `anchors` are the places our list or map gives for the hike's name. One site alone counts only where
+    /// those places are all one spot: with a common name ("Lost Lake Trail", found all over a state) one site's point
+    /// lands near one of them by chance, so two sites must agree.
     public static func verdict(_ sightings: [Sighting], anchors: [LonLat], keep: (LonLat) -> Bool = { _ in true }) -> [Verdict] {
         let s = sightings.filter { keep($0.point) }
+        let oneSpot = !anchors.isEmpty && anchors.allSatisfy { Geo.distance($0, anchors[0]) <= 5_000 }
         guard !s.isEmpty else { return [.none] }
         var found: [Verdict] = []
         func add(_ p: LonLat, _ sites: [String]) {
@@ -120,7 +133,7 @@ public enum WebCoords {
                 let all = [a] + others
                 let c = LonLat(all.map(\.point.lon).reduce(0, +) / Double(all.count), all.map(\.point.lat).reduce(0, +) / Double(all.count))
                 add(c, Array(Set(all.map(\.host))).sorted())
-            } else if anchors.contains(where: { Geo.distance($0, a.point) <= anchorMaxM }) {
+            } else if oneSpot, anchors.contains(where: { Geo.distance($0, a.point) <= anchorMaxM }) {
                 add(a.point, [a.host])
             }
         }

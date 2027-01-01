@@ -154,5 +154,22 @@ final class WebCoordsTests: XCTestCase {
         XCTAssertEqual(PlaceRegion.country(ofPage: "Alberta"), "Canada")
         XCTAssertNil(PlaceRegion.country(ofPage: "Lombardy"))
     }
+
+    func testACommonNameNeedsTwoSites() {
+        // "Lost Lake Trail": the name list has it all over Oregon; one site's point near one of them proves nothing
+        let lists = [LonLat(-121.8225, 45.4958), LonLat(-123.5787, 45.8265), LonLat(-124.4296, 43.0233)]
+        let one = [WebResult(url: "https://trailsdirectory.com/x", text: "Trailhead coordinates: 43.02328, -124.42958")]
+        XCTAssertEqual(WebCoords.verdict(WebCoords.sightings(one), anchors: lists), [.disagreed(count: 1)])
+        XCTAssertEqual(WebCoords.verdict(WebCoords.sightings(one), anchors: [lists[2]]).count, 1)
+        if case .agreed = WebCoords.verdict(WebCoords.sightings(one), anchors: [lists[2]])[0] {} else { XCTFail() }
+    }
+
+    func testLinksAndTypesetPoints() {
+        XCTAssertEqual(WebCoords.extract("destination=45.49585%2C-121.82248").count, 1)
+        XCTAssertEqual(WebCoords.extract("forecast?lat=40.311932952575&lon=-105.645692702295").first?.lat ?? 0, 40.3119, accuracy: 1e-3)
+        XCTAssertEqual(WebCoords.extract("data=!3d37.7349161!4d-119.5665017").first?.lon ?? 0, -119.5665, accuracy: 1e-3)
+        let p = WebCoords.extract("Point GPS : 48\u{B0}49\u{2019}29.7\u{2033}N 3\u{B0}28\u{2019}48.7\u{2033}W").first
+        XCTAssertEqual(p?.lat ?? 0, 48.8249, accuracy: 1e-3); XCTAssertEqual(p?.lon ?? 0, -3.4802, accuracy: 1e-3)
+    }
 }
 
