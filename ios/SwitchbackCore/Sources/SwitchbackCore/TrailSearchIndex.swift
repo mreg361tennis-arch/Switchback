@@ -130,27 +130,6 @@ public struct TrailSearchIndex: Sendable {
                    placeKind: kind[i] == 2 ? (pkind[i] >= 0 ? s(placeKinds, pkind[i]) : "Place") : nil)
     }
 
-    /// Places in the list (trails, named places and parks) whose name or other name has every word of `part`, in the
-    /// page's state or country: a source for placing a hike (0.7.6). Park or town words alone never count.
-    public func named(_ part: String, region: String?, limit: Int = 60) -> [Hit] {
-        let words = Search.fold(part).split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
-            .filter { !Search.joining.contains($0) && !$0.allSatisfy(\.isNumber) }
-        guard let w0 = words.max(by: { $0.count < $1.count }), w0.count >= 3 else { return [] }
-        var cand = trails(withWordStarting: w0)
-        for w in words where w != w0 { cand.formIntersection(trails(withWordStarting: w)) }
-        let altOf = Dictionary(alts.filter { cand.contains(Int32($0.0)) }.map { ($0.0, [$0.1]) }, uniquingKeysWith: +)
-        var out: [Hit] = []
-        for c in cand.sorted() {
-            let i = Int(c)
-            guard ([names[i]] + (altOf[i] ?? [])).contains(where: { HikeLocator.fits(part, $0) }) else { continue }
-            let h = hit(i)
-            guard PlaceRegion.matches(page: region, place: h.region) else { continue }
-            out.append(h)
-            if out.count >= limit { break }
-        }
-        return out
-    }
-
     /// Trails (not places) within `m` metres of a point, nearest first: what's near a tapped place.
     public func trailsNear(_ p: LonLat, within m: Double = 3000, limit: Int = 12) -> [Hit] {
         let dLat = m / 111_000, dLon = m / (111_000 * max(0.2, cos(p.lat * .pi / 180)))
