@@ -71,7 +71,8 @@ def _pieces(key: str, name: str, source: str, segs, meta) -> List[Candidate]:
 _WATER = re.compile(r"\bwater ?trail\b|\bpaddl|\bcanoe|\bkayak", re.I)
 _MOTOR = re.compile(r"\b(ohv|atv|utv|jeep|4x4|4wd|motorized|motorcycle|snowmobile)\b", re.I)
 _ROADNAME = re.compile(r"\b(road|rd|highway|hwy|street)\b", re.I)
-_NOTHIKE = re.compile(r"\b(sidewalks?|docks?|marina|parking|walkways?|boat|ramp|plaza)\b|\bcampground( trails)?\s*$", re.I)
+_NOTHIKE = re.compile(r"\b(sidewalks?|docks?|marina|parking|walkways?|boat|ramp|plaza|concrete|paved|amphitheat\w*|trailer village|"
+                      r"swim beach|beach access)\b|\bcampground( trails)?\s*$", re.I)
 
 
 NOT_HIKES: List[Tuple[str, str, str, float]] = []   # (source, name, why, metres), for the build log

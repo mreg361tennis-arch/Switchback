@@ -51,3 +51,11 @@ def test_osm_motorized_trails_are_not_hikes():
     assert not open_to_vehicles({"highway": "path", "name": "Ridge Trail"})
     assert not open_to_vehicles({"highway": "path", "name": "Old Jeep Trail"}, in_hiking_route=True)
     assert not open_to_vehicles({"highway": "path", "name": "Old Jeep Trail", "foot": "designated"})
+
+
+def test_village_paths_are_not_hikes():
+    for n in ("Wahweap Concrete Trail", "Wahweap Swim Beach Access Trail", "Trailer Village Trail", "McKee Amphitheater",
+              "North Rim Amphitheater Trail", "Wahweap Trailer Village/Campground Trail"):
+        assert v({"hikerpedestrian": "Yes"}, n) == "walkway, dock or campground paths", n
+    assert v({"hikerpedestrian": "Yes"}, "Wahweap Lodge To Coves Trail") is None
+    assert v({"hikerpedestrian": "Yes"}, "Kaibab Greenway Trail") is None
