@@ -135,14 +135,20 @@ def public_parking(t) -> bool:
     return t.get("amenity") == "parking" and t.get("access", "yes") in ("yes", "public", "permissive", "")
 
 
+_MOTOR_NAME = re.compile(r"\b(ohv|atv|utv|jeep|4x4|4wd|motori[sz]ed|motorcycles?|snowmobiles?)\b", re.I)
+
+
 def open_to_vehicles(tags, in_hiking_route: bool = False) -> bool:
     """A track people can drive: forest roads, jeep and 4x4 roads are highway=track in OpenStreetMap.
     Kept as trails: tracks that are part of a hiking route or marked for walking, and tracks closed
     to motor vehicles. Left out: tracks the tags open to motor vehicles or mark as 4x4, whatever the
     name. A track with no tags either way counts as a road unless its name says trail (borderline)."""
-    if tags.get("highway") != "track":
-        return False
     if in_hiking_route or tags.get("foot") == "designated":
+        return False
+    # any path or track built for motor vehicles, by its name or its tags (an OHV, ATV or motorcycle trail), is not a hike
+    if _MOTOR_NAME.search(tags.get("name") or "") or any(tags.get(k) == "designated" for k in ("motorcycle", "atv", "ohv", "snowmobile")):
+        return True
+    if tags.get("highway") != "track":
         return False
     if any(tags.get(k) in ("no", "private", "agricultural", "forestry") for k in ("motor_vehicle", "motorcar", "vehicle", "access")):
         return False

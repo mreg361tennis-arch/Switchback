@@ -41,3 +41,13 @@ def test_a_line_on_a_road_open_to_vehicles_is_not_listed():
     keep, out = T.on_vehicle_roads([on, hiker, off, osm], [road], {"nps", "usfs"})
     assert [t["name"] for t in keep] == ["Rim Walk", "Canyon Trail", "Osm Track"]
     assert out[0][1] == "Boundary Trail"
+
+
+def test_osm_motorized_trails_are_not_hikes():
+    from switchback_data.osm import open_to_vehicles
+    assert open_to_vehicles({"highway": "path", "name": "Maverick OHV Trail", "motor_vehicle": "no"})
+    assert open_to_vehicles({"highway": "path", "name": "Sutton Bluff ATV Trail 8"})
+    assert open_to_vehicles({"highway": "path", "name": "Ridge Trail", "motorcycle": "designated"})
+    assert not open_to_vehicles({"highway": "path", "name": "Ridge Trail"})
+    assert not open_to_vehicles({"highway": "path", "name": "Old Jeep Trail"}, in_hiking_route=True)
+    assert not open_to_vehicles({"highway": "path", "name": "Old Jeep Trail", "foot": "designated"})
