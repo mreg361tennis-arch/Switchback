@@ -34,7 +34,7 @@ jobs:
       - name: Decode with the old app's code
         run: |
           cp ci/probe/DecodeOldApp.swift /tmp/
-          git checkout -q "78b3d05" -- ios/SwitchbackCore
+          rm -rf ios/SwitchbackCore && git checkout -q "78b3d05" -- ios/SwitchbackCore
           cp /tmp/DecodeOldApp.swift ios/SwitchbackCore/Tests/SwitchbackCoreTests/
           cd ios/SwitchbackCore
           SQUARES=/tmp/sq swift test --filter DecodeOldAppTests 2>&1 | grep -E "DECODE|DECODED|error:|Executed|passed|failed" | head -60

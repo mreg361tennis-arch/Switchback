@@ -1,1 +1,1 @@
-run 1: January build before the hiking filter
+run 2: January build before the hiking filter (old sources only)
