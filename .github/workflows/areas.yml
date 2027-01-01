@@ -13,11 +13,11 @@ on:
         description: "yes = put the squares in the live release; no = keep them as run artifacts only (a test build)"
         default: "yes"
       usgs:
-        description: "yes = add the approved named USGS trails (test builds only; ignored when publishing)"
-        default: "no"
+        description: "yes = add the approved named USGS trails (the Monday run always adds them)"
+        default: "yes"
       trailheads:
-        description: "yes = add checked Forest Service and Recreation.gov trailhead points (test builds only; ignored when publishing)"
-        default: "no"
+        description: "yes = add checked Forest Service and Recreation.gov trailhead points (the Monday run always adds them)"
+        default: "yes"
   schedule:
     - cron: "47 9 * * 1"   # Mondays, after the Sedona data run
   push:
@@ -111,9 +111,9 @@ jobs:
           # a test build never reaches the app, so a government service that's down doesn't stop it
           ALLOW_SHRINK: ${{ (github.event_name == 'push' || github.event.inputs.publish == 'no') && '1' || '' }}
           # USGS trails only in a test build she asked for; never in the live release from this switch
-          EXTRA_SOURCES: ${{ (github.event_name == 'workflow_dispatch' && github.event.inputs.publish == 'no' && github.event.inputs.usgs == 'yes') && 'usgs' || '' }}
-          GOV_TRAILHEADS: ${{ (github.event_name == 'workflow_dispatch' && github.event.inputs.publish == 'no' && github.event.inputs.trailheads == 'yes') && 'yes' || '' }}
-          RIDB_API_KEY: ${{ (github.event_name == 'workflow_dispatch' && github.event.inputs.publish == 'no' && github.event.inputs.trailheads == 'yes') && secrets.RIDB_API_KEY || '' }}
+          EXTRA_SOURCES: ${{ (github.event_name != 'workflow_dispatch' || github.event.inputs.usgs == 'yes') && 'usgs' || '' }}
+          GOV_TRAILHEADS: ${{ (github.event_name != 'workflow_dispatch' || github.event.inputs.trailheads == 'yes') && 'yes' || '' }}
+          RIDB_API_KEY: ${{ (github.event_name != 'workflow_dispatch' || github.event.inputs.trailheads == 'yes') && secrets.RIDB_API_KEY || '' }}
         run: |
           R="${{ matrix.cell }}"; ID=$(basename "$R" .json)
           python -m switchback_data.build --region "$R" --out ../site --cache .cache --skip-tiles
