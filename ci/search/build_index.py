@@ -90,6 +90,23 @@ def score(query, name, place):
     return s
 import math
 def dist(a, b): return math.hypot((a[0]-b[0])*111320*math.cos(math.radians(a[1])), (a[1]-b[1])*110540)
+# a park is a place people hike to as well (the app adds these when it reads the files; they are not in the files)
+PARKWORDS = {"state", "national", "park", "parks", "monument", "recreation", "area", "preserve", "reserve", "forest", "wilderness",
+             "conservation", "natural", "nature", "historic", "historical", "site", "county", "regional", "city", "memorial", "scenic",
+             "wildlife", "refuge", "management", "provincial", "of", "the", "and", "de"}
+for country in ("US", "other"):
+    members = defaultdict(list)
+    for e in merged:
+        if (e["country"] == "US") == (country == "US") and e.get("park") and not str(e.get("kind", "")).startswith("place:"):
+            members[(e.get("park"), "")].append(e)
+    for (pk, _), ms in sorted(members.items()):
+        if len(ms) < 2: continue
+        cx = sum(m["at"][0] for m in ms) / len(ms); cy = sum(m["at"][1] for m in ms) / len(ms)
+        m0 = min(ms, key=lambda m: (m["at"][0] - cx) ** 2 + (m["at"][1] - cy) ** 2)
+        box = [min(m["box"][0] for m in ms), min(m["box"][1] for m in ms), max(m["box"][2] for m in ms), max(m["box"][3] for m in ms)]
+        most = lambda k: max(set(m.get(k) for m in ms), key=lambda v: (sum(1 for m in ms if m.get(k) == v), str(v)))
+        merged.append({"name": pk, "at": m0["at"], "box": box, "len": 0, "park": pk, "town": most("town"), "region": most("region"),
+                       "country": m0["country"], "kind": "place:Park", "alt": [], "parktrails": len(ms)})
 words = defaultdict(set)
 for i, e in enumerate(merged):
     for t in [e["name"]] + list(e.get("alt") or []):
@@ -110,6 +127,10 @@ def search(query, near, limit=25):
     for i in cand:
         e = merged[i]; place = (e.get("park") or "") + " " + (e.get("town") or "")
         own = score(query, e["name"], "")
+        if e.get("parktrails") and 0 < own < 100:
+            ownw = [t for t in toks(e["name"]) if t not in PARKWORDS]
+            if all(any(o.startswith(w) for o in ownw) for w in ws) and 2 * len(ws) >= len(ownw):
+                own = score(query, " ".join(ws), "")
         if own > 0: found.append((i, own)); continue
         alt = max([score(query, a, "") for a in e.get("alt") or []] or [0])
         if alt > 0: found.append((i, alt - 1)); continue
@@ -122,7 +143,7 @@ def search(query, near, limit=25):
     for i, sc in found:
         if sc >= 100 and dist(near, merged[i]["at"]) >= 50000:
             x, y = merged[i]["at"]; b = merged[i]["box"]; dy = 0.045; dx = 0.045 / max(0.2, math.cos(math.radians(y)))
-            fame[i] = sum(1 for j in cand if j != i and b[0] - dx <= merged[j]["at"][0] <= b[2] + dx and b[1] - dy <= merged[j]["at"][1] <= b[3] + dy)
+            fame[i] = merged[i].get("parktrails") or sum(1 for j in cand if j != i and b[0] - dx <= merged[j]["at"][0] <= b[2] + dx and b[1] - dy <= merged[j]["at"][1] <= b[3] + dy)
     found.sort(key=lambda f: (-(f[1] >= 100), -(dist(near, merged[f[0]]["at"]) < 50000), -f[1], -fame.get(f[0], 0), dist(near, merged[f[0]]["at"])))
     out, places = [], 0
     for i, sc in found:

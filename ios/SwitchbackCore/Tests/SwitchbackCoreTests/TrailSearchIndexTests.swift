@@ -157,4 +157,23 @@ final class TrailSearchIndexTests: XCTestCase {
         // within 50 km the nearer one still comes first
         XCTAssertEqual(ix.search("the narrows", near: LonLat(-91.2, 37.8)).first?.region, "Missouri")
     }
+
+    func testAParkIsAPlaceByItsOwnName() throws {
+        // "Tent Rocks" is a monument whose trails don't carry that name; a Tent Rocks Trail elsewhere has it in its name
+        let o: [String: Any] = ["v": 1, "parks": ["", "Kasha-Katuwe Tent Rocks National Monument"], "towns": ["Aztec", "Cochiti"],
+            "regions": ["New Mexico"], "pkinds": [String](),
+            "name": ["Tent Rocks Trail", "Cave Loop Trail", "Slot Canyon Trail", "Veterans Memorial Loop Trail"],
+            "lon": [-10800000, -10641500, -10642500, -10640500], "lat": [3680000, 3565700, 3565800, 3565300],
+            "bw": [20, 10, 10, 10], "bs": [20, 10, 10, 10], "be": [20, 10, 10, 10], "bn": [20, 10, 10, 10],
+            "len": [3000, 1200, 2300, 1600], "park": [0, 1, 1, 1], "town": [0, 1, 1, 1], "region": [0, 0, 0, 0],
+            "kind": [0, 0, 0, 0], "pkind": [-1, -1, -1, -1], "alt": [[Any]]()]
+        var ix = TrailSearchIndex()
+        try ix.add(json: try JSONSerialization.data(withJSONObject: o))
+        let r = ix.search("tent rocks", near: LonLat(-90.6, 38.6))
+        XCTAssertEqual(r.first?.name, "Kasha-Katuwe Tent Rocks National Monument"); XCTAssertEqual(r.first?.placeKind, "Park")
+        XCTAssertTrue(r.contains { $0.name == "Tent Rocks Trail" })
+        XCTAssertEqual(Set(ix.trailsNear(r[0].coord).map(\.name)), ["Cave Loop Trail", "Slot Canyon Trail", "Veterans Memorial Loop Trail"])
+        // a word or two of a long park name is not its name: "rocks" alone doesn't put the monument first
+        XCTAssertNotEqual(ix.search("rocks", near: LonLat(-108, 36.8)).first?.placeKind, "Park")
+    }
 }

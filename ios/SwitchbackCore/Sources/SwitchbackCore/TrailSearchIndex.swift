@@ -62,6 +62,7 @@ public struct TrailSearchIndex: Sendable {
         for a in o["alt"] as? [[Any]] ?? [] {
             if a.count == 2, let i = (a[0] as? NSNumber)?.intValue, let s = a[1] as? String { alts.append((base + i, s)) }
         }
+        addParks(from: base)
         var byWord: [String: [Int32]] = [:]
         for (w, ids) in zip(wordList, wordTrails) { byWord[w] = ids }
         func addWords(_ text: String, _ i: Int) {
@@ -73,6 +74,40 @@ public struct TrailSearchIndex: Sendable {
         for (i, a) in alts where i >= base { addWords(a, i) }
         wordList = byWord.keys.sorted()
         wordTrails = wordList.map { byWord[$0]! }
+    }
+
+    /// Words that say what kind of park it is, not which one ("State Park", "National Monument").
+    static let parkWords: Set<String> = ["state", "national", "park", "parks", "monument", "recreation", "area", "preserve",
+        "reserve", "forest", "wilderness", "conservation", "natural", "nature", "historic", "historical", "site", "county",
+        "regional", "city", "memorial", "scenic", "wildlife", "refuge", "management", "provincial", "of", "the", "and", "de"]
+    private var parkTrails: [Int: Int] = [:]      // a park's own entry: how many trails lie in it
+
+    /// A park is a place people hike to as well ("Tent Rocks" is Kasha-Katuwe Tent Rocks National Monument, whose trails
+    /// don't carry that name): one entry for each park with 2 or more trails, at the trail nearest the middle of them.
+    private mutating func addParks(from base: Int) {
+        let end = names.count
+        var members: [Int32: [Int]] = [:]
+        for i in base..<end where kind[i] != 2 && Int(park[i]) < parks.count && !parks[Int(park[i])].isEmpty {
+            members[park[i], default: []].append(i)
+        }
+        var pk = Int32(placeKinds.firstIndex(of: "Park") ?? -1)
+        if pk < 0 { placeKinds.append("Park"); pk = Int32(placeKinds.count - 1) }
+        for (p, ms) in members.sorted(by: { $0.key < $1.key }) where ms.count >= 2 {
+            let xs = ms.map { Double(lon[$0]) }, ys = ms.map { Double(lat[$0]) }
+            let cx = xs.reduce(0, +) / Double(ms.count), cy = ys.reduce(0, +) / Double(ms.count)
+            let i0 = ms.min { a, b in pow(Double(lon[a]) - cx, 2) + pow(Double(lat[a]) - cy, 2) < pow(Double(lon[b]) - cx, 2) + pow(Double(lat[b]) - cy, 2) }!
+            // the box of all its trails, as distances from the entry's point (1e-4 degree; lon and lat are 1e-5)
+            let w = ms.map { Double(lon[$0]) / 10 - Double(bw[$0]) }.min()!, e = ms.map { Double(lon[$0]) / 10 + Double(be[$0]) }.max()!
+            let so = ms.map { Double(lat[$0]) / 10 - Double(bs[$0]) }.min()!, n = ms.map { Double(lat[$0]) / 10 + Double(bn[$0]) }.max()!
+            let x0 = Double(lon[i0]) / 10, y0 = Double(lat[i0]) / 10
+            func most(_ a: [Int32]) -> Int32 { Dictionary(a.map { ($0, 1) }, uniquingKeysWith: +).max { $0.value < $1.value || ($0.value == $1.value && $0.key > $1.key) }!.key }
+            parkTrails[names.count] = ms.count
+            names.append(parks[Int(p)]); lon.append(lon[i0]); lat.append(lat[i0])
+            bw.append(Int32((x0 - w).rounded(.up))); be.append(Int32((e - x0).rounded(.up)))
+            bs.append(Int32((y0 - so).rounded(.up))); bn.append(Int32((n - y0).rounded(.up)))
+            len.append(0); park.append(p); town.append(most(ms.map { town[$0] })); region.append(most(ms.map { region[$0] }))
+            kind.append(2); pkind.append(pk)
+        }
     }
 
     /// The trails with a word that begins with `w`.
@@ -145,7 +180,16 @@ public struct TrailSearchIndex: Sendable {
             let missing = words.filter { !byWord[$0]!.contains(c) }
             if !missing.allSatisfy({ inPlace($0, i) }) { continue }
             let place = s(parks, park[i]) + " " + s(towns, town[i])
-            let nameScore = Search.score(query, name: names[i], place: "")
+            var nameScore = Search.score(query, name: names[i], place: "")
+            // a park's own entry: as exact as a trail's full name when the words typed are half or more of what
+            // names it ("tent rocks" for Kasha-Katuwe Tent Rocks National Monument)
+            if parkTrails[i] != nil, nameScore > 0, nameScore < 100 {
+                let own = Search.fold(names[i]).split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
+                    .filter { !Self.parkWords.contains($0) }
+                if words.allSatisfy({ w in own.contains { $0.hasPrefix(w) } }), 2 * words.count >= own.count {
+                    nameScore = Search.score(query, name: words.joined(separator: " "), place: "")
+                }
+            }
             if nameScore > 0 { found.append((i, nameScore)); continue }
             let alt = altOf[i]?.map({ Search.score(query, name: $0, place: "") }).max() ?? 0
             if alt > 0 { found.append((i, alt - 1)); continue }
@@ -173,7 +217,7 @@ public struct TrailSearchIndex: Sendable {
             let x = Double(lon[i]) / 1e5, y = Double(lat[i]) / 1e5, dy = 0.045, dx = 0.045 / max(0.2, cos(y * .pi / 180))
             let w = x - Double(bw[i]) / 1e4 - dx, e = x + Double(be[i]) / 1e4 + dx
             let s = y - Double(bs[i]) / 1e4 - dy, n = y + Double(bn[i]) / 1e4 + dy
-            fame[i] = candPts.reduce(0) { k, p in p.0 != i && p.1 >= w && p.1 <= e && p.2 >= s && p.2 <= n ? k + 1 : k }
+            fame[i] = parkTrails[i] ?? candPts.reduce(0) { k, p in p.0 != i && p.1 >= w && p.1 <= e && p.2 >= s && p.2 <= n ? k + 1 : k }
         }
         let ranked = found.map { (i, s) -> (Int, Int, Double) in (i, s, dist[i]!) }.sorted { a, b in
             let ea = a.1 >= 100, eb = b.1 >= 100
