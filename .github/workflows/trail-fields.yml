@@ -1,0 +1,17 @@
+name: Trail source fields (probe, prints only)
+on:
+  push:
+    branches: [next]
+    paths: [ci/probe/trail_fields.py]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12", cache: pip, cache-dependency-path: pipeline/requirements.txt}
+      - run: pip install -q -r pipeline/requirements.txt
+      - run: python ci/probe/trail_fields.py > fields.tsv; wc -l fields.tsv; cat fields.tsv
