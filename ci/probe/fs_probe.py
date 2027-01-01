@@ -1,10 +1,17 @@
-"""Probe (Jan 1 2027): which USGS-copy lines the top-up adds to the Forest Service and NPS answers, with and without
-the rule that a name the agency already has is never added, in every Arizona and Missouri square the live run built."""
-import sys, json
+"""Probe: the fields the Forest Service and USGS trail layers carry about motor vehicles and hikers."""
+import requests, sys
 sys.path.insert(0, "pipeline")
 from switchback_data import sources as S
-for box in [(-111.06, 31.27, -109.94, 32.06)]:
-    fs = S.usfs_trails(box); cp = S.usfs_trails_from_usgs(box)
-    old = S.missing_from(fs, cp); new = S.missing_from(fs, cp, name_field="trail_name")
-    print("Sonoita USFS top-up, old rule:", [(f["properties"]["trail_name"], f["properties"].get("gis_miles")) for f in old])
-    print("Sonoita USFS top-up, new rule:", [(f["properties"]["trail_name"], f["properties"].get("gis_miles")) for f in new])
+for u in (S.USFS_TRAILS, S.USGS_TRAILS, S.NPS_TRAILS):
+    j = requests.get(u.rsplit("/query", 1)[0], params={"f": "json"}, headers=S.UA, timeout=60).json()
+    print("==", u.split("/services/")[1][:60], [f["name"] for f in j.get("fields", [])])
+# the values on a few Forest Service lines named road or jeep, in Arizona
+bbox = (-114.9, 31.3, -109.0, 37.0)
+for where, name_f, u in (("UPPER(trail_name) LIKE '%ROAD%' OR UPPER(trail_name) LIKE '%JEEP%'", "trail_name", S.USFS_TRAILS),):
+    j = requests.get(u, params={"where": where, "geometry": ",".join(map(str, bbox)), "geometryType": "esriGeometryEnvelope",
+                                "inSR": "4326", "outFields": "*", "returnGeometry": "false", "f": "json", "resultRecordCount": 40},
+                     headers=S.UA, timeout=120).json()
+    for f in j.get("features", [])[:40]:
+        a = f["attributes"]
+        print("  ", {k: v for k, v in a.items() if v not in (None, "", " ") and any(w in k.lower() for w in
+              ("name", "managed", "accpt", "restricted", "type", "class", "allowed", "motor", "atv", "fourwd", "hiker"))})
