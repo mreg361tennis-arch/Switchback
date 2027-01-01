@@ -4,7 +4,7 @@ name: Trail search files again from built regions (never published by itself)
 on:
   push:
     branches: [next]
-    paths: [ci/search/build_index.py, ci/search/sample.tsv, ci/search/run-recheck]
+    paths: [ci/search/build_index.py, ci/search/sample.tsv, ci/search/run-recheck, ci/search/publish]
 permissions:
   contents: read
   actions: read
@@ -22,7 +22,7 @@ jobs:
           pattern: "part-*"
           run-id: ${{ steps.src.outputs.run }}
           github-token: ${{ github.token }}
-      - run: ls parts | wc -l && python3 ci/search/build_index.py parts
+      - run: ls parts | wc -l && python3 ci/search/build_index.py parts && sha256sum out/*.deflate && ls -l out/*.deflate
       - uses: actions/upload-artifact@v4
         with:
           name: trail-search
@@ -48,3 +48,4 @@ jobs:
           gh release view data-search >/dev/null 2>&1 || gh release create data-search --prerelease --title "Trail search names" \
             --notes "Trail names for search across the US and other countries. Data: OpenStreetMap contributors, ODbL. Built from Geofabrik extracts."
           gh release upload data-search out/search-us.json.deflate out/search-more.json.deflate --clobber
+          sha256sum out/*.deflate && ls -l out/*.deflate
