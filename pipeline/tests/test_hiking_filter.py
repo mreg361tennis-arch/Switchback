@@ -81,5 +81,6 @@ def test_old_jeep_trail_closed_to_motor_vehicles_stays():
     assert not open_to_vehicles({"highway": "path", "name": "Old Jeep Trail", "motor_vehicle": "no"})
     assert not open_to_vehicles({"highway": "path", "name": "Old Jeep Trail"})
     assert open_to_vehicles({"highway": "path", "name": "Maverick OHV Trail", "motor_vehicle": "no"})
-    assert open_to_vehicles({"highway": "path", "name": "Rim Trail", "atv": "yes"})
+    assert open_to_vehicles({"highway": "path", "name": "Rim Trail", "atv": "designated"})
+    assert not open_to_vehicles({"highway": "path", "name": "Hoot Owl Trail #745", "motorcycle": "yes"})
 

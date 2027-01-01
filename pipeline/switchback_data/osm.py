@@ -148,9 +148,12 @@ def open_to_vehicles(tags, in_hiking_route: bool = False) -> bool:
     name. A track with no tags either way counts as a road unless its name says trail (borderline)."""
     if in_hiking_route or tags.get("foot") == "designated":
         return False
-    # a path or track named as a motor route (OHV, ATV, motorcycle), or open to such vehicles by its tags, is not a hike
+    # a path or track named as a motor route (OHV, ATV, motorcycle), or built for such vehicles by its tags
+    # (designated), is not a hike. Motorcycles merely allowed (motorcycle=yes) on a shared single-track don't make it
+    # one: many Forest Service hiking trails are tagged so (Jan 1 2027 test: Hoot Owl, Military and Telegraph Line
+    # trails went that way)
     if _MOTOR_NAME.search(tags.get("name") or "") \
-            or any(tags.get(k) in ("designated", "yes", "permissive") for k in ("motorcycle", "atv", "ohv", "snowmobile")):
+            or any(tags.get(k) == "designated" for k in ("motorcycle", "atv", "ohv", "snowmobile")):
         return True
     # otherwise tags that close a line to motor vehicles keep it, whatever else its name says ("Old Jeep Trail")
     if any(tags.get(k) in _CLOSED for k in ("motor_vehicle", "motorcar", "vehicle")):
