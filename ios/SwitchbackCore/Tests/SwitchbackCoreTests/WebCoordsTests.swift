@@ -99,4 +99,60 @@ final class WebCoordsTests: XCTestCase {
         XCTAssertEqual(ix.named("Agnes Lake Path", region: "Alberta").count, 1)     // by its other name
         XCTAssertTrue(ix.named("Banff", region: "Alberta").allSatisfy { $0.placeKind != nil || $0.name.contains("Banff") })
     }
+
+    // made-up answers for the web step (0.7.6)
+    func testKeyRefusedOrOutOfSearches() {
+        XCTAssertEqual(WebAnswer.from(status: 401, error: false), .refused(401))
+        XCTAssertEqual(WebAnswer.from(status: 432, error: false), .refused(432))
+        XCTAssertEqual(WebAnswer.from(status: 500, error: false), .failed(500))
+        XCTAssertNil(WebAnswer.from(status: 200, error: false))
+        XCTAssertTrue(WebAnswer.refused(432).said("Tavily").contains("out of searches"))
+        XCTAssertTrue(WebAnswer.refused(401).said("Tavily").contains("the key was refused"))
+        let msg = PlaceReport.web([("Tavily", .refused(401)), ("Exa", .noKey)], coords: nil, namesPlaced: nil)
+        XCTAssertTrue(msg.hasPrefix("The web wasn't searched"))
+        // nothing from the web: the spot stays unconfirmed
+        XCTAssertEqual(WebPlacing.decide(agreed: [], namePoints: [], pending: LonLat(-116.18, 51.32)), .unsettled)
+    }
+
+    func testNoAnswerInTime() {
+        XCTAssertEqual(WebAnswer.from(status: nil, error: true), .late)
+        XCTAssertEqual(PlaceReport.web([("Tavily", .late), ("Exa", .late)], coords: nil, namesPlaced: nil),
+                       "The web wasn't searched (Tavily: no answer in time; Exa: no answer in time).")
+    }
+
+    func testResultsReadButNoNamePlaced() {
+        let moraine = LonLat(-116.186, 51.322)
+        // the names the results gave aren't found on the map: nothing is confirmed, and the message says so
+        XCTAssertEqual(WebPlacing.decide(agreed: [], namePoints: [], pending: moraine), .unsettled)
+        let s = PlaceReport.web([("Tavily", .results(5))], coords: WebCoords.Verdict.none, namesPlaced: false)
+        XCTAssertTrue(s.hasPrefix("The web was searched (Tavily: searched, 5 results)."))
+        XCTAssertTrue(s.contains("No coordinates were printed"))
+        XCTAssertTrue(s.contains("None of the names the results gave were found"))
+        // a town 11.5 km off (Lake Louise) no longer confirms the spot; a name 1 km off does
+        XCTAssertEqual(WebPlacing.decide(agreed: [], namePoints: [LonLat(-116.177, 51.4254)], pending: moraine), .unsettled)
+        XCTAssertEqual(WebPlacing.decide(agreed: [], namePoints: [LonLat(-116.18, 51.33)], pending: moraine), .confirmed(moraine))
+    }
+
+    func testResultsWithCoordinates() {
+        let r = [WebResult(url: "https://www.parkssite.ca/moraine", text: "Trailhead at 51.3217, -116.1860 by the lodge"),
+                 WebResult(url: "https://hikeblog.example.com/banff", text: "Start: 51.32190 N, 116.18550 W"),
+                 WebResult(url: "https://www.alltrails.com/trail/x", text: "51.5000, -116.0000")]
+        let v = WebCoords.verdict(WebCoords.sightings(r), anchors: [])
+        guard case .agreed(let p, let sites)? = v.first else { return XCTFail("\(v)") }
+        XCTAssertEqual(sites, ["example.com", "parkssite.ca"])
+        XCTAssertEqual(WebPlacing.decide(agreed: [(p, sites)], namePoints: [], pending: nil), .byCoords(p, sites: sites))
+        // two spots that each agree: hers to choose, never picked for her
+        let q = LonLat(-115.9, 51.2)
+        XCTAssertEqual(WebPlacing.decide(agreed: [(p, sites), (q, ["a.com", "b.org"])], namePoints: [], pending: nil), .several([p, q]))
+        XCTAssertTrue(PlaceReport.web([("Tavily", .results(3))], coords: v.first, namesPlaced: nil).contains("agree"))
+    }
+
+    func testATownIsNotATrail() {
+        XCTAssertTrue(PlaceKind.isOnlyAPlace(name: "Lake Louise", locality: "Lake Louise", subArea: nil, area: "AB", country: "Canada"))
+        XCTAssertTrue(PlaceKind.isOnlyAPlace(name: "Alberta", locality: nil, subArea: nil, area: "Alberta", country: "Canada"))
+        XCTAssertFalse(PlaceKind.isOnlyAPlace(name: "Moraine Lake", locality: "Lake Louise", subArea: nil, area: "AB", country: "Canada"))
+        XCTAssertEqual(PlaceRegion.country(ofPage: "Alberta"), "Canada")
+        XCTAssertNil(PlaceRegion.country(ofPage: "Lombardy"))
+    }
 }
+

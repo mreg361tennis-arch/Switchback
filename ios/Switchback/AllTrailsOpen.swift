@@ -442,8 +442,9 @@ extension AllTrailsBrowser {
         func trusted(_ s: LonLat, web: [LonLat] = []) async -> Bool {
             if HikeLocator.trailFits(page, at: s, trails: loaded) { return true }
             let ap = await apple().flatMap { $0 }
-            let n = [HikeLocator.agrees(s, mapOnly), HikeLocator.agrees(s, idxAll), HikeLocator.agrees(s, ap),
-                     HikeLocator.agrees(s, web, within: 15_000)].filter { $0 }.count
+            // 5 km, not 10: a town a few miles off (Lake Louise for Moraine Lake) must not pass for the trail
+            let n = [HikeLocator.agrees(s, mapOnly, within: 5_000), HikeLocator.agrees(s, idxAll, within: 5_000),
+                     HikeLocator.agrees(s, ap, within: 5_000), HikeLocator.agrees(s, web, within: 5_000)].filter { $0 }.count
             if n >= 2 || (parts.count >= 2 && n >= 1) { return true }
             return n == 1 && describedNear(s)
         }
@@ -477,16 +478,20 @@ extension AllTrailsBrowser {
             var agreed: [(LonLat, [String])] = []
             for v in verdicts { if case .agreed(let p, let sites) = v, await inRegion(p, page: page, stateAt: stateAt) { agreed.append((p, sites)) } }
             coordVerdict = agreed.first.map { .agreed($0.0, sites: $0.1) } ?? verdicts.first(where: { if case .disagreed = $0 { return true }; return false }) ?? .none
-            if agreed.count == 1 {
-                let (p, sites) = agreed[0]
+            var at: [LonLat] = []
+            if agreed.isEmpty {
+                let text = f.results.map(\.text).joined(separator: "\n")
+                at = await webPoints(text, answer: f.answer, page: page, store: store, loaded: loaded, stateAt: stateAt)
+                webNamesPlaced = !at.isEmpty
+            }
+            switch WebPlacing.decide(agreed: agreed, namePoints: at, pending: pending) {
+            case .byCoords(let p, let sites):
                 let how = sites.count >= 2 ? "coordinates printed on \(sites.joined(separator: " and ")) (\(src))" : "coordinates printed on \(sites[0]) (\(src)), near the trail-name list's place"
                 return (.one(p), how, true)
+            case .several(let ps): return (.several(ps), "", true)
+            case .confirmed(let p): return (.one(p), "\(pendingBy), confirmed on the web (\(src))", true)
+            case .unsettled: break
             }
-            if agreed.count > 1 { return (.several(agreed.map(\.0)), "", true) }
-            let text = f.results.map(\.text).joined(separator: "\n")
-            let at = await webPoints(text, answer: f.answer, page: page, store: store, loaded: loaded, stateAt: stateAt)
-            webNamesPlaced = !at.isEmpty
-            if let p = pending, HikeLocator.agrees(p, at, within: 15_000) { return (.one(p), "\(pendingBy), confirmed on the web (\(src))", true) }
             switch r {
             case .several(let ss):
                 let near = ss.filter { s in at.contains { Geo.distance($0, s) <= 5_000 } }
@@ -535,7 +540,7 @@ extension AllTrailsBrowser {
             + store.areaNames.filter { HikeLocator.fits(name, $0.name) }.map(\.coord)
     }
 
-    /// The places a web answer's text names, placed on our map (and Apple's for a town or trailhead it names), in the
+    /// The places a web answer's text names, placed on our map (and Apple's for a trailhead it names), in the
     /// page's state only.
     private func webPoints(_ text: String, answer: String?, page: AllTrailsPage, store: DataStore, loaded: [Trail],
                            stateAt: @escaping (LonLat) -> String?) async -> [LonLat] {
@@ -544,7 +549,8 @@ extension AllTrailsBrowser {
         if let n = answer.flatMap({ LookupNames.parse($0, sourceText: text) }) {
             webNames = n
             for name in n.trails + [n.trailhead].compactMap({ $0 }) { at += mine(ours(name, store: store, loaded: loaded)) }
-            for name in [n.trailhead, n.town].compactMap({ $0 }) {
+            // a town the text names no longer counts (0.7.6): a town a few miles off isn't where the trail is
+            for name in [n.trailhead].compactMap({ $0 }) {
                 at += await Self.mapSearch(name + (page.region.map { ", \($0)" } ?? ""), state: page.region)
             }
             if !at.isEmpty { return at }
@@ -625,9 +631,13 @@ extension AllTrailsBrowser {
         guard let res = try? await MKLocalSearch(request: req).start() else { return [] }
         let want = USState.code(state)
         return res.mapItems.prefix(5).compactMap { i in
-            let c = i.placemark.coordinate
+            let c = i.placemark.coordinate, pm = i.placemark
             if c.latitude == 0 && c.longitude == 0 { return nil }
-            if let w = want, USState.code(i.placemark.administrativeArea) != w { return nil }
+            if let w = want, USState.code(pm.administrativeArea) != w { return nil }
+            // outside the US: the page's province, region or country (0.7.6); a bare town or region never counts
+            if want == nil, let st = state, PlaceRegion.country(ofPage: st) != nil,
+               !PlaceRegion.matches(page: st, place: pm.administrativeArea ?? "") && !PlaceRegion.matches(page: st, place: pm.country ?? "") { return nil }
+            if PlaceKind.isOnlyAPlace(name: i.name, locality: pm.locality, subArea: pm.subAdministrativeArea, area: pm.administrativeArea, country: pm.country) { return nil }
             return LonLat(c.longitude, c.latitude)
         }
     }
@@ -963,11 +973,7 @@ enum WebLookup {
 
     /// The answer's status: the key turned down, out of searches, late, failed, or results.
     static func status(_ r: URLResponse?, error: Bool) -> WebAnswer? {
-        if error { return .late }
-        let c = (r as? HTTPURLResponse)?.statusCode ?? 0
-        if c == 200 { return nil }
-        if [401, 402, 403, 429, 432, 433].contains(c) { return .refused(c) }
-        return .failed(c)
+        WebAnswer.from(status: (r as? HTTPURLResponse)?.statusCode, error: error)
     }
 
     static func tavilyStart(_ page: AllTrailsPage, depth: String, until: Date) async -> Call {

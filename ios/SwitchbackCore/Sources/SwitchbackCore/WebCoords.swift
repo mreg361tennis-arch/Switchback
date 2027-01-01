@@ -154,6 +154,12 @@ public enum PlaceRegion {
         return m
     }()
 
+    /// The country a page's province, region or country name belongs to, for the countries in the list; nil otherwise.
+    public static func country(ofPage page: String?) -> String? {
+        guard let p = page?.trimmingCharacters(in: .whitespaces).lowercased(), !p.isEmpty else { return nil }
+        return countryOf[p] ?? countryOf[p.components(separatedBy: " county").first ?? p]
+    }
+
     /// The page's region (a state, province, region or country) and a place's region from the name list.
     public static func matches(page: String?, place: String) -> Bool {
         guard let page = page?.trimmingCharacters(in: .whitespaces).lowercased(), !page.isEmpty else { return true }
@@ -179,11 +185,20 @@ public enum WebAnswer: Equatable, Sendable {
     /// answered: how many results, how many points printed in them
     case results(Int)
 
+    /// What an HTTP answer means: nil for a good answer (200); `error` is a timeout or no connection.
+    public static func from(status: Int?, error: Bool) -> WebAnswer? {
+        if error { return .late }
+        let c = status ?? 0
+        if c == 200 { return nil }
+        if [401, 402, 403, 429, 432, 433].contains(c) { return .refused(c) }
+        return .failed(c)
+    }
+
     /// "Tavily: your key was refused"
     public func said(_ src: String) -> String {
         switch self {
         case .noKey: return "\(src): no key saved"
-        case .refused(let c): return c == 402 || c == 429 ? "\(src): out of searches on that key (error \(c))" : "\(src): the key was refused (error \(c))"
+        case .refused(let c): return [402, 429, 432, 433].contains(c) ? "\(src): out of searches on that key (error \(c))" : "\(src): the key was refused (error \(c))"
         case .late: return "\(src): no answer in time"
         case .failed(let c): return "\(src): the search failed (error \(c))"
         case .results(let n): return n == 0 ? "\(src): searched, no results" : "\(src): searched, \(n) result\(n == 1 ? "" : "s")"
@@ -207,5 +222,38 @@ public enum PlaceReport {
         }
         if namesPlaced == false { s += " None of the names the results gave were found on the map there." }
         return s
+    }
+}
+
+/// The web step of placing a hike (0.7.6), apart from Apple's map so it can be tested with made-up answers.
+public enum WebPlacing {
+    public enum Outcome: Equatable, Sendable {
+        /// printed coordinates agree at one spot
+        case byCoords(LonLat, sites: [String])
+        /// printed coordinates agree at more than one spot: hers to choose
+        case several([LonLat])
+        /// the spot the map or the name list gave is where the names in the results are
+        case confirmed(LonLat)
+        /// nothing from the web settles it: the look-up goes on with what it had (unconfirmed, a choice or nothing)
+        case unsettled
+    }
+
+    /// `agreed`: the coordinate verdict's agreed spots already kept to the page's state or country. `namePoints`:
+    /// where the names the results gave are on the map or the name list. `pending`: a spot found by name that still
+    /// needs a second source. `within`: how near a name must be to confirm it.
+    public static func decide(agreed: [(LonLat, [String])], namePoints: [LonLat], pending: LonLat?, within: Double = 5_000) -> Outcome {
+        if agreed.count == 1 { return .byCoords(agreed[0].0, sites: agreed[0].1) }
+        if agreed.count > 1 { return .several(agreed.map(\.0)) }
+        if let p = pending, HikeLocator.agrees(p, namePoints, within: within) { return .confirmed(p) }
+        return .unsettled
+    }
+}
+
+/// A map search's answer that is only a town, a county or a state (its name is the place's own locality or region)
+/// says nothing about where a trail is: it never counts as a source agreeing (0.7.6, the Lake Louise town case).
+public enum PlaceKind {
+    public static func isOnlyAPlace(name: String?, locality: String?, subArea: String?, area: String?, country: String?) -> Bool {
+        guard let n = name?.lowercased().trimmingCharacters(in: .whitespaces), !n.isEmpty else { return true }
+        return [locality, subArea, area, country].contains { $0?.lowercased() == n }
     }
 }
