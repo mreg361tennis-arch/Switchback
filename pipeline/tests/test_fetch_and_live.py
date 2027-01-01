@@ -62,3 +62,14 @@ def test_a_source_down_a_tenth_is_worse():
     live = [t(f"U{i}", "usfs", 0.5) for i in range(50)]
     new = [t(f"U{i}", "usfs", 0.5) for i in range(40)]
     assert build.compare_with_live("x", new, live=live) == ["usfs lines 50 -> 40", "listed trails 50 -> 40"]
+
+
+def test_the_copy_never_adds_a_name_the_agency_has():
+    fs = [{"type": "Feature", "properties": {"trail_name": "KENTUCKY CAMP"},
+           "geometry": {"type": "LineString", "coordinates": [[-110.75, 31.72], [-110.72, 31.81]]}}]
+    copy = [{"type": "Feature", "properties": {"trail_name": "KENTUCKY CAMP"},
+             "geometry": {"type": "LineString", "coordinates": [[-110.74, 31.745], [-110.775, 31.762]]}},
+            {"type": "Feature", "properties": {"trail_name": "OPHIR"},
+             "geometry": {"type": "LineString", "coordinates": [[-110.775, 31.762], [-110.80, 31.78]]}}]
+    assert [f["properties"]["trail_name"] for f in S.missing_from(fs, copy)] == ["KENTUCKY CAMP", "OPHIR"]
+    assert [f["properties"]["trail_name"] for f in S.missing_from(fs, copy, name_field="trail_name")] == ["OPHIR"]

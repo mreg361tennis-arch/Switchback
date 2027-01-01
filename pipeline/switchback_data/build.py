@@ -166,21 +166,27 @@ def published_sources(region_id: str):
 
 
 def live_square_trails(region_id: str):
-    """The live square's listed trails from the release, or None (a first build, or the release can't be read)."""
+    """The live trails: the area square in the release, else the region on the site (Sedona); None for a first
+    build or when neither can be read."""
     import urllib.request
     import zlib
-    if not os.environ.get("BASE"):
-        return None
-    try:
-        with urllib.request.urlopen(f"{os.environ['BASE']}/{region_id}.json.deflate", timeout=60) as r:
-            b = r.read()
+    urls = []
+    if os.environ.get("BASE"):
+        urls.append((f"{os.environ['BASE']}/{region_id}.json.deflate", True))
+    urls.append((f"{os.environ.get('SITE_URL', 'https://mreg361tennis-arch.github.io/Switchback')}/data/regions/{region_id}.json", False))
+    for u, deflated in urls:
         try:
-            b = zlib.decompress(b, -15)
-        except zlib.error:
-            b = zlib.decompress(b)
-        return json.loads(b).get("trails", [])
-    except Exception:
-        return None
+            with urllib.request.urlopen(u, timeout=60) as r:
+                b = r.read()
+            if deflated:
+                try:
+                    b = zlib.decompress(b, -15)
+                except zlib.error:
+                    b = zlib.decompress(b)
+            return json.loads(b).get("trails", [])
+        except Exception:
+            continue
+    return None
 
 
 def _one_way_m(t: dict) -> float:
