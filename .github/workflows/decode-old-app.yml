@@ -1,0 +1,41 @@
+name: Do the squares open in the app on her phone (0.7.4 sources, prints only)
+
+on:
+  workflow_dispatch:
+    inputs:
+      app: {description: "App commit to decode with", default: "78b3d05"}
+      data: {description: "Data branch", default: "ci-areas-next"}
+
+jobs:
+  decode:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    container: swift:6.1
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - name: Squares as plain JSON
+        run: |
+          apt-get update -qq && apt-get install -y -qq python3 git >/dev/null
+          git config --global --add safe.directory "$PWD"
+          mkdir -p /tmp/sq /tmp/raw
+          git fetch -q origin "${{ github.event.inputs.data }}" ci-data-next
+          git archive "origin/${{ github.event.inputs.data }}" | tar -x -C /tmp/raw
+          git archive origin/ci-data-next sedona-flagstaff.json.gz | tar -x -C /tmp/raw
+          python3 - <<'PY'
+          import glob, zlib, gzip, os
+          for p in glob.glob('/tmp/raw/*.json.deflate'):
+              b = open(p, 'rb').read()
+              try: j = zlib.decompress(b, -15)
+              except zlib.error: j = zlib.decompress(b)
+              open('/tmp/sq/' + os.path.basename(p)[:-8], 'wb').write(j)
+          open('/tmp/sq/sedona-flagstaff.json', 'wb').write(gzip.open('/tmp/raw/sedona-flagstaff.json.gz').read())
+          print(len(os.listdir('/tmp/sq')), 'files')
+          PY
+      - name: Decode with the old app's code
+        run: |
+          cp ci/probe/DecodeOldApp.swift /tmp/
+          git checkout -q "${{ github.event.inputs.app }}" -- ios/SwitchbackCore
+          cp /tmp/DecodeOldApp.swift ios/SwitchbackCore/Tests/SwitchbackCoreTests/
+          cd ios/SwitchbackCore
+          SQUARES=/tmp/sq swift test --filter DecodeOldAppTests 2>&1 | grep -E "DECODE|DECODED|error:|Executed|passed|failed" | head -60
