@@ -56,11 +56,13 @@ jobs:
         id: week
         run: echo "w=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
       - name: State extracts, downloaded once for every square
+        # one key per run: every square of this run is built from the download below, never an older week's copy
+        # (the old weekly key kept the first download of the week, so a later run rebuilt from stale data)
         uses: actions/cache@v4
         with:
           path: pipeline/.cache/osm
-          key: osm-areas-${{ steps.week.outputs.w }}
-          restore-keys: osm-areas-
+          key: osm-run-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: osm-run-
       - name: Download the state extracts (keeps last week's copy if Geofabrik is unreachable)
         run: |
           mkdir -p pipeline/.cache/osm
@@ -97,12 +99,12 @@ jobs:
       - name: Week
         id: week
         run: echo "w=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
-      - name: State extracts (from the plan step)
+      - name: State extracts (from the plan step of this run)
         uses: actions/cache/restore@v4
         with:
           path: pipeline/.cache/osm
-          key: osm-areas-${{ steps.week.outputs.w }}
-          restore-keys: osm-areas-
+          key: osm-run-${{ github.run_id }}-${{ github.run_attempt }}
+          fail-on-cache-miss: true
       - name: Build the square
         working-directory: pipeline
         env:

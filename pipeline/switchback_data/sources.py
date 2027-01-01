@@ -153,7 +153,7 @@ USGS_TRAILS = "https://carto.nationalmap.gov/arcgis/rest/services/transportation
 def nps_trails_from_usgs(bbox) -> List[dict]:
     """The Park Service's trail lines as USGS's National Map serves them (its trails layer, public domain), shaped
     like the NPS service's features, for when the NPS service doesn't answer."""
-    feats = arcgis_query(USGS_TRAILS, bbox, "name,namealternate,trailtype,sourceoriginator,primarytrailmaintainer",
+    feats = arcgis_query(USGS_TRAILS, bbox, "name,namealternate,trailtype,hikerpedestrian,sourceoriginator,primarytrailmaintainer",
                          where="sourceoriginator='National Park Service'")
     out = []
     for f in feats:
@@ -164,6 +164,7 @@ def nps_trails_from_usgs(bbox) -> List[dict]:
         out.append({"type": "Feature", "geometry": f.get("geometry"),
                     "properties": {"TRLNAME": nm, "TRLALTNAME": p.get("namealternate") or "", "MAPLABEL": nm,
                                    "UNITCODE": "", "UNITNAME": "", "TRLSTATUS": "", "PUBLICDISPLAY": "",
+                                   "trailtype": p.get("trailtype") or "", "hikerpedestrian": p.get("hikerpedestrian") or "",
                                    "VIA": "USGS National Map"}})
     return out
 
@@ -201,7 +202,7 @@ def missing_from(answer: List[dict], copy: List[dict], near_m: float = 30.0, cov
 def usfs_trails_from_usgs(bbox) -> List[dict]:
     """The Forest Service's trail lines from USGS's National Map, shaped like the Forest Service service's
     features, for when that service doesn't answer."""
-    feats = arcgis_query(USGS_TRAILS, bbox, "name,trailnumber,trailtype,sourceoriginator,primarytrailmaintainer,lengthmiles",
+    feats = arcgis_query(USGS_TRAILS, bbox, "name,trailnumber,trailtype,hikerpedestrian,sourceoriginator,primarytrailmaintainer,lengthmiles",
                          where="sourceoriginator='U.S. Forest Service'")
     out = []
     for f in feats:
@@ -212,7 +213,8 @@ def usfs_trails_from_usgs(bbox) -> List[dict]:
         out.append({"type": "Feature", "geometry": f.get("geometry"),
                     "properties": {"trail_name": nm, "trail_no": p.get("trailnumber") or "",
                                    "trail_type": (p.get("trailtype") or "").upper(), "admin_org": "",
-                                   "gis_miles": p.get("lengthmiles"), "via": "USGS National Map"}})
+                                   "gis_miles": p.get("lengthmiles"), "hikerpedestrian": p.get("hikerpedestrian") or "",
+                                   "via": "USGS National Map"}})
     return out
 
 
@@ -237,7 +239,8 @@ def usgs_trails(bbox) -> List[dict]:
         org = (p.get("sourceoriginator") or "")
         if not nm or _NOT_HIKING.search(nm) or org in ("National Park Service", "U.S. Forest Service"):
             continue
-        out.append({"type": "Feature", "geometry": f.get("geometry"), "properties": {"name": nm, "org": org}})
+        out.append({"type": "Feature", "geometry": f.get("geometry"),
+                    "properties": {"name": nm, "org": org, "hikerpedestrian": "Yes"}})
     return out
 
 
@@ -250,7 +253,8 @@ def az_state_parks_trails(bbox) -> List[dict]:
         if (not nm or _NOT_HIKING.search(nm) or str(p.get("Foot") or "").lower() in ("no", "n")
                 or str(p.get("Motorized") or "").lower() in ("yes", "y")):
             continue
-        out.append({"type": "Feature", "geometry": f.get("geometry"), "properties": {"name": nm, "org": "Arizona State Parks"}})
+        out.append({"type": "Feature", "geometry": f.get("geometry"), "properties": {"name": nm, "org": "Arizona State Parks",
+                                                                                     "Foot": p.get("Foot") or ""}})
     return out
 
 

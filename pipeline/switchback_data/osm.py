@@ -36,6 +36,8 @@ class OsmData:
     # unnamed paths and parking-lot lanes: not listed as trails, but they join trails into a network
     connectors: List[List[Coord]] = field(default_factory=list)
     vehicle_tracks: int = 0   # named tracks open to vehicles, left out of the trail list
+    # every road and track open to vehicles (named or not): an official "trail" that runs on one is a road
+    vehicle_ways: List[List[Coord]] = field(default_factory=list)
     borderline_tracks: set = field(default_factory=set)   # tracks kept only because the name says trail
     landmarks: List[Tuple[Coord, Optional[str], str]] = field(default_factory=list)  # (coord, name, kind)
     # named places hikes turn around at that aren't sights on a trail (a campground, a mesa): for search and for
@@ -300,6 +302,13 @@ class _Main(osmium.SimpleHandler):
                 self.way_names[w.id] = t.get("name")
         if t.get("highway") in ROADS_FOR_SCENERY:
             self.data.streets.append(coords[::2] + ([coords[-1]] if len(coords) % 2 == 0 else []))
+        if (t.get("highway") in ROADS_FOR_SCENERY | STREETS and t.get("service") not in ("parking_aisle", "driveway")
+                and t.get("motor_vehicle") not in ("no", "private") and t.get("access") not in ("no", "private")) \
+                or (t.get("highway") == "track" and (any(t.get(k) in ("yes", "designated", "permissive", "destination")
+                                                         for k in ("motor_vehicle", "motorcar", "vehicle", "4wd_only"))
+                                                     or t.get("4wd_only") == "recommended")):
+            # tracks count only where the tags open them to vehicles: an untagged old road can be a trail
+            self.data.vehicle_ways.append(coords)
         if t.get("waterway") in ("river", "stream") and t.get("name") and t.get("intermittent") != "yes":
             self.data.streams.append((t.get("name"), coords))
         if t.get("waterway") in ("river", "stream") and t.get("intermittent") != "yes" and t.get("seasonal") != "yes":

@@ -280,6 +280,11 @@ def main(argv=None):
     parks = build_parks(od.parks, [], bbox)
     hints = [t[0] for t in od.trailheads] + od.parking
     trails = trails_mod.build_trails(chosen, sampler, hints, parks, places=od.places)
+    # official lines that aren't hiking trails (water routes, roads, walkways) are never listed
+    log(f"official lines that are not hiking trails, left out: {len(trails_mod.NOT_HIKES)}: "
+        f"{[(s, n, w, round(m)) for s, n, w, m in trails_mod.NOT_HIKES]}")
+    trails, on_roads = trails_mod.on_vehicle_roads(trails, getattr(od, "vehicle_ways", []), {"nps", "usfs"} | set(extra))
+    log(f"official lines lying on roads open to vehicles, left out: {len(on_roads)}: {on_roads}")
     # keep only trails that start inside the region
     if extra:
         # before trails are kept by the square they start in: an Ozark Trail section lying on our line that starts in

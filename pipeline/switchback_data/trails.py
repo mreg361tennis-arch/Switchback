@@ -41,7 +41,7 @@ def display_name(name: str) -> str:
         words = n.lower().split()
         n = " ".join(w if (i and w in _SMALL) else w[:1].upper() + w[1:] for i, w in enumerate(words))
     n = re.sub(r"\s*#\s*\d+[A-Za-z]?\s*$", "", n)
-    if not re.search(r"\b(trail|loop|path|route|way|walk|connector|tr|spur|access|cutoff|overlook)\b", n, re.I):
+    if not re.search(r"\b(trails?|loop|path|route|way|walk|connector|tr|spur|access|cutoff|overlook)\b", n, re.I):
         n = n + " Trail"
     return n
 
@@ -66,10 +66,95 @@ def _pieces(key: str, name: str, source: str, segs, meta) -> List[Candidate]:
     return [Candidate(key, name, source, p, meta) for p in build_pieces(segs)]
 
 
+# what an official line is, by its own fields and name: only hiking trails are listed (her rules: no roads listed as
+# trails, no non-hiking trails; fix the rule, not single trails)
+_WATER = re.compile(r"\bwater ?trail\b|\bpaddl|\bcanoe|\bkayak", re.I)
+_MOTOR = re.compile(r"\b(ohv|atv|utv|jeep|4x4|4wd|motorized|motorcycle|snowmobile)\b", re.I)
+_ROADNAME = re.compile(r"\b(road|rd|highway|hwy|street)\b", re.I)
+_NOTHIKE = re.compile(r"\b(sidewalks?|docks?|marina|parking|walkways?|boat|ramp|plaza)\b|\bcampground( trails)?\s*$", re.I)
+
+
+NOT_HIKES: List[Tuple[str, str, str, float]] = []   # (source, name, why, metres), for the build log
+
+
+def _feat_m(f) -> float:
+    from .sources import lines_from_feature
+    t = 0.0
+    for l in lines_from_feature(f):
+        for (x0, y0), (x1, y1) in zip(l, l[1:]):
+            t += math.hypot((x1 - x0) * _deg_m(y0), (y1 - y0) * 110_540.0)
+    return t
+
+
+def on_vehicle_roads(trails: List[dict], roads: Sequence[Sequence[Coord]], sources: Iterable[str],
+                     within_m: float = 12.0, share: float = 0.6, step_m: float = 20.0) -> Tuple[List[dict], List[Tuple[str, str, float]]]:
+    """An official line (NPS, Forest Service, USGS and other layers) that mostly lies on a road or track open to vehicles
+    is that road, whatever its name: it is not listed. Lines whose own fields say hikers use it are kept."""
+    import shapely
+    from shapely.geometry import LineString, Point
+    sources = set(sources)
+    rl = [LineString(r) for r in roads if len(r) > 1]
+    if not rl:
+        return trails, []
+    tree = shapely.STRtree(rl)
+    keep, out = [], []
+    for t in trails:
+        cs = t.get("coords") or []
+        if t.get("source") not in sources or len(cs) < 2 or (t.get("official") or {}).get("hiker"):
+            keep.append(t); continue
+        pts, acc = [cs[0]], 0.0
+        for a, b in zip(cs, cs[1:]):
+            d = math.hypot((b[0] - a[0]) * _deg_m(a[1]), (b[1] - a[1]) * 110_540.0)
+            acc += d
+            if acc >= step_m:
+                pts.append(b); acc = 0.0
+        lat = cs[0][1]; deg = within_m / _deg_m(lat)
+        on = sum(1 for x, y in pts if len(tree.query(Point(x, y).buffer(deg), predicate="intersects")))
+        if on / len(pts) >= share:
+            out.append((t.get("source"), t.get("name"), round(t.get("length_m") or 0)))
+        else:
+            keep.append(t)
+    return keep, out
+
+
+def hiker_use(p: dict) -> bool:
+    """The line's own fields say hikers use it: NPS TRLUSE Hiker/Pedestrian, USGS hikerpedestrian Yes, or a Forest
+    Service hiker season (01/01-12/31)."""
+    use = str(p.get("TRLUSE") or "").lower()
+    return ("hiker" in use or "pedestrian" in use or str(p.get("hikerpedestrian") or "").lower() == "yes"
+            or str(p.get("Foot") or p.get("foot") or "").lower() in ("yes", "y")
+            or bool(re.match(r"\d\d/\d\d", str(p.get("hiker_pedestrian_managed") or ""))))
+
+
+def hiking_verdict(src: str, p: dict, name: str) -> Optional[str]:
+    """Why an official line (NPS service, USGS's copy, Forest Service, extra layer) is not a hiking trail, or None.
+    Uses the source's own fields: NPS TRLUSE (who may use it), USGS trailtype and hikerpedestrian, Forest Service
+    trail_type; then the name: water routes, motorized routes, walkways and docks, and roads (a road name with no
+    field that says hikers use it)."""
+    n = name or ""
+    use = str(p.get("TRLUSE") or "")
+    hiker_yes = hiker_use(p)
+    ttype = str(p.get("trailtype") or p.get("trail_type") or "").lower()
+    if "water" in ttype or "snow" in ttype or _WATER.search(n):
+        return "water or snow route"
+    if use and use.lower() not in ("unknown", "") and not hiker_yes:
+        return f"use: {use}"
+    if _MOTOR.search(n) and not hiker_yes:
+        return "motorized route"
+    if _MOTOR.search(n):
+        return "motorized route"
+    if _NOTHIKE.search(n):
+        return "walkway, dock or campground paths"
+    if _ROADNAME.search(n) and not hiker_yes:
+        return "road"
+    return None
+
+
 def collect_candidates(osm_named: Dict[str, List], osm_routes: Dict[str, List],
                        nps: Sequence[dict], usfs: Sequence[dict], extra: Optional[Dict[str, Sequence[dict]]] = None) -> List[Candidate]:
     from .sources import lines_from_feature
 
+    NOT_HIKES.clear()
     out: List[Candidate] = []
     by_key: Dict[str, Tuple[str, List]] = {}
     for name, segs in list(osm_named.items()) + list(osm_routes.items()):
@@ -103,11 +188,15 @@ def collect_candidates(osm_named: Dict[str, List], osm_routes: Dict[str, List],
         nm = p.get("TRLNAME") or p.get("MAPLABEL")
         if not nm:
             continue
+        why = hiking_verdict("nps", p, nm)
+        if why:
+            NOT_HIKES.append(("nps", nm, why, _feat_m(f)))
+            continue
         k = name_key(nm)
         g = ("nps", k, str(p.get("UNITCODE") or ""))
         groups[g] += lines_from_feature(f)
         names[g] = nm
-        metas[g] = {"unit": p.get("UNITCODE"), "unit_name": p.get("UNITNAME")}
+        metas[g] = {"unit": p.get("UNITCODE"), "unit_name": p.get("UNITNAME"), "hiker": hiker_use(p) or metas.get(g, {}).get("hiker", False)}
     for f in usfs:
         p = f.get("properties", {})
         nm = p.get("trail_name")
@@ -116,21 +205,30 @@ def collect_candidates(osm_named: Dict[str, List], osm_routes: Dict[str, List],
         ttype = str(p.get("trail_type") or "").upper()
         if ttype and ttype not in ("TERRA", "TERRA TRAIL"):
             continue
+        why = hiking_verdict("usfs", p, nm)
+        if why:
+            NOT_HIKES.append(("usfs", nm, why, _feat_m(f)))
+            continue
         k = name_key(nm)
         g = ("usfs", k, str(p.get("trail_no") or ""))
         groups[g] += lines_from_feature(f)
         names[g] = nm
-        metas[g] = {"trail_no": p.get("trail_no"), "admin_org": p.get("admin_org")}
+        metas[g] = {"trail_no": p.get("trail_no"), "admin_org": p.get("admin_org"), "hiker": hiker_use(p) or metas.get(g, {}).get("hiker", False)}
     for src, feats in (extra or {}).items():
         for f in feats:
             nm = (f.get("properties") or {}).get("name")
             k = name_key(nm) if nm else None
             if not k:
                 continue
+            why = hiking_verdict(src, f.get("properties") or {}, nm)
+            if why:
+                NOT_HIKES.append((src, nm, why, _feat_m(f)))
+                continue
             g = (src, k, "")
             groups[g] += lines_from_feature(f)
             names[g] = nm
-            metas[g] = {"org": (f.get("properties") or {}).get("org")}
+            metas[g] = {"org": (f.get("properties") or {}).get("org"),
+                        "hiker": hiker_use(f.get("properties") or {}) or metas.get(g, {}).get("hiker", False)}
     for g, segs in groups.items():
         src, k = g[0], g[1]
         if k:
