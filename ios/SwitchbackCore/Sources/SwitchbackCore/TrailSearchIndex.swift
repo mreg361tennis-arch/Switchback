@@ -100,7 +100,13 @@ public struct TrailSearchIndex: Sendable {
             let w = ms.map { Double(lon[$0]) / 10 - Double(bw[$0]) }.min()!, e = ms.map { Double(lon[$0]) / 10 + Double(be[$0]) }.max()!
             let so = ms.map { Double(lat[$0]) / 10 - Double(bs[$0]) }.min()!, n = ms.map { Double(lat[$0]) / 10 + Double(bn[$0]) }.max()!
             let x0 = Double(lon[i0]) / 10, y0 = Double(lat[i0]) / 10
-            func most(_ a: [Int32]) -> Int32 { Dictionary(a.map { ($0, 1) }, uniquingKeysWith: +).max { $0.value < $1.value || ($0.value == $1.value && $0.key > $1.key) }!.key }
+            func most(_ a: [Int32]) -> Int32 {
+                var count: [Int32: Int] = [:]
+                for k in a { count[k, default: 0] += 1 }
+                var best: Int32 = a[0], n = 0
+                for (k, c) in count where c > n || (c == n && k < best) { best = k; n = c }
+                return best
+            }
             parkTrails[names.count] = ms.count
             names.append(parks[Int(p)]); lon.append(lon[i0]); lat.append(lat[i0])
             bw.append(Int32((x0 - w).rounded(.up))); be.append(Int32((e - x0).rounded(.up)))
