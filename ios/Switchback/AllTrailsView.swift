@@ -182,6 +182,10 @@ final class AllTrailsBrowser: NSObject, ObservableObject, WKNavigationDelegate, 
     var webStartBy: String?
     /// this look-up's web searches, each read once: placing, the second check and the start share them; never kept
     var webCache: [String: (results: [WebResult], answer: String?)] = [:]
+    /// what each web source did in this look-up (0.7.6), and what its printed coordinates came to: said on the card
+    var webAnswers: [(String, WebAnswer)] = []
+    var coordVerdict: WebCoords.Verdict?
+    var webNamesPlaced: Bool?
     /// the web check to run behind the card once it opens (the page's town and the title agree on the place)
     var lateCheck: (AllTrailsPage, LonLat)?
     weak var storeRef: DataStore?

@@ -1,0 +1,211 @@
+import Foundation
+
+/// Coordinates printed in web results, as a source for placing a hike (0.7.6). Only numbers that stand in a result's own
+/// text count; AllTrails' pages never do. A spot is trusted when two independent sites print points within about 300 m of
+/// each other, or one site's point is within about 2 km of a place our own name list or map gives for the hike. Copies of
+/// one site (the same host, or the same words around the numbers) count once. The point only places the hike; any line
+/// still comes from OpenStreetMap.
+public enum WebCoords {
+    /// One site's point.
+    public struct Sighting: Equatable, Sendable {
+        public var host: String
+        public var point: LonLat
+        public init(host: String, point: LonLat) { self.host = host; self.point = point }
+    }
+
+    /// How the printed points came out, for the card and the message.
+    public enum Verdict: Equatable, Sendable {
+        /// two or more sites agree (their hosts), or one agrees with our list or map ("one site, near our list")
+        case agreed(LonLat, sites: [String])
+        /// points were printed, but no two sites and nothing of ours agree
+        case disagreed(count: Int)
+        /// none of the results printed a usable point
+        case none
+    }
+
+    static let pairMaxM = 300.0, anchorMaxM = 2_000.0
+
+    /// Latitude and longitude pairs in a text: "51.32684, -116.1834", "51.3266° N, 116.1834° W", "N 51.32664 W 116.18344",
+    /// "N 36° 14.123' W 112° 3.456'", "51°19'36.6\"N 116°11'00.4\"W". Each number needs at least three decimals (or
+    /// seconds), so years and distances aren't read as places.
+    public static func extract(_ text: String) -> [LonLat] {
+        var out: [LonLat] = []
+        let ns = text as NSString
+        func d(_ m: NSTextCheckingResult, _ i: Int) -> String? {
+            let r = m.range(at: i); return r.location == NSNotFound ? nil : ns.substring(with: r)
+        }
+        func add(_ lat: Double, _ lon: Double) {
+            guard abs(lat) <= 90, abs(lon) <= 180, !(lat == 0 && lon == 0) else { return }
+            let p = LonLat(lon, lat)
+            if !out.contains(where: { Geo.distance($0, p) < 5 }) { out.append(p) }
+        }
+        func sign(_ v: Double, _ h: String?) -> Double {
+            guard let h = h?.uppercased() else { return v }
+            return (h == "S" || h == "W") ? -abs(v) : abs(v)
+        }
+        let num = #"(-?\d{1,3}\.\d{3,})"#
+        // degrees, minutes and seconds
+        let dms = #"(\d{1,2})\s*°\s*(\d{1,2})\s*['′]\s*(\d{1,2}(?:\.\d+)?)\s*(?:"|″|'')?\s*([NS])[\s,;/]*(\d{1,3})\s*°\s*(\d{1,2})\s*['′]\s*(\d{1,2}(?:\.\d+)?)\s*(?:"|″|'')?\s*([EW])"#
+        for m in (try? NSRegularExpression(pattern: dms, options: [.caseInsensitive]))?.matches(in: text, range: NSRange(location: 0, length: ns.length)) ?? [] {
+            guard let a = d(m, 1).flatMap(Double.init), let b = d(m, 2).flatMap(Double.init), let c = d(m, 3).flatMap(Double.init),
+                  let e = d(m, 5).flatMap(Double.init), let f = d(m, 6).flatMap(Double.init), let g = d(m, 7).flatMap(Double.init) else { continue }
+            add(sign(a + b / 60 + c / 3600, d(m, 4)), sign(e + f / 60 + g / 3600, d(m, 8)))
+        }
+        // hemisphere first, degrees and decimal minutes: "N 36° 14.123' W 112° 03.456'"
+        let ddm = #"([NS])\s*(\d{1,2})\s*°\s*(\d{1,2}\.\d{2,})\s*['′]?[\s,;/]*([EW])\s*(\d{1,3})\s*°\s*(\d{1,2}\.\d{2,})\s*['′]?"#
+        for m in (try? NSRegularExpression(pattern: ddm, options: [.caseInsensitive]))?.matches(in: text, range: NSRange(location: 0, length: ns.length)) ?? [] {
+            guard let a = d(m, 2).flatMap(Double.init), let b = d(m, 3).flatMap(Double.init),
+                  let e = d(m, 5).flatMap(Double.init), let f = d(m, 6).flatMap(Double.init) else { continue }
+            add(sign(a + b / 60, d(m, 1)), sign(e + f / 60, d(m, 4)))
+        }
+        // hemisphere first, decimal degrees: "N 51.32664 W 116.18344"
+        let hd = #"\b([NS])\s*(\d{1,2}\.\d{3,})\s*°?[\s,;/]*([EW])\s*(\d{1,3}\.\d{3,})"#
+        for m in (try? NSRegularExpression(pattern: hd, options: [.caseInsensitive]))?.matches(in: text, range: NSRange(location: 0, length: ns.length)) ?? [] {
+            guard let a = d(m, 2).flatMap(Double.init), let b = d(m, 4).flatMap(Double.init) else { continue }
+            add(sign(a, d(m, 1)), sign(b, d(m, 3)))
+        }
+        // decimal degrees, hemisphere after or a sign: "51.3266° N, 116.1834° W", "51.32684, -116.1834"
+        let dd = num + #"\s*°?\s*([NS])?\s*[,;/ ]\s*"# + num + #"\s*°?\s*([EW])?"#
+        for m in (try? NSRegularExpression(pattern: dd, options: [.caseInsensitive]))?.matches(in: text, range: NSRange(location: 0, length: ns.length)) ?? [] {
+            guard let a = d(m, 1).flatMap(Double.init), let b = d(m, 3).flatMap(Double.init) else { continue }
+            // the one before a comma with no hemisphere is the latitude, as maps print it
+            add(sign(a, d(m, 2)), sign(b, d(m, 4)))
+        }
+        return out
+    }
+
+    /// The site a result comes from: "www.parkwolf.app/x" -> "parkwolf.app", "www.pc.gc.ca" -> "pc.gc.ca".
+    public static func site(_ url: String) -> String {
+        let h = (URL(string: url)?.host ?? url).lowercased()
+        var parts = h.split(separator: ".").map(String.init)
+        if parts.first == "www" || parts.first == "m" { parts.removeFirst() }
+        guard parts.count > 2 else { return parts.joined(separator: ".") }
+        // a country's second level (co.uk, com.au, gc.ca, govt.nz) keeps three labels
+        let second = ["co", "com", "org", "net", "gov", "govt", "ac", "gc", "gob", "gouv", "edu"]
+        let keep = (parts[parts.count - 1].count == 2 && second.contains(parts[parts.count - 2])) ? 3 : 2
+        return parts.suffix(keep).joined(separator: ".")
+    }
+
+    /// Every site's points, each site once; AllTrails never counts, and two results with the same words around their
+    /// numbers count as one site.
+    public static func sightings(_ results: [WebResult]) -> [Sighting] {
+        var out: [Sighting] = []
+        var seenText: [String: String] = [:]      // the words around a point -> the site that had them first
+        for r in results {
+            let s = site(r.url)
+            guard !s.isEmpty, !s.contains("alltrails") else { continue }
+            let key = r.text.lowercased().filter { $0.isLetter }.prefix(400)
+            var host = s
+            if let first = seenText[String(key)], !key.isEmpty { host = first } else { seenText[String(key)] = s }
+            for p in extract(r.text) where !out.contains(where: { $0.host == host && Geo.distance($0.point, p) <= pairMaxM }) {
+                out.append(Sighting(host: host, point: p))
+            }
+        }
+        return out
+    }
+
+    /// Where the printed points agree. `keep` says whether a point lies where the page says the hike is (its state or
+    /// country); `anchors` are the places our list or map gives for the hike's name.
+    public static func verdict(_ sightings: [Sighting], anchors: [LonLat], keep: (LonLat) -> Bool = { _ in true }) -> [Verdict] {
+        let s = sightings.filter { keep($0.point) }
+        guard !s.isEmpty else { return [.none] }
+        var found: [Verdict] = []
+        func add(_ p: LonLat, _ sites: [String]) {
+            if found.contains(where: { if case .agreed(let q, _) = $0 { return Geo.distance(p, q) <= 5_000 }; return false }) { return }
+            found.append(.agreed(p, sites: sites))
+        }
+        for a in s {
+            let others = s.filter { $0.host != a.host && Geo.distance($0.point, a.point) <= pairMaxM }
+            if !others.isEmpty {
+                let all = [a] + others
+                let c = LonLat(all.map(\.point.lon).reduce(0, +) / Double(all.count), all.map(\.point.lat).reduce(0, +) / Double(all.count))
+                add(c, Array(Set(all.map(\.host))).sorted())
+            } else if anchors.contains(where: { Geo.distance($0, a.point) <= anchorMaxM }) {
+                add(a.point, [a.host])
+            }
+        }
+        return found.isEmpty ? [.disagreed(count: s.count)] : found
+    }
+}
+
+/// Whether a place from the name list lies where the page says the hike is: its US state, or its country (a page's
+/// province or region is read as its country for the countries in the list).
+public enum PlaceRegion {
+    static let countryOf: [String: String] = {
+        var m: [String: String] = [:]
+        let lists: [(String, [String])] = [
+            ("Canada", ["alberta", "british columbia", "manitoba", "new brunswick", "newfoundland and labrador", "nova scotia", "ontario",
+                        "prince edward island", "quebec", "québec", "saskatchewan", "yukon", "northwest territories", "nunavut", "canada"]),
+            ("United Kingdom", ["england", "scotland", "wales", "northern ireland", "united kingdom", "uk"]),
+            ("New Zealand", ["northland", "auckland", "waikato", "bay of plenty", "gisborne", "hawke's bay", "taranaki", "manawatu-whanganui",
+                             "manawatū-whanganui", "wellington", "tasman", "nelson", "marlborough", "west coast", "canterbury", "otago",
+                             "southland", "new zealand"]),
+            ("France", ["auvergne-rhône-alpes", "auvergne-rhone-alpes", "bourgogne-franche-comté", "bretagne", "brittany", "centre-val de loire",
+                        "corse", "corsica", "grand est", "hauts-de-france", "île-de-france", "ile-de-france", "normandie", "normandy",
+                        "nouvelle-aquitaine", "occitanie", "pays de la loire", "provence-alpes-côte d'azur", "provence-alpes-cote d'azur", "france"]),
+            ("Spain", ["andalucía", "andalusia", "aragón", "aragon", "asturias", "balearic islands", "illes balears", "canary islands",
+                       "canarias", "cantabria", "castilla y león", "castile and león", "castilla-la mancha", "castile-la mancha", "catalonia",
+                       "cataluña", "catalunya", "extremadura", "galicia", "la rioja", "madrid", "community of madrid", "murcia",
+                       "region of murcia", "navarra", "navarre", "basque country", "país vasco", "valencia", "valencian community", "spain"]),
+            ("Sweden", ["stockholm", "uppsala", "södermanland", "östergötland", "jönköping", "kronoberg", "kalmar", "gotland", "blekinge",
+                        "skåne", "halland", "västra götaland", "värmland", "örebro", "västmanland", "dalarna", "gävleborg",
+                        "västernorrland", "jämtland", "västerbotten", "norrbotten", "sweden"])]
+        for (c, names) in lists { for n in names { m[n] = c } }
+        return m
+    }()
+
+    /// The page's region (a state, province, region or country) and a place's region from the name list.
+    public static func matches(page: String?, place: String) -> Bool {
+        guard let page = page?.trimmingCharacters(in: .whitespaces).lowercased(), !page.isEmpty else { return true }
+        let place = place.lowercased()
+        if let code = USState.code(page) {
+            // "Utah / Arizona" across a state line
+            return place.split(separator: "/").contains { USState.code($0.trimmingCharacters(in: .whitespaces)) == code }
+        }
+        if let c = countryOf[page] ?? countryOf[page.components(separatedBy: " county").first ?? page] { return c.lowercased() == place }
+        return place == page
+    }
+}
+
+/// What one web source did for a look-up (0.7.6), so the message and the card say which sources really answered.
+public enum WebAnswer: Equatable, Sendable {
+    case noKey
+    /// the service turned the key down (401/403) or the account is out of credit (402/429)
+    case refused(Int)
+    /// no answer before the look-up's time ran out, or no connection
+    case late
+    /// answered with an error
+    case failed(Int)
+    /// answered: how many results, how many points printed in them
+    case results(Int)
+
+    /// "Tavily: your key was refused"
+    public func said(_ src: String) -> String {
+        switch self {
+        case .noKey: return "\(src): no key saved"
+        case .refused(let c): return c == 402 || c == 429 ? "\(src): out of searches on that key (error \(c))" : "\(src): the key was refused (error \(c))"
+        case .late: return "\(src): no answer in time"
+        case .failed(let c): return "\(src): the search failed (error \(c))"
+        case .results(let n): return n == 0 ? "\(src): searched, no results" : "\(src): searched, \(n) result\(n == 1 ? "" : "s")"
+        }
+    }
+}
+
+/// The plain sentence on what the look-up used, for the message and the card: whether the web was searched at all,
+/// and what each source gave.
+public enum PlaceReport {
+    public static func web(_ answers: [(String, WebAnswer)], coords: WebCoords.Verdict?, namesPlaced: Bool?) -> String {
+        guard !answers.isEmpty else { return "The web wasn't searched." }
+        if answers.allSatisfy({ $0.1 == .noKey }) { return "The web wasn't searched: no Tavily or Exa key is saved." }
+        let searched = answers.contains { if case .results = $0.1 { return true }; return false }
+        var s = (searched ? "The web was searched (" : "The web wasn't searched (") + answers.map { $0.1.said($0.0) }.joined(separator: "; ") + ")."
+        guard searched else { return s }
+        switch coords {
+        case .agreed(_, let sites)?: s += " Coordinates printed on " + (sites.count == 1 ? "\(sites[0]) agree with the name list." : sites.joined(separator: " and ") + " agree.")
+        case .disagreed(let n)?: s += " \(n) printed point\(n == 1 ? "" : "s") didn't agree with each other or with the name list."
+        case .none?, nil: s += " No coordinates were printed in the results."
+        }
+        if namesPlaced == false { s += " None of the names the results gave were found on the map there." }
+        return s
+    }
+}
