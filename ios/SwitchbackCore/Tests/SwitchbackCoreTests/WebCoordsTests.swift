@@ -87,11 +87,11 @@ final class WebCoordsTests: XCTestCase {
     }
 
     func testNameListPlacesByRegion() throws {
-        let j: [String: Any] = ["v": 1, "parks": ["", "Banff National Park"], "towns": ["", "Lake Louise"], "regions": ["Canada", "New Zealand"], "pkinds": [],
+        let j: [String: Any] = ["v": 1, "parks": ["Banff National Park"], "towns": ["Lake Louise"], "regions": ["Canada", "New Zealand"], "pkinds": [],
             "name": ["Moraine Lake Shoreline", "Moraine Lake Shoreline", "Lake Agnes Trail"],
             "lon": [-11618761, 17000000, -11623000], "lat": [5132253, -4300000, 5141000],
             "bw": [10, 10, 10], "bs": [10, 10, 10], "be": [10, 10, 10], "bn": [10, 10, 10], "len": [1167, 900, 3000],
-            "park": [1, 0, 1], "town": [1, 0, 1], "region": [0, 1, 0], "kind": [0, 0, 0], "pkind": [-1, -1, -1], "alt": [[2, "Agnes Lake Path"]]]
+            "park": [0, -1, 0], "town": [0, -1, 0], "region": [0, 1, 0], "kind": [0, 0, 0], "pkind": [-1, -1, -1], "alt": [[2, "Agnes Lake Path"]]]
         var ix = TrailSearchIndex()
         try ix.add(json: JSONSerialization.data(withJSONObject: j))
         let hits = ix.named("Moraine Lake Shoreline Trail", region: "Alberta")
