@@ -5,7 +5,7 @@ import json
 import os
 import subprocess
 import time
-from typing import Dict, List, Sequence, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple
 
 import re
 import requests
@@ -214,10 +214,24 @@ def nps_trails_from_usgs(bbox) -> List[dict]:
     return out
 
 
-def missing_from(answer: List[dict], copy: List[dict], near_m: float = 30.0, covered: float = 0.5) -> List[dict]:
+def _trail_name_key(n: str) -> str:
+    n = re.sub(r"#\s*\w+", " ", (n or "").lower())
+    return " ".join(w for w in re.findall(r"[a-z0-9]+", n) if w not in ("trail", "trails", "tr", "no"))
+
+
+def missing_from(answer: List[dict], copy: List[dict], near_m: float = 30.0, covered: float = 0.5,
+                 name_field: Optional[str] = None) -> List[dict]:
     """The lines of `copy` (USGS's copy of an agency's trails) that the agency's own `answer` leaves out: under
     `covered` of the line lies within `near_m` of any answered line. A service can answer for some parks and
-    silently leave others out, so its answer is topped up from the copy, never replaced."""
+    silently leave others out, so its answer is topped up from the copy, never replaced.
+
+    With `name_field`, a copy line whose name the answer already has is never added: the agency has that trail, and
+    the copy's line for it is an older or other alignment that would be stitched onto the agency's line under the
+    same name (Jan 1 2027: Kentucky Camp #164, 16.9 mi from the Forest Service, listed as 19.2 mi with the copy's
+    4.8 mi line joined to it)."""
+    if name_field:
+        have_names = {_trail_name_key((f.get("properties") or {}).get(name_field) or "") for f in answer}
+        copy = [f for f in copy if _trail_name_key((f.get("properties") or {}).get(name_field) or "") not in have_names]
     from shapely.geometry import LineString
     from shapely.ops import unary_union
     import math as _m

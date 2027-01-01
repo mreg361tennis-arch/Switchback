@@ -285,7 +285,7 @@ def main(argv=None):
         # the service can answer for some parks and leave others out (Dec 28: Grand Canyon missing from an
         # answer that had Pipe Spring); top it up from USGS's copy with the lines it doesn't already have
         try:
-            more = sources.missing_from(nps, sources.nps_trails_from_usgs(grab))
+            more = sources.missing_from(nps, sources.nps_trails_from_usgs(grab), name_field="TRLNAME")
             nps = nps + more
             log(f"NPS trails added from USGS's National Map that the NPS answer left out: {len(more)}")
         except Exception as e2:
@@ -306,7 +306,7 @@ def main(argv=None):
             gaps.append("Forest Service trails")
     else:
         try:
-            more = sources.missing_from(usfs, sources.usfs_trails_from_usgs(grab))
+            more = sources.missing_from(usfs, sources.usfs_trails_from_usgs(grab), name_field="trail_name")
             usfs = usfs + more
             log(f"Forest Service trails added from USGS's National Map that the Forest Service answer left out: {len(more)}")
         except Exception as e2:
