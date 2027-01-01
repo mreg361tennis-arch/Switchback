@@ -311,3 +311,41 @@ final class RerouteShots: XCTestCase {
         }
     }
 }
+
+
+/// 0.7.6: a card every time. Several places that fit a name: the choice sheet, and the card a pick opens; no place
+/// found: the "Place not found" card.
+final class PlaceCardShots: XCTestCase {
+    func shot(_ app: XCUIApplication, _ name: String) {
+        let a = XCTAttachment(screenshot: app.screenshot()); a.name = name; a.lifetime = .keepAlways; add(a)
+    }
+
+    func testPlaceCards() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-UITest", "-PlacesDemo"]
+        app.launch()
+        let tab = app.tabBars.buttons["AllTrails"]
+        XCTAssertTrue(tab.waitForExistence(timeout: 60), "no AllTrails tab")
+        sleep(8)
+        tab.tap()
+        let first = app.buttons["matchChoice1"].firstMatch
+        XCTAssertTrue(first.waitForExistence(timeout: 20), "no place choices")
+        sleep(2)
+        shot(app, "places-sheet")
+        first.tap()
+        sleep(4)
+        shot(app, "places-picked-card")
+        app.terminate()
+
+        app.launchArguments = ["-UITest", "-NotFoundDemo"]
+        app.launch()
+        XCTAssertTrue(tab.waitForExistence(timeout: 60), "no AllTrails tab")
+        sleep(8)
+        tab.tap()
+        XCTAssertTrue(app.staticTexts["placeNotFoundLabel"].firstMatch.waitForExistence(timeout: 20)
+                      || app.descendants(matching: .any)["placeNotFoundLabel"].firstMatch.waitForExistence(timeout: 5), "no Place not found card")
+        XCTAssertTrue(app.buttons["useGPXButton"].firstMatch.exists, "no Use GPX on the card")
+        sleep(2)
+        shot(app, "place-not-found-card")
+    }
+}

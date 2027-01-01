@@ -171,5 +171,29 @@ final class WebCoordsTests: XCTestCase {
         let p = WebCoords.extract("Point GPS : 48\u{B0}49\u{2019}29.7\u{2033}N 3\u{B0}28\u{2019}48.7\u{2033}W").first
         XCTAssertEqual(p?.lat ?? 0, 48.8249, accuracy: 1e-3); XCTAssertEqual(p?.lon ?? 0, -3.4802, accuracy: 1e-3)
     }
+
+    func testOurMapAndTheNameListAreOneSource() {
+        // both OpenStreetMap: never enough together (the frozen 0.7.6 counted them as two)
+        XCTAssertNil(PlaceAgreement.trusted(osm: true, apple: false, web: false, described: false, titleParts: 1))
+        XCTAssertEqual(PlaceAgreement.trusted(osm: true, apple: true, web: false, described: false, titleParts: 1),
+                       [PlaceAgreement.osm, PlaceAgreement.apple])
+        XCTAssertEqual(PlaceAgreement.trusted(osm: true, apple: false, web: false, described: true, titleParts: 1),
+                       [PlaceAgreement.osm, PlaceAgreement.description])
+        XCTAssertNil(PlaceAgreement.trusted(osm: false, apple: false, web: false, described: true, titleParts: 2))
+        // the words say what really agreed
+        XCTAssertEqual(PlaceAgreement.said([PlaceAgreement.osm, PlaceAgreement.description]),
+                       "OpenStreetMap (your map or the trail-name list) and names in the page's description")
+    }
+
+    func testSeveralPlacesAreCardsToPick() {
+        let page = AllTrailsPage(name: "Falls Trail", miles: 3.2, gainFeet: 1000, routeType: "Loop", near: nil, region: "pennsylvania",
+                                 url: "https://www.alltrails.com/trail/us/pennsylvania/x")
+        let c = PlaceChoice.card(page, at: LonLat(-76.29, 41.33), town: "Benton", index: 0, id: "at-x")
+        XCTAssertEqual(c.subtitle, "Place not verified"); XCTAssertEqual(c.locality, "Benton"); XCTAssertEqual(c.noRoute, true)
+        XCTAssertEqual(c.start.lat, 41.33, accuracy: 1e-9)
+        XCTAssertTrue(PlaceChoice.note(page, count: 67).hasPrefix("67 places fit its name; these are the 3"))
+        let p = PlaceChoice.picked(c, page: page, of: 67, by: PlaceAgreement.osm, webSaid: "The web wasn't searched.")
+        XCTAssertTrue(p.matchNote!.hasPrefix("Place not verified: you picked this place near Benton from 67 places"))
+    }
 }
 

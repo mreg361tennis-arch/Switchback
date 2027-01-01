@@ -19,9 +19,14 @@ struct AllTrailsView: View {
                 .safeAreaInset(edge: .bottom, spacing: 0) { bar }
                 .navigationBarHidden(true)
                 .animation(.snappy, value: web.message)
-                .sheet(isPresented: Binding(get: { !web.choices.isEmpty }, set: { if !$0 { web.choices = [] } })) {
+                .sheet(item: $web.notFound) { nf in
+                    PlaceNotFoundSheet(notFound: nf, exportGPX: { web.notFound = nil; web.export() },
+                                       openGPX: { data in web.notFound = nil; Task { @MainActor in await GPXOpener.open(data, store: store, app: app) } })
+                }
+                .sheet(isPresented: Binding(get: { !web.choices.isEmpty }, set: { if !$0 { web.choices = []; web.choicesArePlaces = false } })) {
                     if let page = web.choicePage {
                         MatchChoiceSheet(page: page, choices: web.choices, guesses: web.choicesAreGuesses,
+                                         placesNote: web.choicesArePlaces ? web.placeChoiceNote : nil,
                                          pick: { web.pick($0, store: store, app: app) },
                                          none: { Task { await web.noneOfThese(store: store, app: app) } })
                     }
@@ -36,6 +41,21 @@ struct AllTrailsView: View {
                 web.choicePage = AllTrailsPage(name: "Fay Canyon Trail", miles: 2.2, gainFeet: 150, routeType: "Out & back",
                                                near: "Sedona, Arizona", region: "arizona", url: "https://www.alltrails.com/trail/us/arizona/demo")
                 web.choices = Array(fay)
+            }
+            // UI test pictures (0.7.6): several places fit a name, and no place found
+            if Config.isUITest, ProcessInfo.processInfo.arguments.contains("-PlacesDemo") {
+                let page = AllTrailsPage(name: "Falls Trail", miles: 3.2, gainFeet: 1000, routeType: "Loop", near: nil,
+                                         region: "pennsylvania", url: "https://www.alltrails.com/trail/us/pennsylvania/demo")
+                let spots = [(LonLat(-76.2911, 41.3299), "Benton"), (LonLat(-75.9877, 41.0436), "Wilkes-Barre"), (LonLat(-77.3, 40.9), "Millheim")]
+                web.placeChoiceNote = PlaceChoice.note(page, count: 67) + " The web was searched (Tavily: searched, 5 results)."
+                web.placeChoiceBy = "OpenStreetMap (your map or the trail-name list)"
+                web.choicePage = page; web.choicesArePlaces = true
+                web.choices = spots.enumerated().map { i, s in PlaceChoice.card(page, at: s.0, town: s.1, index: i, id: "at-demo") }
+            }
+            if Config.isUITest, ProcessInfo.processInfo.arguments.contains("-NotFoundDemo") {
+                let page = AllTrailsPage(name: "Sentier des Douaniers", miles: 5.6, gainFeet: 400, routeType: "Out & back", near: nil,
+                                         region: "brittany", url: "https://www.alltrails.com/trail/france/demo")
+                web.notFound = PlaceNotFound(page: page, why: "Its names weren't found together on your map, in the trail-name list or in Apple's map search, and the page names no town. The web wasn't searched: no Tavily or Exa key is saved.")
             }
         }
         .onChange(of: app.allTrailsURL) { _, u in if let u { web.load(u); app.allTrailsURL = nil } }
@@ -167,6 +187,12 @@ final class AllTrailsBrowser: NSObject, ObservableObject, WKNavigationDelegate, 
     var choicePage: AllTrailsPage?
     /// the choices are best guesses (a loop with no known start): the sheet says so, and a pick stays a best guess
     var choicesAreGuesses = false
+    /// the choices are places that fit the hike's name (0.7.6): a pick opens the card there
+    var choicesArePlaces = false
+    var placeChoiceNote = ""
+    var placeChoiceBy = ""
+    /// no place found (0.7.6): the "Place not found" card, shown until she closes it
+    @Published var notFound: PlaceNotFound?
     /// set by Look up again: match as soon as the trail page loads
     var matchWhenLoaded = false
     @Published var pageLoads = 0

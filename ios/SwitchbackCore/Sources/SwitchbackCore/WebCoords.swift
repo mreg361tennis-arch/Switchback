@@ -270,3 +270,53 @@ public enum PlaceKind {
         return [locality, subArea, area, country].contains { $0?.lowercased() == n }
     }
 }
+
+/// Whether sources agree enough to trust a spot found by name (0.7.6), and which did, in words for the card.
+/// Our map and the trail-name list both come from OpenStreetMap, so together they are one source.
+public enum PlaceAgreement {
+    public static let osm = "OpenStreetMap (your map or the trail-name list)"
+    public static let apple = "Apple's map search"
+    public static let web = "the web"
+    public static let description = "names in the page's description"
+
+    /// The sources that agree at the spot when they are enough, else nil: two independent sources; or one, with a
+    /// title that names two or more places found together there; or one, with the description's names near it.
+    public static func trusted(osm o: Bool, apple a: Bool, web w: Bool, described: Bool, titleParts: Int) -> [String]? {
+        let agreed = [(o, osm), (a, apple), (w, web)].filter(\.0).map(\.1)
+        if agreed.count >= 2 { return agreed }
+        if agreed.count == 1 && titleParts >= 2 { return agreed + ["every name in the title, found together there"] }
+        if agreed.count == 1 && described { return agreed + [description] }
+        return nil
+    }
+
+    /// "OpenStreetMap (your map or the trail-name list) and Apple's map search"
+    public static func said(_ sources: [String]) -> String {
+        sources.count <= 1 ? (sources.first ?? "") : sources.dropLast().joined(separator: ", ") + " and " + sources.last!
+    }
+}
+
+/// Several places fit a hike's name (0.7.6): each is offered as a card at that place, labeled with its town, for her
+/// to pick; the pick opens as "Place not verified".
+public enum PlaceChoice {
+    public static let shown = 3
+
+    public static func card(_ page: AllTrailsPage, at p: LonLat, town: String, index: Int, id: String) -> Trail {
+        var t = ProbableRoute.noRouteCard(page, at: p, id: id + "-place\(index)")
+        t.subtitle = "Place not verified"
+        t.locality = town
+        return t
+    }
+
+    public static func note(_ page: AllTrailsPage, count: Int) -> String {
+        count <= shown ? "\(count) places fit its name, best supported first. Pick the one you mean; it opens as not verified."
+            : "\(count) places fit its name; these are the \(shown) with the most sources agreeing. Pick the one you mean; it opens as not verified."
+    }
+
+    public static func picked(_ t: Trail, page: AllTrailsPage, of n: Int, by: String, webSaid: String) -> Trail {
+        var c = t
+        c.matchNote = "Place not verified: you picked this place near \(t.locality ?? "here") from \(n) places that fit \(page.name)"
+            + (by.isEmpty ? "" : ", found by \(by)") + ". " + webSaid
+            + " The distance and climb are AllTrails' figures, and there is no route line. Use GPX puts AllTrails' exact route on this card."
+        return c
+    }
+}

@@ -66,9 +66,16 @@ extension AllTrailsBrowser {
             switch found.result {
             case .one(let p): place = p; message = nil
             case .several(let ps):
-                var towns: [String] = []
-                for p in ps.prefix(3) { towns.append(await Self.town(p) ?? String(format: "%.3f, %.3f", p.lat, p.lon)) }
-                message = "\(page.name) fits more than one place: near \(towns.joined(separator: " and near ")). Move the map to the one you mean, then tap again. " + webSaid
+                // her pick opens the card there (0.7.6): the best supported places first, three at most
+                var cards: [Trail] = []
+                for (i, p) in ps.prefix(PlaceChoice.shown).enumerated() {
+                    let town = await Self.town(p) ?? String(format: "%.3f, %.3f", p.lat, p.lon)
+                    cards.append(PlaceChoice.card(page, at: p, town: town, index: i, id: "at-" + Self.hashId(page.url)))
+                }
+                placeChoiceNote = PlaceChoice.note(page, count: ps.count) + " " + webSaid
+                placeChoiceBy = found.by
+                message = nil
+                choicePage = page; choicesAreGuesses = false; choicesArePlaces = true; choices = cards
                 return
             case .unconfirmed(let p):
                 // her rule: no close match makes a card anyway, here labeled as a place not verified, with no route line
@@ -76,7 +83,11 @@ extension AllTrailsBrowser {
                 unverifiedCard(page, at: p, town: t, by: found.by, webSaid: webSaid, store: store, app: app)
                 return
             case .none:
-                message = "Switchback couldn't tell where \(page.name) is: the page names no town, and its names weren't found together on our map, in the trail-name list or in map search. " + webSaid + " Use GPX puts AllTrails' exact route on a card."
+                // her rule, a card every time (0.7.6): AllTrails' figures, "Place not found", no pin, no route, no
+                // directions; Use GPX gives it the exact route. It isn't saved: a card with no place can't go on the
+                // map, in lists or downloads until the GPX file gives it one
+                message = nil
+                notFound = PlaceNotFound(page: page, why: "Its names weren't found together on your map, in the trail-name list or in Apple's map search, and the page names no town. " + webSaid)
                 return
             }
         }
@@ -163,6 +174,18 @@ extension AllTrailsBrowser {
     func pick(_ t: Trail, store: DataStore, app: AppState) {
         guard let page = choicePage else { return }
         let guesses = choicesAreGuesses
+        if choicesArePlaces {
+            // one of several places that fit: the card opens there, still "Place not verified"
+            let n = choices.count
+            choices = []; choicePage = nil; choicesArePlaces = false
+            var c = PlaceChoice.picked(t, page: page, of: n, by: placeChoiceBy, webSaid: placeChoiceNote)
+            c.id = "at-" + Self.hashId(page.url)
+            store.putCard(c)
+            store.setMatchPage(page, for: c.id)
+            store.setWebNotice("You picked where \(page.name) is from places that fit its name; it isn't verified. Check where it is before you go.", for: c.id)
+            show(c.id, app: app)
+            return
+        }
         choices = []; choicePage = nil; choicesAreGuesses = false
         if t.isImported { store.linkExport(page.url, to: t.id) }   // her own route: remembered for this page
         if t.subtitle == "Built to match" {
@@ -189,6 +212,11 @@ extension AllTrailsBrowser {
     /// None of the choices: a new card, as when nothing matched.
     func noneOfThese(store: DataStore, app: AppState) async {
         guard let page = choicePage else { return }
+        if choicesArePlaces {
+            choices = []; choicePage = nil; choicesArePlaces = false
+            notFound = PlaceNotFound(page: page, why: "None of the places that fit its name was the one you meant.")
+            return
+        }
         choices = []; choicePage = nil; choicesAreGuesses = false
         await makeCard(page, place: lastPlace, pool: store.matchPool(near: lastPlace), store: store, app: app, offerBuilt: false)
     }
@@ -436,17 +464,25 @@ extension AllTrailsBrowser {
             let own = near.filter { n in !Set(TrailMatcher.tokens(n)).isSubset(of: titleWords) }
             return !HikeLocator.mentioned(in: desc, among: own).isEmpty
         }
-        // enough to trust a spot: one of our trails with the name and distance, or two sources agreeing (our map, the
-        // name list, Apple, the web, the description's names as support); a title naming two or more places, found
-        // together, counts as one source agreeing with itself
-        func trusted(_ s: LonLat, web: [LonLat] = []) async -> Bool {
-            if HikeLocator.trailFits(page, at: s, trails: loaded) { return true }
+        // enough to trust a spot: one of our trails with the name and distance, or independent sources agreeing
+        // (PlaceAgreement): our map and the name list are one source, both being OpenStreetMap; Apple and the web are
+        // others; a title naming two or more places found together, or the description's names, only support one.
+        // Returns what agreed, in words, or nil.
+        func trusted(_ s: LonLat, web: [LonLat] = []) async -> String? {
+            if HikeLocator.trailFits(page, at: s, trails: loaded) { return "your map: a trail with this name and distance" }
             let ap = await apple().flatMap { $0 }
             // 5 km, not 10: a town a few miles off (Lake Louise for Moraine Lake) must not pass for the trail
-            let n = [HikeLocator.agrees(s, mapOnly, within: 5_000), HikeLocator.agrees(s, idxAll, within: 5_000),
-                     HikeLocator.agrees(s, ap, within: 5_000), HikeLocator.agrees(s, web, within: 5_000)].filter { $0 }.count
-            if n >= 2 || (parts.count >= 2 && n >= 1) { return true }
-            return n == 1 && describedNear(s)
+            let osm = HikeLocator.agrees(s, mapOnly, within: 5_000) || HikeLocator.agrees(s, idxAll, within: 5_000)
+            return PlaceAgreement.trusted(osm: osm, apple: HikeLocator.agrees(s, ap, within: 5_000),
+                                          web: HikeLocator.agrees(s, web, within: 5_000), described: describedNear(s),
+                                          titleParts: parts.count).map(PlaceAgreement.said)
+        }
+        // several places: the best supported first (OpenStreetMap, Apple, the web agreeing there), for her to pick
+        func ranked(_ ps: [LonLat], web: [LonLat] = []) async -> [LonLat] {
+            let ap = await apple().flatMap { $0 }
+            let osmPts = mapOnly + idxAll
+            let score = ps.map { p in [osmPts, ap, web].filter { HikeLocator.agrees(p, $0, within: 5_000) }.count }
+            return ps.indices.sorted { score[$0] != score[$1] ? score[$0] > score[$1] : $0 < $1 }.map { ps[$0] }
         }
         var pending: LonLat?
         var pendingBy = ""
@@ -454,14 +490,14 @@ extension AllTrailsBrowser {
         var r = HikeLocator.spots(ourPts)
         if case .one(let s) = r {
             if HikeLocator.trailFits(page, at: s, trails: loaded) { return (r, "your map: a trail with this name and distance", false) }
-            if await trusted(s) { return (r, HikeLocator.agrees(s, idxAll) && !HikeLocator.agrees(s, mapOnly) ? "the trail-name list, checked against Apple's map" : "your map and Apple's map search", false) }
+            if let by = await trusted(s) { return (r, by, false) }
             pending = s; pendingBy = HikeLocator.agrees(s, idxAll) ? "the trail-name list" : "your map"
         }
         // 2. Apple's map search, near the page's park or state
         let pts = zip(ourPts, await apple()).map { $0 + $1 }
         r = HikeLocator.spots(pts)
         if case .one(let s) = r, pending == nil || Geo.distance(s, pending!) > 5_000 {
-            if await trusted(s) { return (r, "Apple's map search, checked on your map", false) }
+            if let by = await trusted(s) { return (r, by, false) }
             if pending == nil { pending = s; pendingBy = "Apple's map search" }
         }
         // 3. her web search keys: coordinates the results print (two sites, or one with the name list or map), then the
@@ -488,17 +524,17 @@ extension AllTrailsBrowser {
             case .byCoords(let p, let sites):
                 let how = sites.count >= 2 ? "coordinates printed on \(sites.joined(separator: " and ")) (\(src))" : "coordinates printed on \(sites[0]) (\(src)), near the trail-name list's place"
                 return (.one(p), how, true)
-            case .several(let ps): return (.several(ps), "", true)
+            case .several(let ps): return (.several(await ranked(ps, web: ps)), "", true)
             case .confirmed(let p): return (.one(p), "\(pendingBy), confirmed on the web (\(src))", true)
             case .unsettled: break
             }
             switch r {
             case .several(let ss):
                 let near = ss.filter { s in at.contains { Geo.distance($0, s) <= 5_000 } }
-                if near.count == 1, await trusted(near[0], web: at) { return (.one(near[0]), "the web (\(src)), checked on your map", true) }
+                if near.count == 1, let by = await trusted(near[0], web: at) { return (.one(near[0]), by + " (\(src))", true) }
             case .none:
-                if case .one(let c) = HikeLocator.spots(pts.map { $0 + at }), await trusted(c, web: at) {
-                    return (.one(c), "the web (\(src)), checked on your map", true)
+                if case .one(let c) = HikeLocator.spots(pts.map { $0 + at }), let by = await trusted(c, web: at) {
+                    return (.one(c), by + " (\(src))", true)
                 }
             default: break
             }
@@ -513,13 +549,14 @@ extension AllTrailsBrowser {
             }
             switch HikeLocator.confirmAt(cands, parts: pts) {
             case .one(let c):
-                if await trusted(c) { return (.one(c), "the AI's search terms, checked on your map", false) }
+                if let by = await trusted(c) { return (.one(c), "the AI's search terms, checked by " + by, false) }
                 pending = c; pendingBy = "the AI's search terms"
-            case .several(let cs): return (.several(cs), "", false)
+            case .several(let cs): return (.several(await ranked(cs)), "", false)
             default: break
             }
         }
         if let p = pending { return (.unconfirmed(p), pendingBy, answered) }
+        if case .several(let ps) = r { return (.several(await ranked(ps)), "", answered) }
         return (r, "", answered)
     }
 
@@ -865,6 +902,8 @@ struct MatchChoiceSheet: View {
     let page: AllTrailsPage
     let choices: [Trail]
     var guesses = false
+    /// several places fit the hike's name (0.7.6): each choice is a place, labeled with its town
+    var placesNote: String? = nil
     let pick: (Trail) -> Void
     let none: () -> Void
     @Environment(\.dismiss) private var dismiss
@@ -896,7 +935,9 @@ struct MatchChoiceSheet: View {
                                         Text(t.name).font(.headline).foregroundStyle(.primary)
                                         Text("\(t.lengthText) · \(Units.feet(t.gainM)) · \(t.routeLabel)")
                                             .font(.subheadline).foregroundStyle(.secondary)
-                                        if let p = t.parking?.name, !p.isEmpty {
+                                        if placesNote != nil, let town = t.locality {
+                                            Text("Near \(town)").font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
+                                        } else if let p = t.parking?.name, !p.isEmpty {
                                             Text("Starts at \(p)").font(.caption).foregroundStyle(.secondary)
                                         }
                                     }
@@ -910,8 +951,11 @@ struct MatchChoiceSheet: View {
                         }
                     } header: {
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(guesses ? "Best guesses for AllTrails' \(page.name)" : "Which one is AllTrails' \(page.name)?")
+                            Text(placesNote != nil ? "Where is AllTrails' \(page.name)?" : guesses ? "Best guesses for AllTrails' \(page.name)" : "Which one is AllTrails' \(page.name)?")
                                 .font(.headline).foregroundStyle(.primary).textCase(nil)
+                            if let n = placesNote {
+                                Text(n).font(.subheadline).foregroundStyle(.secondary).textCase(nil)
+                            }
                             if guesses {
                                 Text("No start is named for this loop, so none of these may be right.")
                                     .font(.subheadline).foregroundStyle(.orange).textCase(nil)
@@ -923,11 +967,14 @@ struct MatchChoiceSheet: View {
                         .padding(.vertical, 6)
                     }
                     Section {
-                        Button { none() } label: { Label("None of these: make a new card", systemImage: "plus.rectangle.on.rectangle") }
+                        Button { none() } label: {
+                            Label(placesNote != nil ? "None of these places" : "None of these: make a new card", systemImage: "plus.rectangle.on.rectangle")
+                        }
+                        .accessibilityIdentifier("matchChoiceNone")
                     }
                 }
             }
-            .navigationTitle("Pick the route")
+            .navigationTitle(placesNote != nil ? "Pick the place" : "Pick the route")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
         }
@@ -1161,5 +1208,59 @@ enum WebNames {
         guard let (d, r) = try? await URLSession.shared.data(for: req), (r as? HTTPURLResponse)?.statusCode == 200,
               let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { return nil }
         return ((o["choices"] as? [[String: Any]])?.first?["message"] as? [String: Any])?["content"] as? String
+    }
+}
+
+/// No place found for a hike (0.7.6): a card with AllTrails' figures, "Place not found", no pin, no route and no
+/// directions. Kept only while open: a card with no place can't go on the map, in lists or downloads, so it is saved
+/// only once a GPX file gives it its route.
+struct PlaceNotFound: Identifiable {
+    let page: AllTrailsPage
+    let why: String
+    var id: String { page.url }
+}
+
+struct PlaceNotFoundSheet: View {
+    let notFound: PlaceNotFound
+    let exportGPX: () -> Void
+    let openGPX: (Data) -> Void
+    @State private var picking = false
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(notFound.page.name).font(.title2.weight(.bold))
+                        Label("Place not found", systemImage: "mappin.slash").font(.headline).foregroundStyle(.orange)
+                            .accessibilityIdentifier("placeNotFoundLabel")
+                        if !notFound.page.figuresLine.isEmpty {
+                            Text("AllTrails: \(notFound.page.figuresLine)").font(.subheadline).foregroundStyle(.secondary)
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
+                Section {
+                    Text("Switchback couldn't tell where this hike is, so this card has no pin, no route and no directions. "
+                         + notFound.why).font(.subheadline)
+                }
+                Section {
+                    Button { picking = true } label: { Label("Use GPX", systemImage: "doc.badge.plus") }
+                        .accessibilityIdentifier("useGPXButton")
+                    Button { exportGPX() } label: { Label("Export GPX from AllTrails (Plus or Peak)", systemImage: "square.and.arrow.down") }
+                } footer: {
+                    Text("A GPX file puts AllTrails' exact route on a card, in the right place.")
+                }
+            }
+            .navigationTitle("Trail card")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
+            .copyPicker(isPresented: $picking, types: gpxTypes) { urls in
+                guard let u = urls.first, let data = try? Data(contentsOf: u) else { return }
+                openGPX(data)
+            }
+        }
+        .presentationDetents([.medium, .large])
     }
 }
