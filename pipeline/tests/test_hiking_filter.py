@@ -1,4 +1,5 @@
 from switchback_data import trails as T
+from switchback_data.osm import open_to_vehicles
 
 
 def v(p, n):
@@ -8,8 +9,10 @@ def v(p, n):
 def test_official_lines_that_are_not_hikes():
     assert v({"trailtype": "Water Trail"}, "Black Canyon National Water Trail") == "water or snow route"
     assert v({}, "Mohave National Water Trail") == "water or snow route"
-    assert v({"trailtype": "Terra Trail"}, "Boundary Road") == "road"
-    assert v({"trailtype": "Terra Trail"}, "County Road Trail") == "road"
+    # a road name alone never removes a line; the fields must open it to motor vehicles (Jan 1 2027)
+    assert v({"trailtype": "Terra Trail"}, "Boundary Road") is None
+    assert v({"trailtype": "Terra Trail", "ohvover50inches": "Y"}, "Boundary Road") == "road open to motor vehicles"
+    assert v({"trailtype": "Terra Trail", "motorcycle": "Yes"}, "County Road Trail") == "road open to motor vehicles"
     assert v({"hikerpedestrian": "Yes"}, "concrete sidewalk") == "walkway, dock or campground paths"
     assert v({}, "Wahweap Boat Tour Dock") == "walkway, dock or campground paths"
     assert v({}, "Wahweap Campground Trails") == "walkway, dock or campground paths"
@@ -59,3 +62,25 @@ def test_village_paths_are_not_hikes():
         assert v({"hikerpedestrian": "Yes"}, n) == "walkway, dock or campground paths", n
     assert v({"hikerpedestrian": "Yes"}, "Wahweap Lodge To Coves Trail") is None
     assert v({"hikerpedestrian": "Yes"}, "Kaibab Greenway Trail") is None
+
+
+def test_name_alone_never_removes_an_official_line():
+    """Jan 1 2027: HIGH ROAD and CROSS ROAD (Forest Service, closed to motor vehicles) and a jeep trail went by
+    name alone. The line's own fields decide."""
+    fs = lambda **k: {"trail_type": "TERRA", **k}
+    assert T.hiking_verdict("usfs", fs(terra_motorized="N", hiker_pedestrian_accpt_disc="01/01-12/31",
+                                       fourwd_restricted="01/01-12/31"), "HIGH ROAD") is None
+    assert T.hiking_verdict("usfs", fs(terra_motorized="N/A", hiker_pedestrian_managed="N/A"), "CROSS ROAD") is None
+    assert T.hiking_verdict("usfs", fs(terra_motorized="Y", atv_managed="01/01-12/31"), "OLD BODIE MINE ROAD") == "road open to motor vehicles"
+    assert T.hiking_verdict("usfs", fs(terra_motorized="N"), "OLD JEEP TRAIL") is None
+    assert T.hiking_verdict("usfs", fs(fourwd_managed="01/01-12/31"), "JEEP TRAIL") == "jeep road open to motor vehicles"
+    assert T.hiking_verdict("usfs", fs(), "SMITH OHV TRAIL") == "motorized route"
+
+
+def test_old_jeep_trail_closed_to_motor_vehicles_stays():
+    assert not open_to_vehicles({"highway": "path", "name": "Old Jeep Trail", "motor_vehicle": "no"})
+    assert not open_to_vehicles({"highway": "path", "name": "Old Jeep Trail"})
+    assert open_to_vehicles({"highway": "path", "name": "Maverick OHV Trail", "motor_vehicle": "no"})
+    assert open_to_vehicles({"highway": "path", "name": "Rim Trail", "atv": "designated"})
+    assert not open_to_vehicles({"highway": "path", "name": "Hoot Owl Trail #745", "motorcycle": "yes"})
+

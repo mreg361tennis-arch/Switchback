@@ -20,6 +20,7 @@ import shapely
 from . import geo as geo
 import re
 from collections import Counter
+from typing import Dict, List, Optional
 
 from shapely.geometry import LineString, Point, mapping
 from shapely.ops import unary_union
@@ -164,6 +165,79 @@ def published_sources(region_id: str):
     return None
 
 
+def live_square_trails(region_id: str):
+    """The live trails: the area square in the release, else the region on the site (Sedona); None for a first
+    build or when neither can be read."""
+    import urllib.request
+    import zlib
+    urls = []
+    if os.environ.get("BASE"):
+        urls.append((f"{os.environ['BASE']}/{region_id}.json.deflate", True))
+    urls.append((f"{os.environ.get('SITE_URL', 'https://mreg361tennis-arch.github.io/Switchback')}/data/regions/{region_id}.json", False))
+    for u, deflated in urls:
+        try:
+            with urllib.request.urlopen(u, timeout=60) as r:
+                b = r.read()
+            if deflated:
+                try:
+                    b = zlib.decompress(b, -15)
+                except zlib.error:
+                    b = zlib.decompress(b)
+            return json.loads(b).get("trails", [])
+        except Exception:
+            continue
+    return None
+
+
+def _one_way_m(t: dict) -> float:
+    if t.get("one_way_m"):
+        return float(t["one_way_m"])
+    c = t.get("coords") or []
+    if len(c) > 1 and not isinstance(c[0][0], (list, tuple)):
+        return line_length_m(c)
+    return float(t.get("length_m") or 0)
+
+
+def compare_with_live(region_id: str, trails: List[dict], live: Optional[List[dict]] = None,
+                      also_names=()) -> List[str]:
+    """What makes this build worse than the live square, in words (empty: not worse). Logs every official trail
+    lost and every official line whose length jumped, so a week's changes can be read in the log.
+
+    Worse: more than 3 official trails (NPS, Forest Service, USGS, state) of 1 km or more gone under any name; an
+    official source down by more than 10% and 3 lines; or the listed trails down by more than 10%."""
+    if live is None:
+        live = live_square_trails(region_id)
+    if not live:
+        log("live comparison: no live square to compare with")
+        return []
+    listed = lambda ts: [t for t in ts if t.get("source") not in ("combo", "via")]
+    L, N = listed(live), listed(trails)
+    official = lambda t: t.get("source") not in ("osm", "combo", "via")
+    names = {t["name"] for t in N} | {a for t in N for a in (t.get("aka") or [])} | set(also_names)
+    lost = sorted({t["name"] for t in L if official(t) and _one_way_m(t) >= 1000 and t["name"] not in names})
+    def lengths(ts):
+        out: Dict[tuple, float] = {}
+        for t in ts:
+            if official(t):
+                out[(t["source"], t["name"])] = out.get((t["source"], t["name"]), 0) + _one_way_m(t)
+        return out
+    l0, l1 = lengths(L), lengths(N)
+    jumps = sorted((k[1], round(l0[k] / 1609.34, 1), round(l1[k] / 1609.34, 1)) for k in set(l0) & set(l1)
+                   if abs(l1[k] - l0[k]) > 3000 and abs(l1[k] - l0[k]) > 0.5 * max(l0[k], l1[k]))
+    c0, c1 = Counter(t["source"] for t in L if official(t)), Counter(t["source"] for t in N if official(t))
+    log(f"live comparison: listed {len(L)} -> {len(N)}; official {dict(c0)} -> {dict(c1)}; official trails gone: {lost}; "
+        f"official lines whose length jumped (name, live mi, new mi, one way as listed): {jumps}")
+    worse = []
+    if len(lost) > 3:
+        worse.append(f"{len(lost)} official trails gone: {lost[:8]}")
+    for src, n in c0.items():
+        if n - c1.get(src, 0) > max(3, 0.10 * n):
+            worse.append(f"{src} lines {n} -> {c1.get(src, 0)}")
+    if len(N) < 0.90 * len(L):
+        worse.append(f"listed trails {len(L)} -> {len(N)}")
+    return worse
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--region", required=True)
@@ -195,6 +269,10 @@ def main(argv=None):
     log(f"borderline tracks kept (name says trail, tags say nothing about vehicles): {sorted(od.borderline_tracks)}")
 
     gaps = []
+    # an agency's own service that didn't answer in full: USGS's copy stands in only where the live square has none of
+    # that agency's lines. The copy cuts and names lines differently (Jan 1 2027: Kentucky Camp Trail 9.6 mi round
+    # trip from the copy, 38.7 from the Forest Service), so a square that had the agency's lines keeps them
+    stood_in = []
     log("NPS trails")
     try:
         nps = sources.nps_trails(grab)
@@ -204,6 +282,7 @@ def main(argv=None):
         # the same lines from USGS's National Map, which carries the Park Service's trails
         try:
             nps = sources.nps_trails_from_usgs(grab)
+            stood_in.append(("NPS trails", "nps"))
             log(f"NPS trails from USGS's National Map instead: {len(nps)} features")
         except Exception as e2:
             log("USGS copy of NPS trails failed too:", e2)
@@ -212,7 +291,7 @@ def main(argv=None):
         # the service can answer for some parks and leave others out (Dec 28: Grand Canyon missing from an
         # answer that had Pipe Spring); top it up from USGS's copy with the lines it doesn't already have
         try:
-            more = sources.missing_from(nps, sources.nps_trails_from_usgs(grab))
+            more = sources.missing_from(nps, sources.nps_trails_from_usgs(grab), name_field="TRLNAME")
             nps = nps + more
             log(f"NPS trails added from USGS's National Map that the NPS answer left out: {len(more)}")
         except Exception as e2:
@@ -226,13 +305,14 @@ def main(argv=None):
         usfs = []
         try:
             usfs = sources.usfs_trails_from_usgs(grab)
+            stood_in.append(("Forest Service trails", "usfs"))
             log(f"Forest Service trails from USGS's National Map instead: {len(usfs)} features")
         except Exception as e2:
             log("USGS copy of Forest Service trails failed too:", e2)
             gaps.append("Forest Service trails")
     else:
         try:
-            more = sources.missing_from(usfs, sources.usfs_trails_from_usgs(grab))
+            more = sources.missing_from(usfs, sources.usfs_trails_from_usgs(grab), name_field="trail_name")
             usfs = usfs + more
             log(f"Forest Service trails added from USGS's National Map that the Forest Service answer left out: {len(more)}")
         except Exception as e2:
@@ -251,6 +331,14 @@ def main(argv=None):
         log(f"{' and '.join(gaps)} didn't answer; the live data has no trails only they give, so this goes ahead "
             "with fewer official-line checks")
 
+    if stood_in and not os.environ.get("ALLOW_SHRINK"):
+        live = published_sources(region["id"])
+        had = {name: (live or {}).get(src, 0) for name, src in stood_in}
+        if live is None or any(had.values()):
+            log(f"STOP: {' and '.join(had)} didn't answer in full and the live square has {had} of their lines; "
+                "USGS's copy cuts and names them differently, so the published data is kept. Set ALLOW_SHRINK=1 to publish anyway.")
+            sys.exit(3)
+
     # extra official layers for a test build only (EXTRA_SOURCES=usgs,azsp,npspoi); never set for the live release
     extra_on = {x for x in os.environ.get("EXTRA_SOURCES", "").split(",") if x}
     extra = {}
@@ -261,6 +349,11 @@ def main(argv=None):
                 log(f"extra {key}: {len(extra[key])} features")
             except Exception as e:
                 log(f"extra {key} failed: {e}")
+                live = published_sources(region["id"]) if not os.environ.get("ALLOW_SHRINK") else None
+                if live and live.get(key, 0):
+                    log(f"STOP: the {key} layer didn't answer in full and the live square has {live[key]} of its lines; "
+                        "keeping the published data. Set ALLOW_SHRINK=1 to publish anyway.")
+                    sys.exit(3)
     cands = trails_mod.collect_candidates(od.named_ways, od.route_ways, nps, usfs, extra)
     log(f"candidates: {len(cands)} ({Counter(c.source for c in cands)})")
     chosen = trails_mod.choose(cands)
@@ -312,9 +405,15 @@ def main(argv=None):
                    and len(t.get("coords") or []) > 1] if os.environ.get("EDGE_LINKS", "yes") != "no" else []
     trails = [t for t in trails if owned(t["start"])]
     trails.sort(key=lambda t: t["name"])
+    names_before_merge = {t["name"] for t in trails}
     trails, aliases, merged = dedupe.dedupe(trails)
     log(f"merged {len(merged)} duplicate listings: {merged}")
     log(f"trails: {len(trails)}")
+    worse = compare_with_live(region["id"], trails, also_names=names_before_merge)
+    if worse and not os.environ.get("ALLOW_SHRINK"):
+        log("STOP: this square came out worse than the live one (" + "; ".join(worse) + "); keeping the published data. "
+            "Set ALLOW_SHRINK=1 to publish anyway.")
+        sys.exit(3)
     prev = published_trail_count(region["id"])
     if prev and len(trails) < prev * 0.90 and not os.environ.get("ALLOW_SHRINK"):
         log(f"STOP: {len(trails)} trails, down from {prev} published. A source probably answered short; "

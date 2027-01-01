@@ -69,7 +69,10 @@ def _pieces(key: str, name: str, source: str, segs, meta) -> List[Candidate]:
 # what an official line is, by its own fields and name: only hiking trails are listed (her rules: no roads listed as
 # trails, no non-hiking trails; fix the rule, not single trails)
 _WATER = re.compile(r"\bwater ?trail\b|\bpaddl|\bcanoe|\bkayak", re.I)
-_MOTOR = re.compile(r"\b(ohv|atv|utv|jeep|4x4|4wd|motorized|motorcycle|snowmobile)\b", re.I)
+# a name that says the line is a motor route; "jeep" only with the line's own fields opening it to motor vehicles
+_MOTOR = re.compile(r"\b(ohv|atv|utv|4x4|4wd|motori[sz]ed|motorcycles?|snowmobiles?)\b", re.I)
+_JEEP = re.compile(r"\bjeep\b", re.I)
+_DATE = re.compile(r"\d\d/\d\d")
 _ROADNAME = re.compile(r"\b(road|rd|highway|hwy|street)\b", re.I)
 _NOTHIKE = re.compile(r"\b(sidewalks?|docks?|marina|parking|walkways?|boat|ramp|plaza|concrete|paved|amphitheat\w*|trailer village|"
                       r"swim beach|beach access)\b|\bcampground( trails)?\s*$", re.I)
@@ -120,11 +123,24 @@ def on_vehicle_roads(trails: List[dict], roads: Sequence[Sequence[Coord]], sourc
 
 def hiker_use(p: dict) -> bool:
     """The line's own fields say hikers use it: NPS TRLUSE Hiker/Pedestrian, USGS hikerpedestrian Yes, or a Forest
-    Service hiker season (01/01-12/31)."""
+    Service hiker season (01/01-12/31), managed or accepted."""
     use = str(p.get("TRLUSE") or "").lower()
-    return ("hiker" in use or "pedestrian" in use or str(p.get("hikerpedestrian") or "").lower() == "yes"
+    return ("hiker" in use or "pedestrian" in use or str(p.get("hikerpedestrian") or "").lower() in ("yes", "y")
             or str(p.get("Foot") or p.get("foot") or "").lower() in ("yes", "y")
-            or bool(re.match(r"\d\d/\d\d", str(p.get("hiker_pedestrian_managed") or ""))))
+            or any(_DATE.match(str(p.get(k) or "")) for k in ("hiker_pedestrian_managed", "hiker_pedestrian_accpt",
+                                                             "hiker_pedestrian_accpt_disc")))
+
+
+def motor_use(p: dict) -> bool:
+    """The line's own fields open it to motor vehicles: the Forest Service's terra_motorized Y or a motorcycle, ATV
+    or 4WD season (managed or accepted), USGS motorcycle or OHV Yes, a state layer's Motorized yes."""
+    if str(p.get("terra_motorized") or "").upper() == "Y":
+        return True
+    if any(_DATE.match(str(p.get(f"{v}_{k}") or "")) for v in ("motorcycle", "atv", "fourwd")
+           for k in ("managed", "accpt", "accpt_disc")):
+        return True
+    return any(str(p.get(k) or "").lower() in ("yes", "y") for k in ("motorcycle", "ohvover50inches", "ohvisorunder50inches",
+                                                                      "Motorized", "motorized"))
 
 
 def hiking_verdict(src: str, p: dict, name: str) -> Optional[str]:
@@ -140,14 +156,17 @@ def hiking_verdict(src: str, p: dict, name: str) -> Optional[str]:
         return "water or snow route"
     if use and use.lower() not in ("unknown", "") and not hiker_yes:
         return f"use: {use}"
-    if _MOTOR.search(n) and not hiker_yes:
-        return "motorized route"
     if _MOTOR.search(n):
         return "motorized route"
+    motor = motor_use(p)
+    if _JEEP.search(n) and motor:
+        return "jeep road open to motor vehicles"
     if _NOTHIKE.search(n):
         return "walkway, dock or campground paths"
-    if _ROADNAME.search(n) and not hiker_yes:
-        return "road"
+    # a road name alone never removes a line (Jan 1 2027: HIGH ROAD and CROSS ROAD are Forest Service trails closed to
+    # motor vehicles); the line's own fields must open it to them
+    if _ROADNAME.search(n) and motor:
+        return "road open to motor vehicles"
     return None
 
 

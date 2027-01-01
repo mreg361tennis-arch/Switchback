@@ -135,7 +135,10 @@ def public_parking(t) -> bool:
     return t.get("amenity") == "parking" and t.get("access", "yes") in ("yes", "public", "permissive", "")
 
 
-_MOTOR_NAME = re.compile(r"\b(ohv|atv|utv|jeep|4x4|4wd|motori[sz]ed|motorcycles?|snowmobiles?)\b", re.I)
+# a name that says the line is a motor route ("Jeep" is left out: an old jeep trail is as often a hiking trail now,
+# Jan 1 2027: Old Jeep Trail in the McDowell Sonoran Preserve, closed to motor vehicles; the tags decide there)
+_MOTOR_NAME = re.compile(r"\b(ohv|atv|utv|4x4|4wd|motori[sz]ed|motorcycles?|snowmobiles?)\b", re.I)
+_CLOSED = ("no", "private", "agricultural", "forestry")
 
 
 def open_to_vehicles(tags, in_hiking_route: bool = False) -> bool:
@@ -145,16 +148,23 @@ def open_to_vehicles(tags, in_hiking_route: bool = False) -> bool:
     name. A track with no tags either way counts as a road unless its name says trail (borderline)."""
     if in_hiking_route or tags.get("foot") == "designated":
         return False
-    # any path or track built for motor vehicles, by its name or its tags (an OHV, ATV or motorcycle trail), is not a hike
-    if _MOTOR_NAME.search(tags.get("name") or "") or any(tags.get(k) == "designated" for k in ("motorcycle", "atv", "ohv", "snowmobile")):
+    # a path or track named as a motor route (OHV, ATV, motorcycle), or built for such vehicles by its tags
+    # (designated), is not a hike. Motorcycles merely allowed (motorcycle=yes) on a shared single-track don't make it
+    # one: many Forest Service hiking trails are tagged so (Jan 1 2027 test: Hoot Owl, Military and Telegraph Line
+    # trails went that way)
+    if _MOTOR_NAME.search(tags.get("name") or "") \
+            or any(tags.get(k) == "designated" for k in ("motorcycle", "atv", "ohv", "snowmobile")):
         return True
+    # otherwise tags that close a line to motor vehicles keep it, whatever else its name says ("Old Jeep Trail")
+    if any(tags.get(k) in _CLOSED for k in ("motor_vehicle", "motorcar", "vehicle")):
+        return False
     if tags.get("highway") != "track":
         return False
-    if any(tags.get(k) in ("no", "private", "agricultural", "forestry") for k in ("motor_vehicle", "motorcar", "vehicle", "access")):
+    if tags.get("access") in _CLOSED:
         return False
     name = (tags.get("name") or "").lower()
     if any(tags.get(k) in ("yes", "designated", "permissive", "destination") for k in ("motor_vehicle", "motorcar", "4wd_only")) \
-            or tags.get("4wd_only") == "recommended" or "4x4" in name or "jeep" in name or "vehicle" in name or "ohv" in name:
+            or tags.get("4wd_only") == "recommended" or "vehicle" in name:
         return True
     return not (" trail" in name or name.startswith("trail"))
 
