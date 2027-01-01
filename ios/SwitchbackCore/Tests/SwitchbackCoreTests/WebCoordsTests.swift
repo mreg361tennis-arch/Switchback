@@ -195,5 +195,43 @@ final class WebCoordsTests: XCTestCase {
         let p = PlaceChoice.picked(c, page: page, of: 67, by: PlaceAgreement.osm, webSaid: "The web wasn't searched.")
         XCTAssertTrue(p.matchNote!.hasPrefix("Place not verified: you picked this place near Benton from 67 places"))
     }
+
+    // descriptions written for these tests, right and misleading
+    func testTheDescriptionNeedsTwoSpecificNames() {
+        let title = "Moraine Lake Shoreline Trail"
+        let near = ["Consolation Lakes Trail", "Rockpile Trail", "Tower of Babel", "Lake Louise", "River Trail", "Summit Trail"]
+        let right = "Start at the Rockpile near the lodge, with the Tower of Babel rising above the lake's north shore."
+        XCTAssertEqual(DescriptionSupport.names(in: right, near: near, elsewhere: [], title: title), ["Rockpile Trail", "Tower of Babel"])
+        XCTAssertTrue(DescriptionSupport.supports(right, near: near, elsewhere: [], title: title))
+        // one specific name is not enough
+        let one = "A short walk from the Rockpile along the water."
+        XCTAssertFalse(DescriptionSupport.supports(one, near: near, elsewhere: [], title: title))
+        // generic names never count: "river trail" and "summit" are in the text, and near the spot
+        let generic = "Follow the river trail to the summit, then return along the shore."
+        XCTAssertTrue(DescriptionSupport.names(in: generic, near: near, elsewhere: [], title: title).isEmpty)
+        // whole words only: "Towering" is not "Tower"
+        XCTAssertFalse(DescriptionSupport.supports("Towering cliffs of Babel and a rockpile.", near: near, elsewhere: [], title: title))
+        // names also found at the other candidate places prove nothing
+        XCTAssertFalse(DescriptionSupport.supports(right, near: near, elsewhere: ["Rockpile Trail"], title: title))
+    }
+
+    func testACommonNearbyTrailNameDoesNotPlaceAWrongSpot() {
+        // misleading: the text mentions Lost Lake and a Lakeshore Trail, common names found near many wrong spots too
+        let text = "The hike passes Lost Lake and joins the Lakeshore Trail before the Huckleberry Mountain junction."
+        let nearWrong = ["Lost Lake Trail", "Lakeshore Trail", "Old Skyline Trail"]
+        XCTAssertFalse(DescriptionSupport.supports(text, near: nearWrong, elsewhere: ["Lost Lake Trail"], title: "Lost Lake Loop"))
+        // near the right spot: Huckleberry Mountain Trail and Lakeshore Trail, not at the other places
+        let nearRight = ["Huckleberry Mountain Trail", "Lakeshore Trail", "Lost Lake Trail"]
+        XCTAssertEqual(DescriptionSupport.names(in: text, near: nearRight, elsewhere: ["Old Skyline Trail"], title: "Lost Lake Loop"),
+                       ["Huckleberry Mountain Trail"])
+        XCTAssertFalse(DescriptionSupport.supports(text, near: nearRight, elsewhere: ["Old Skyline Trail"], title: "Lost Lake Loop"))
+    }
+
+    func testAPickedPlaceSaysSo() {
+        let page = AllTrailsPage(name: "Mist Trail", miles: 5.4, gainFeet: 2000, routeType: "Out & back", near: nil, region: "california",
+                                 url: "https://www.alltrails.com/trail/us/california/x")
+        XCTAssertEqual(PlaceChoice.pickedNote(town: "Yosemite Valley", of: 5, page: page, by: PlaceAgreement.osm),
+                       "You picked this place near Yosemite Valley from 5 places that fit Mist Trail, found by OpenStreetMap (your map or the trail-name list).")
+    }
 }
 

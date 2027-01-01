@@ -52,6 +52,16 @@ struct AllTrailsView: View {
                 web.choicePage = page; web.choicesArePlaces = true
                 web.choices = spots.enumerated().map { i, s in PlaceChoice.card(page, at: s.0, town: s.1, index: i, id: "at-demo") }
             }
+            if Config.isUITest, ProcessInfo.processInfo.arguments.contains("-PickedDemo") {
+                // two places fit; she picks the first, where our map has the trail, and the card opens with its line
+                let page = AllTrailsPage(name: "Devil's Bridge Trail", miles: 1.6, gainFeet: 371, routeType: "Out & back", near: nil,
+                                         region: "arizona", url: "https://www.alltrails.com/trail/us/arizona/picked-demo")
+                let spots = [(LonLat(-111.8128, 34.9026), "Sedona"), (LonLat(-111.65, 35.2), "Flagstaff")]
+                web.placeChoiceNote = "The map puts it near Sedona, but the web points near Flagstaff, and its names fit both. Pick the one you mean."
+                web.placeChoiceBy = "OpenStreetMap (your map or the trail-name list)"
+                web.choicePage = page; web.choicesArePlaces = true
+                web.choices = spots.enumerated().map { i, s in PlaceChoice.card(page, at: s.0, town: s.1, index: i, id: "at-picked") }
+            }
             if Config.isUITest, ProcessInfo.processInfo.arguments.contains("-NotFoundDemo") {
                 let page = AllTrailsPage(name: "Sentier des Douaniers", miles: 5.6, gainFeet: 400, routeType: "Out & back", near: nil,
                                          region: "brittany", url: "https://www.alltrails.com/trail/france/demo")
@@ -191,6 +201,9 @@ final class AllTrailsBrowser: NSObject, ObservableObject, WKNavigationDelegate, 
     var choicesArePlaces = false
     var placeChoiceNote = ""
     var placeChoiceBy = ""
+    /// a place she picked (0.7.6): what the card says about it, and whether our route there fits fully
+    var pickedNote: String?
+    var pickedSure = false
     /// no place found (0.7.6): the "Place not found" card, shown until she closes it
     @Published var notFound: PlaceNotFound?
     /// set by Look up again: match as soon as the trail page loads

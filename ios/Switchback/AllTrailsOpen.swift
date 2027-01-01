@@ -35,13 +35,21 @@ extension AllTrailsBrowser {
         return (page, TrailMatcher.Hints(text: (o["desc"] ?? "") + "\n" + String(text.prefix(3000))))
     }
 
-    func openInSwitchback(store: DataStore, app: AppState, fresh: Bool = false) async {
+    func openInSwitchback(store: DataStore, app: AppState, fresh: Bool = false, picked: (LonLat, String, AllTrailsPage)? = nil) async {
         guard !matching, !exporting else { return }
         matching = true; message = nil; details = nil; offerApp = false
         storeRef = store
         defer { matching = false }
         lookupStarted = Date(); lookup = nil; freshLookup = fresh; webNames = nil; webStartBy = nil; webCache = [:]; lateCheck = nil; webAnswers = []; coordVerdict = nil; webNamesPlaced = nil
-        guard let read = await readTrailPage() else {
+        var readNow: (AllTrailsPage, TrailMatcher.Hints)?
+        if let pk = picked {
+            // her pick: the page she chose it for; its description only if that page is still the one open
+            let r = await readTrailPage()
+            readNow = (pk.2, r.map { $0.0.url == pk.2.url ? $0.1 : TrailMatcher.Hints(text: "") } ?? TrailMatcher.Hints(text: ""))
+        } else {
+            readNow = await readTrailPage()
+        }
+        guard let read = readNow else {
             message = "Switchback couldn't read a trail name on this page. Open a trail's own page, then tap again."
             return
         }
@@ -58,6 +66,12 @@ extension AllTrailsBrowser {
         var place = await Self.geocode(page.near)
         var by = place != nil ? "the page's town, on Apple's map" : ""
         var webUsed = false
+        pickedNote = nil; pickedSure = false
+        if let pk = picked {
+            // she picked the place from places that fit its name (0.7.6): the whole match runs there; the card says so,
+            // and stays "Place not verified" unless our route there has AllTrails' name, distance and climb
+            place = pk.0; by = "your pick from places that fit its name"; webUsed = true; pickedNote = pk.1
+        }
         if place == nil {
             message = "Finding where \(page.name) is…"
             let found = await locate(page, store: store, hints: hints)
@@ -93,7 +107,7 @@ extension AllTrailsBrowser {
         }
         // a second check on the web, when she has it on (Settings › Hike look-up): the map's place stands unless the
         // web points somewhere else where the title's names are also found; then she chooses
-        var web = webUsed ? "placed it" : (webAnswers.isEmpty ? "not checked (switched off)" : PlaceReport.web(webAnswers, coords: coordVerdict, namesPlaced: webNamesPlaced))
+        var web = picked != nil ? "not checked: you picked the place" : webUsed ? "placed it" : (webAnswers.isEmpty ? "not checked (switched off)" : PlaceReport.web(webAnswers, coords: coordVerdict, namesPlaced: webNamesPlaced))
         // the card opens before the web check only when the page's town and every name in the title agree on one place;
         // the check then runs behind it, and a late disagreement goes on the card (never a silent change of route)
         let everyHike = UserDefaults.standard.object(forKey: LookupSettings.webEveryHike) as? Bool ?? true
@@ -108,8 +122,14 @@ extension AllTrailsBrowser {
             case .nothing: web = "not checked (no answer, or nothing to compare)"
             case .failedChecks: web = "pointed elsewhere, but that place failed the checks, so the map's place stands"
             case .elsewhere(let q):
-                let a = await Self.town(p) ?? "the map's place", b = await Self.town(q) ?? String(format: "%.3f, %.3f", q.lat, q.lon)
-                message = "Your map puts \(page.name) near \(a), but the web points near \(b), and its names fit both. Move the map to the one you mean, then tap again."
+                // both places on the choice sheet (0.7.6): her pick runs the match there
+                let a = await Self.town(p) ?? String(format: "%.3f, %.3f", p.lat, p.lon), b = await Self.town(q) ?? String(format: "%.3f, %.3f", q.lat, q.lon)
+                let id = "at-" + Self.hashId(page.url)
+                placeChoiceNote = "The map puts it near \(a), but the web points near \(b), and its names fit both. Pick the one you mean."
+                placeChoiceBy = by
+                message = nil
+                choicePage = page; choicesAreGuesses = false; choicesArePlaces = true
+                choices = [PlaceChoice.card(page, at: p, town: a, index: 0, id: id), PlaceChoice.card(page, at: q, town: b, index: 1, id: id)]
                 return
             }
             message = nil
@@ -146,6 +166,7 @@ extension AllTrailsBrowser {
         if let p = place { hints.places = store.places.filter { Geo.distance($0.coord, p) <= 25_000 } }
         switch TrailMatcher.decide(page, among: pool, hints: hints) {
         case .sure(let t):
+            pickedSure = true
             store.setMatchNote(MatchCheck.note(page, t, how: "our route has AllTrails' name and about its distance", others: pool, land: store.landAreas, near: place), for: t.id)
             store.setMatchPage(page, for: t.id)
             if let u = URL(string: page.url) { AllTrailsMatch.pin(u, for: t) }
@@ -175,15 +196,12 @@ extension AllTrailsBrowser {
         guard let page = choicePage else { return }
         let guesses = choicesAreGuesses
         if choicesArePlaces {
-            // one of several places that fit: the card opens there, still "Place not verified"
+            // one of several places that fit: the whole match runs there (its route if one fits), as if the page had
+            // named that place; the card says she picked it
             let n = choices.count
             choices = []; choicePage = nil; choicesArePlaces = false
-            var c = PlaceChoice.picked(t, page: page, of: n, by: placeChoiceBy, webSaid: placeChoiceNote)
-            c.id = "at-" + Self.hashId(page.url)
-            store.putCard(c)
-            store.setMatchPage(page, for: c.id)
-            store.setWebNotice("You picked where \(page.name) is from places that fit its name; it isn't verified. Check where it is before you go.", for: c.id)
-            show(c.id, app: app)
+            let note = PlaceChoice.pickedNote(town: t.locality, of: n, page: page, by: placeChoiceBy)
+            Task { @MainActor in await self.openInSwitchback(store: store, app: app, fresh: true, picked: (t.start, note, page)) }
             return
         }
         choices = []; choicePage = nil; choicesAreGuesses = false
@@ -360,6 +378,20 @@ extension AllTrailsBrowser {
         show(t.id, app: app)
     }
 
+    /// A card opened at a place she picked: says so; unless our route there fits by name, distance and climb, it is
+    /// "Place not verified" whatever line it has, and Navigate asks first.
+    private func markPicked(_ id: String, note: String, sure: Bool, store: DataStore) {
+        let text = sure ? note + " Our route there has AllTrails' name, distance and climb." : "Place not verified: " + note
+        if var c = store.imports.first(where: { $0.id == id }) {
+            if !sure { c.subtitle = c.noRoute == true ? "Place not verified" : (c.subtitle ?? "Probable route") }
+            c.matchNote = text + " " + (c.matchNote ?? "")
+            store.putCard(c)
+        } else if let t = store.trails.first(where: { $0.id == id }) {
+            store.setMatchNote(text + " " + (store.matchNote(t) ?? ""), for: id)
+        }
+        if !sure { store.setWebNotice("You picked where this hike is from places that fit its name; it isn't verified. Check where it is before you go.", for: id) }
+    }
+
     /// One spot, but nothing besides its name agreed there: a card with AllTrails' figures, no route line, labeled
     /// "Place not verified" with what the spot rests on; Use GPX puts the exact route on it, and Navigate asks first.
     private func unverifiedCard(_ page: AllTrailsPage, at p: LonLat, town: String, by: String, webSaid: String, store: DataStore, app: AppState) {
@@ -411,6 +443,10 @@ extension AllTrailsBrowser {
 
     private func show(_ id: String, app: AppState) {
         message = nil
+        if let note = pickedNote, let st = storeRef {
+            pickedNote = nil
+            markPicked(id, note: note, sure: pickedSure, store: st)
+        }
         if let lc = lateCheck, let st = storeRef { lateCheck = nil; runLateCheck(lc.0, at: lc.1, cardId: id, store: st) }
         if var l = lookup {
             l.seconds = Date().timeIntervalSince(lookupStarted)
@@ -458,11 +494,28 @@ extension AllTrailsBrowser {
         // list or our map has near a spot. Support only: never enough on its own.
         let desc = (hints?.text ?? "")
         let titleWords = Set(TrailMatcher.tokens(page.name))
+        func namesNear(_ s: LonLat) -> [String] {
+            let near = index.trailsNear(s, within: 8_000, limit: 200).map(\.name) + store.places.filter { Geo.distance($0.coord, s) <= 8_000 }.map(\.name)
+            return near.filter { n in !Set(TrailMatcher.tokens(n)).isSubset(of: titleWords) }
+        }
+        // the hike's other candidate places (every point its names are found at, 5 km or more from the spot): names
+        // near those prove nothing about the spot
+        func elsewhere(_ s: LonLat) -> [String] {
+            let all = mapOnly + idxAll + (applePts ?? []).flatMap { $0 }
+            var others: [LonLat] = []
+            for p in all where Geo.distance(p, s) > 5_000 && !others.contains(where: { Geo.distance($0, p) <= 5_000 }) {
+                others.append(p); if others.count == 8 { break }
+            }
+            return others.flatMap { namesNear($0) }
+        }
+        // support only (DescriptionSupport): two different specific names near the spot, as whole words, and none
+        // found at the other candidate places
         func describedNear(_ s: LonLat) -> Bool {
             guard !desc.isEmpty else { return false }
-            let near = index.trailsNear(s, within: 8_000, limit: 200).map(\.name) + store.places.filter { Geo.distance($0.coord, s) <= 8_000 }.map(\.name)
-            let own = near.filter { n in !Set(TrailMatcher.tokens(n)).isSubset(of: titleWords) }
-            return !HikeLocator.mentioned(in: desc, among: own).isEmpty
+            return DescriptionSupport.supports(desc, near: namesNear(s), elsewhere: elsewhere(s), title: page.name)
+        }
+        func describedCount(_ s: LonLat) -> Int {
+            desc.isEmpty ? 0 : DescriptionSupport.names(in: desc, near: namesNear(s), elsewhere: [], title: page.name).count
         }
         // enough to trust a spot: one of our trails with the name and distance, or independent sources agreeing
         // (PlaceAgreement): our map and the name list are one source, both being OpenStreetMap; Apple and the web are
@@ -481,7 +534,8 @@ extension AllTrailsBrowser {
         func ranked(_ ps: [LonLat], web: [LonLat] = []) async -> [LonLat] {
             let ap = await apple().flatMap { $0 }
             let osmPts = mapOnly + idxAll
-            let score = ps.map { p in [osmPts, ap, web].filter { HikeLocator.agrees(p, $0, within: 5_000) }.count }
+            // sources agreeing first; the description's names only break ties
+            let score = ps.map { p in [osmPts, ap, web].filter { HikeLocator.agrees(p, $0, within: 5_000) }.count * 100 + min(describedCount(p), 99) }
             return ps.indices.sorted { score[$0] != score[$1] ? score[$0] > score[$1] : $0 < $1 }.map { ps[$0] }
         }
         var pending: LonLat?
@@ -1261,6 +1315,6 @@ struct PlaceNotFoundSheet: View {
                 openGPX(data)
             }
         }
-        .presentationDetents([.medium, .large])
+        .presentationDetents([.large])
     }
 }

@@ -320,3 +320,59 @@ public enum PlaceChoice {
         return c
     }
 }
+
+/// The page's description as support for a spot (0.7.6): names of trails, lakes or parks near the spot that the text
+/// mentions as whole words. Only names with a specific word count (not "River Trail" or "Summit"), names also found
+/// at the hike's other candidate places don't, and it takes two different ones to support a spot. The text is read on
+/// the phone only, never shown, kept or sent.
+public enum DescriptionSupport {
+    static let generic: Set<String> = ["trail", "trails", "trailhead", "loop", "path", "the", "of", "and", "to", "a", "at",
+        "lake", "lakes", "river", "creek", "canyon", "peak", "mountain", "mount", "mt", "summit", "park", "spring", "springs",
+        "falls", "fall", "ridge", "road", "rd", "north", "south", "east", "west", "upper", "lower", "middle", "big", "little",
+        "old", "new", "main", "nature", "view", "vista", "point", "overlook", "area", "state", "national", "forest", "wash",
+        "pass", "basin", "valley", "hill", "hills", "rock", "rocks", "pond", "meadow", "meadows", "cave", "spur", "connector",
+        "access", "rim", "shore", "lakeshore", "campground", "picnic", "visitor", "center", "parking", "lot", "wilderness"]
+
+    /// A name's specific words: longer than 3 letters, not generic, not in the hike's own title.
+    static func specific(_ name: String, title: Set<String>) -> [String] {
+        TrailMatcher.tokens(name).filter { $0.count > 3 && !generic.contains($0) && !title.contains($0) && !$0.allSatisfy(\.isNumber) }
+    }
+
+    /// The names near the spot that the text mentions, as whole words, with a specific word, and not near the other
+    /// candidate places; one per specific word.
+    public static func names(in text: String, near: [String], elsewhere: [String], title: String) -> [String] {
+        let t = Set(TrailMatcher.tokens(title))
+        let all = plain(text)
+        let words = Set(all)
+        let low = " " + all.joined(separator: " ") + " "
+        let away = Set(elsewhere.flatMap { specific($0, title: t) })
+        var seen = Set<String>(), out: [String] = []
+        for n in near {
+            let sp = specific(n, title: t)
+            guard !sp.isEmpty, sp.allSatisfy(words.contains), !sp.contains(where: away.contains) else { continue }
+            // the whole name, as words in order ("Bridal Veil Falls"), not its pieces scattered
+            let phrase = " " + plain(n).filter { !["trail", "trails"].contains($0) }.joined(separator: " ") + " "
+            guard low.contains(phrase), let key = sp.sorted().first, !seen.contains(key) else { continue }
+            seen.insert(key); out.append(n)
+        }
+        return out
+    }
+
+    /// Every word of a text in order, lower case, apostrophes dropped: whole-word matching.
+    static func plain(_ s: String) -> [String] {
+        s.lowercased().replacingOccurrences(of: "'", with: "").replacingOccurrences(of: "\u{2019}", with: "")
+            .split { !($0.isLetter || $0.isNumber) }.map(String.init)
+    }
+
+    /// Enough to support a spot: two different specific names.
+    public static func supports(_ text: String, near: [String], elsewhere: [String], title: String) -> Bool {
+        names(in: text, near: near, elsewhere: elsewhere, title: title).count >= 2
+    }
+}
+
+public extension PlaceChoice {
+    /// What a card opened at a place she picked says about it.
+    static func pickedNote(town: String?, of n: Int, page: AllTrailsPage, by: String) -> String {
+        "You picked this place near \(town ?? "here") from \(n) places that fit \(page.name)" + (by.isEmpty ? "." : ", found by \(by).")
+    }
+}

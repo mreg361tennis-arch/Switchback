@@ -347,5 +347,19 @@ final class PlaceCardShots: XCTestCase {
         XCTAssertTrue(app.buttons["useGPXButton"].firstMatch.exists, "no Use GPX on the card")
         sleep(2)
         shot(app, "place-not-found-card")
+        app.terminate()
+
+        // a picked place runs the whole match there: Sedona, where our map has Devil's Bridge Trail
+        app.launchArguments = ["-UITest", "-PickedDemo"]
+        app.launch()
+        XCTAssertTrue(tab.waitForExistence(timeout: 60), "no AllTrails tab")
+        sleep(20)   // Sedona's trails load
+        tab.tap()
+        let sedona = app.buttons["matchChoice1"].firstMatch
+        XCTAssertTrue(sedona.waitForExistence(timeout: 20), "no place choices")
+        shot(app, "picked-sheet")
+        sedona.tap()
+        sleep(10)
+        shot(app, "picked-place-with-line")
     }
 }
