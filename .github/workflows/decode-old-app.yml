@@ -1,10 +1,9 @@
 name: Do the squares open in the app on her phone (0.7.4 sources, prints only)
 
 on:
-  workflow_dispatch:
-    inputs:
-      app: {description: "App commit to decode with", default: "78b3d05"}
-      data: {description: "Data branch", default: "ci-areas-next"}
+  push:
+    branches: [next]
+    paths: ["ci/probe/DecodeOldApp.swift", "ci/probe/decode-run.txt", ".github/workflows/decode-old-app.yml"]
 
 jobs:
   decode:
@@ -19,8 +18,8 @@ jobs:
           apt-get update -qq && apt-get install -y -qq python3 git >/dev/null
           git config --global --add safe.directory "$PWD"
           mkdir -p /tmp/sq /tmp/raw
-          git fetch -q origin "${{ github.event.inputs.data }}" ci-data-next
-          git archive "origin/${{ github.event.inputs.data }}" | tar -x -C /tmp/raw
+          git fetch -q origin "ci-areas-next" ci-data-next
+          git archive "origin/ci-areas-next" | tar -x -C /tmp/raw
           git archive origin/ci-data-next sedona-flagstaff.json.gz | tar -x -C /tmp/raw
           python3 - <<'PY'
           import glob, zlib, gzip, os
@@ -35,7 +34,7 @@ jobs:
       - name: Decode with the old app's code
         run: |
           cp ci/probe/DecodeOldApp.swift /tmp/
-          git checkout -q "${{ github.event.inputs.app }}" -- ios/SwitchbackCore
+          git checkout -q "78b3d05" -- ios/SwitchbackCore
           cp /tmp/DecodeOldApp.swift ios/SwitchbackCore/Tests/SwitchbackCoreTests/
           cd ios/SwitchbackCore
           SQUARES=/tmp/sq swift test --filter DecodeOldAppTests 2>&1 | grep -E "DECODE|DECODED|error:|Executed|passed|failed" | head -60
