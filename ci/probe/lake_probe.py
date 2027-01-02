@@ -45,7 +45,7 @@ def app_lookup(title, lat, lon):
         els2 = overpass(q2)["elements"]
         print("A: all paths within 1.5 km:", collections.Counter((e["tags"].get("name") or "(no name)") for e in els2).most_common(20))
     except Exception as e: print("A: second query failed", e)
-app_lookup("Lake Louise Lakeshore", 51.4165, -116.2143)
+if os.environ.get("PART_A"): app_lookup("Lake Louise Lakeshore", 51.4165, -116.2143)
 
 # ---------- B. the lake-walk rule, measured ----------
 REGIONS = [("alberta", "https://download.geofabrik.de/north-america/canada/alberta-latest.osm.pbf", 52.0),
@@ -146,8 +146,9 @@ def near_frac(a, b, tol=25.0):
 totals = collections.Counter(); rows = []
 for region, url, lat0 in REGIONS:
     f = f"/tmp/{region}.osm.pbf"
-    try: urllib.request.urlretrieve(url, f)
-    except Exception as e: print("B:", region, "download failed", e); continue
+    import subprocess
+    if subprocess.run(["curl", "-4", "-sSfL", "--retry", "4", "--retry-delay", "10", "-o", f, url]).returncode != 0:
+        print("B:", region, "download failed"); continue
     kx = 111_320 * math.cos(math.radians(lat0))
     h = H(kx); h.apply_file(f, locations=True, idx="flex_mem")
     os.remove(f)
