@@ -524,8 +524,8 @@ def beside_share(coords: List[Coord], tree, roads) -> float:
 
 
 def drop_roadside(d: "OsmData") -> None:
-    """A named path that runs beside a road for most of its length (a sidewalk, a roadside multi-use path) is not listed
-    as a trail; it still joins trails together. Decided by where it lies, not by its name (Jan 2 2027)."""
+    """A sidewalk is not listed as a trail: a path named as a street or a sidewalk that runs beside a road for most of its
+    length. It still joins trails together. Neither the name nor the place decides alone (Jan 2 2027)."""
     if not d.roadside_candidates or not d.vehicle_ways:
         return
     from shapely.geometry import LineString
@@ -533,6 +533,10 @@ def drop_roadside(d: "OsmData") -> None:
     roads = [LineString(c) for c in d.vehicle_ways if len(c) >= 2]
     tree = STRtree(roads)
     for keys, coords in d.roadside_candidates:
+        # only a sidewalk goes: a path named as a street or as a sidewalk. A named greenway, shared path, bridle path or
+        # a trail's bypass beside a road is still a walking path and stays (Jan 2 2027)
+        if not any(ROAD_NAME.search(k.strip()) or re.search(r"\bsidewalks?\b", k, re.I) for k in keys):
+            continue
         if beside_share(coords, tree, roads) < ROADSIDE_SHARE:
             continue
         for name in keys:

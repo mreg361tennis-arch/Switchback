@@ -388,8 +388,11 @@ def test_a_path_beside_a_road_is_not_listed():
     side = [(-111.00012, 34.0), (-111.00012, 34.01)]      # about 11 m east of the road, all the way
     away = [(-111.002, 34.0), (-111.002, 34.01)]          # about 180 m away
     d.vehicle_ways.append(road)
-    for n, c in (("Road Shared Use Path", side), ("Canyon Trail", away)):
+    side2 = [(-110.99988, 34.0), (-110.99988, 34.01)]     # on the other side, as close
+    for n, c in (("North 56th Street", side), ("Riverfront Trail", side2), ("Canyon Trail", away)):
         d.named_ways[n].append(c); d.way_info[n].append(({}, 1100)); d.roadside_candidates.append(([n], c))
     osm.drop_roadside(d)
-    assert "Road Shared Use Path" not in d.named_ways and "Canyon Trail" in d.named_ways
-    assert d.roadside and d.roadside[0][0] == "Road Shared Use Path"
+    # a sidewalk named for its street goes; a named trail beside the road stays, and one away from it too
+    assert "North 56th Street" not in d.named_ways
+    assert "Riverfront Trail" in d.named_ways and "Canyon Trail" in d.named_ways
+    assert [n for n, _ in d.roadside] == ["North 56th Street"]
