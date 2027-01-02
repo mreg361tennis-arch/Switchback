@@ -258,6 +258,9 @@ final class WebCoordsTests: XCTestCase {
     func testTheParkUnderTheName() {
         let text = "Lake Louise Lakeshore\nEasy • 4.6 (1,234) • Banff National Park\nPhotos (500)\nGet to know this 4.5-km out-and-back trail."
         XCTAssertEqual(ParkName.read(text, after: "Lake Louise Lakeshore"), "Banff National Park")
+        // the page's path above the name (written for this test, in that layout)
+        let crumbs = "Search\nCanada\n/\nAlberta\n/\nBanff National Park\n/\nLake Louise Lakeshore\nLake Louise Lakeshore\nEasy • 4.8"
+        XCTAssertEqual(ParkName.read(crumbs, after: "Lake Louise Lakeshore"), "Banff National Park")
         XCTAssertEqual(ParkName.read("Sentier des Douaniers\nModerate • Parc naturel régional d'Armorique\n", after: "Sentier des Douaniers"),
                        "Parc naturel régional d'Armorique")
         // no park printed: nothing, and the trail's own name is never taken for a park

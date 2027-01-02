@@ -942,23 +942,31 @@ public enum ParkName {
     /// In the first lines after the name: a line that is a park's name, or "… • Banff National Park" at a line's end.
     public static func read(_ text: String, after name: String) -> String? {
         guard let r = text.range(of: name) else { return nil }
+        // the trail's path at the top of the page: "Canada / Alberta / Banff National Park / Lake Louise Lakeshore"
+        let before = String(text[..<r.lowerBound].suffix(200))
+        let crumbs = before.components(separatedBy: CharacterSet(charactersIn: "/›>\n")).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        if let last = crumbs.last, let p = parkName(last, own: Set(TrailMatcher.tokens(name))) { return p }
         let block = String(text[r.upperBound...].prefix(400))
         let lines = block.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.prefix(6)
         let own = Set(TrailMatcher.tokens(name))
         for line in lines {
             for piece in line.components(separatedBy: CharacterSet(charactersIn: "•·|")).map({ $0.trimmingCharacters(in: .whitespaces) }) {
-                guard piece.count <= 70, !piece.isEmpty else { continue }
-                let english = piece.range(of: #"^[A-Z][A-Za-z0-9'’.\- ]*\b"# + kinds + #"$"#, options: .regularExpression) != nil
-                let other = piece.range(of: #"^(Parc national|Parc naturel|Parque Nacional|Parque Natural|Parco Nazionale|Nationalpark|Naturpark|Réserve naturelle|Reserva Natural)\b.{2,50}$"#,
-                                        options: [.regularExpression, .caseInsensitive]) != nil
-                    || piece.range(of: #"^[A-ZÀ-Ý][\p{L}'’.\- ]{1,40}(Nationalpark|nationalpark)$"#, options: .regularExpression) != nil
-                guard english || other else { continue }
-                // not the trail's own name ("Lake Louise Lakeshore" is no park)
-                if Set(TrailMatcher.tokens(piece)).isSubset(of: own) { continue }
-                return piece
+                if let p = parkName(piece, own: own) { return p }
             }
         }
         return nil
+    }
+
+    static func parkName(_ piece: String, own: Set<String>) -> String? {
+        guard piece.count <= 70, !piece.isEmpty else { return nil }
+        let english = piece.range(of: #"^[A-Z][A-Za-z0-9'’.\- ]*\b"# + kinds + #"$"#, options: .regularExpression) != nil
+        let other = piece.range(of: #"^(Parc national|Parc naturel|Parque Nacional|Parque Natural|Parco Nazionale|Nationalpark|Naturpark|Réserve naturelle|Reserva Natural)\b.{2,50}$"#,
+                                options: [.regularExpression, .caseInsensitive]) != nil
+            || piece.range(of: #"^[A-ZÀ-Ý][\p{L}'’.\- ]{1,40}(Nationalpark|nationalpark)$"#, options: .regularExpression) != nil
+        guard english || other else { return nil }
+        // not the trail's own name ("Lake Louise Lakeshore" is no park)
+        if Set(TrailMatcher.tokens(piece)).isSubset(of: own) { return nil }
+        return piece
     }
 }
 
