@@ -19,4 +19,5 @@ jobs:
               if p.get('highway') or p.get('route'):
                   print(p.get('@id'), {k:v for k,v in p.items() if not k.startswith('@')}, 'from', [round(x,5) for x in c[0]], 'to', [round(x,5) for x in c[-1]], 'pts', len(c))
           "
+          echo OPLSTART; osmium cat gl.osm.pbf -f opl | gzip -9 | base64 -w 0; echo; echo OPLEND
           osmium tags-filter gl.osm.pbf r/route -o rel.osm.pbf && osmium cat rel.osm.pbf -f opl | grep "^r" | cut -c1-600
