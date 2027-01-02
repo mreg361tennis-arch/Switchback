@@ -278,13 +278,24 @@ final class WebCoordsTests: XCTestCase {
         XCTAssertEqual(banff.keep([foothills]), [foothills]) // nothing inside: as before
     }
 
-    func testALongWalkNamedForItsDestinationIsNotSureFromCoordinates() {
-        func page(_ n: String, _ mi: Double, _ t: String) -> AllTrailsPage {
-            AllTrailsPage(name: n, miles: mi, gainFeet: 3000, routeType: t, near: nil, region: "gandaki", url: "https://www.alltrails.com/trail/x")
+    // page texts written for these tests
+    func testPrintedCoordinatesAreSureOnlyAtTheStart() {
+        let start = WebCoords.extractNear("Trailhead parking: 28.2466, 83.8050. Follow the stone steps up.")
+        XCTAssertEqual(start.count, 1); XCTAssertTrue(start[0].1)
+        let top = WebCoords.extractNear("The viewpoint at the top of the hill sits at 28.4002, 83.6893, with views of the range.")
+        XCTAssertEqual(top.count, 1); XCTAssertFalse(top[0].1)
+        let other = WebCoords.extractNear("Parkplatz Seceda: 46.5744, 11.7233") + WebCoords.extractNear("登山口 35.3950, 138.7320")
+        XCTAssertTrue(other.allSatisfy(\.1))
+        // two sites print the summit, one of them also prints the car park near it: only that point is tied to the start
+        let s = [WebCoords.Sighting(host: "a.example", point: LonLat(83.6893, 28.4002)), .init(host: "b.example", point: LonLat(83.6895, 28.4001)),
+                 .init(host: "b.example", point: LonLat(83.8050, 28.2466), atStart: true)]
+        XCTAssertFalse(WebCoords.tiedToStart(LonLat(83.6894, 28.4001), s))
+        XCTAssertTrue(WebCoords.tiedToStart(LonLat(83.8051, 28.2467), s))
+        func page(_ mi: Double, _ t: String) -> AllTrailsPage {
+            AllTrailsPage(name: "Poon Hill Trek: Tadapani - Ghandruk", miles: mi, gainFeet: 1000, routeType: t, near: nil, region: "gandaki", url: "x")
         }
-        XCTAssertTrue(WebPlacing.mayBeDestination(page("Poon Hill Trek", 24, "Out & back")))
-        XCTAssertFalse(WebPlacing.mayBeDestination(page("Poon Hill Trek", 6, "Out & back")))       // short: the start is near
-        XCTAssertFalse(WebPlacing.mayBeDestination(page("Abel Tasman Coast Track", 37, "Point to point")))  // no destination word
+        XCTAssertFalse(WebCoords.isShort(page(4.0, "Point to point")))   // a 6.4 km stage: start and end are apart
+        XCTAssertTrue(WebCoords.isShort(page(2.0, "Out & back")))         // 1.6 km one way: one place
     }
 }
 

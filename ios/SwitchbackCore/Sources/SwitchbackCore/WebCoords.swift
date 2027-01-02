@@ -10,7 +10,9 @@ public enum WebCoords {
     public struct Sighting: Equatable, Sendable {
         public var host: String
         public var point: LonLat
-        public init(host: String, point: LonLat) { self.host = host; self.point = point }
+        /// the page's words around the point say it's the start (trailhead, parking, start, in several languages)
+        public var atStart: Bool = false
+        public init(host: String, point: LonLat, atStart: Bool = false) { self.host = host; self.point = point; self.atStart = atStart }
     }
 
     /// How the printed points came out, for the card and the message.
@@ -28,8 +30,20 @@ public enum WebCoords {
     /// Latitude and longitude pairs in a text: "51.32684, -116.1834", "51.3266° N, 116.1834° W", "N 51.32664 W 116.18344",
     /// "N 36° 14.123' W 112° 3.456'", "51°19'36.6\"N 116°11'00.4\"W". Each number needs at least three decimals (or
     /// seconds), so years and distances aren't read as places.
-    public static func extract(_ raw: String) -> [LonLat] {
+    public static func extract(_ raw: String) -> [LonLat] { extractNear(raw).map(\.0) }
+
+    /// Words that say a printed point is where the walk starts, in the languages hikes are written up in.
+    static let startWords = try! NSRegularExpression(pattern:
+        #"trail ?head|parking|car ?park|park(ing)? lot|start(ing)? (point|location)|starts (at|from)|start here|begins (at|from)|"#
+        + #"access point|départ du sentier|point de départ|stationnement|aparcamiento|estacionamiento|punto de partida|"#
+        + #"inicio del (sendero|camino|ruta|recorrido)|partenza|parcheggio|parkplatz|ausgangspunkt|startpunkt|parkeerplaats|"#
+        + #"parkering|駐車場|登山口|停车场|주차장|들머리"#, options: [.caseInsensitive])
+
+    /// Each printed point, and whether the words around it (about a sentence either side) say it is the start.
+    public static func extractNear(_ raw: String) -> [(LonLat, Bool)] {
         var out: [LonLat] = []
+        var atStart: [Bool] = []
+        var cur = NSRange(location: 0, length: 0)
         // links print pairs as "45.49585%2C-121.82248"; typeset pages use curly quotes for minutes and seconds
         let text = raw.replacingOccurrences(of: "%2C", with: ",", options: .caseInsensitive).replacingOccurrences(of: "%20", with: " ")
             .replacingOccurrences(of: "\u{2019}", with: "'").replacingOccurrences(of: "\u{2018}", with: "'")
@@ -41,7 +55,10 @@ public enum WebCoords {
         func add(_ lat: Double, _ lon: Double) {
             guard abs(lat) <= 90, abs(lon) <= 180, !(lat == 0 && lon == 0) else { return }
             let p = LonLat(lon, lat)
-            if !out.contains(where: { Geo.distance($0, p) < 5 }) { out.append(p) }
+            let lo = max(0, cur.location - 160), hi = min(ns.length, cur.location + cur.length + 160)
+            let near = startWords.firstMatch(in: text, range: NSRange(location: lo, length: hi - lo)) != nil
+            if let i = out.firstIndex(where: { Geo.distance($0, p) < 5 }) { atStart[i] = atStart[i] || near }
+            else { out.append(p); atStart.append(near) }
         }
         func sign(_ v: Double, _ h: String?) -> Double {
             guard let h = h?.uppercased() else { return v }
@@ -51,6 +68,7 @@ public enum WebCoords {
         // degrees, minutes and seconds
         let dms = #"(\d{1,2})\s*°\s*(\d{1,2})\s*['′]\s*(\d{1,2}(?:\.\d+)?)\s*(?:"|″|'')?\s*([NS])[\s,;/]*(\d{1,3})\s*°\s*(\d{1,2})\s*['′]\s*(\d{1,2}(?:\.\d+)?)\s*(?:"|″|'')?\s*([EW])"#
         for m in (try? NSRegularExpression(pattern: dms, options: [.caseInsensitive]))?.matches(in: text, range: NSRange(location: 0, length: ns.length)) ?? [] {
+            cur = m.range
             guard let a = d(m, 1).flatMap(Double.init), let b = d(m, 2).flatMap(Double.init), let c = d(m, 3).flatMap(Double.init),
                   let e = d(m, 5).flatMap(Double.init), let f = d(m, 6).flatMap(Double.init), let g = d(m, 7).flatMap(Double.init) else { continue }
             add(sign(a + b / 60 + c / 3600, d(m, 4)), sign(e + f / 60 + g / 3600, d(m, 8)))
@@ -58,6 +76,7 @@ public enum WebCoords {
         // hemisphere first, degrees and decimal minutes: "N 36° 14.123' W 112° 03.456'"
         let ddm = #"([NS])\s*(\d{1,2})\s*°\s*(\d{1,2}\.\d{2,})\s*['′]?[\s,;/]*([EW])\s*(\d{1,3})\s*°\s*(\d{1,2}\.\d{2,})\s*['′]?"#
         for m in (try? NSRegularExpression(pattern: ddm, options: [.caseInsensitive]))?.matches(in: text, range: NSRange(location: 0, length: ns.length)) ?? [] {
+            cur = m.range
             guard let a = d(m, 2).flatMap(Double.init), let b = d(m, 3).flatMap(Double.init),
                   let e = d(m, 5).flatMap(Double.init), let f = d(m, 6).flatMap(Double.init) else { continue }
             add(sign(a + b / 60, d(m, 1)), sign(e + f / 60, d(m, 4)))
@@ -65,23 +84,26 @@ public enum WebCoords {
         // hemisphere first, decimal degrees: "N 51.32664 W 116.18344"
         let hd = #"\b([NS])\s*(\d{1,2}\.\d{3,})\s*°?[\s,;/]*([EW])\s*(\d{1,3}\.\d{3,})"#
         for m in (try? NSRegularExpression(pattern: hd, options: [.caseInsensitive]))?.matches(in: text, range: NSRange(location: 0, length: ns.length)) ?? [] {
+            cur = m.range
             guard let a = d(m, 2).flatMap(Double.init), let b = d(m, 4).flatMap(Double.init) else { continue }
             add(sign(a, d(m, 1)), sign(b, d(m, 3)))
         }
         // map links: "lat=40.3119&lon=-105.6457", "!3d37.7349161!4d-119.5665017"
         let kv = #"\blat(?:itude)?=(-?\d{1,2}\.\d{3,})&(?:amp;)?(?:lon|lng|long|longitude)=(-?\d{1,3}\.\d{3,})|!3d(-?\d{1,2}\.\d{3,})!4d(-?\d{1,3}\.\d{3,})"#
         for m in (try? NSRegularExpression(pattern: kv, options: [.caseInsensitive]))?.matches(in: text, range: NSRange(location: 0, length: ns.length)) ?? [] {
+            cur = m.range
             if let a = d(m, 1).flatMap(Double.init), let b = d(m, 2).flatMap(Double.init) { add(a, b) }
             if let a = d(m, 3).flatMap(Double.init), let b = d(m, 4).flatMap(Double.init) { add(a, b) }
         }
         // decimal degrees, hemisphere after or a sign: "51.3266° N, 116.1834° W", "51.32684, -116.1834"
         let dd = num + #"\s*°?\s*([NS])?\s*[,;/ ]\s*"# + num + #"\s*°?\s*([EW])?"#
         for m in (try? NSRegularExpression(pattern: dd, options: [.caseInsensitive]))?.matches(in: text, range: NSRange(location: 0, length: ns.length)) ?? [] {
+            cur = m.range
             guard let a = d(m, 1).flatMap(Double.init), let b = d(m, 3).flatMap(Double.init) else { continue }
             // the one before a comma with no hemisphere is the latitude, as maps print it
             add(sign(a, d(m, 2)), sign(b, d(m, 4)))
         }
-        return out
+        return Array(zip(out, atStart))
     }
 
     /// The site a result comes from: "www.parkwolf.app/x" -> "parkwolf.app", "www.pc.gc.ca" -> "pc.gc.ca".
@@ -107,8 +129,9 @@ public enum WebCoords {
             let key = r.text.lowercased().filter { $0.isLetter }.prefix(400)
             var host = s
             if let first = seenText[String(key)], !key.isEmpty { host = first } else { seenText[String(key)] = s }
-            for p in extract(r.text) where !out.contains(where: { $0.host == host && Geo.distance($0.point, p) <= pairMaxM }) {
-                out.append(Sighting(host: host, point: p))
+            for (p, st) in extractNear(r.text) {
+                if let i = out.firstIndex(where: { $0.host == host && Geo.distance($0.point, p) <= pairMaxM }) { out[i].atStart = out[i].atStart || st }
+                else { out.append(Sighting(host: host, point: p, atStart: st)) }
             }
         }
         return out
@@ -397,14 +420,18 @@ public extension PlaceChoice {
 }
 
 
-public extension WebPlacing {
-    static let destinationWords: Set<String> = ["hill", "peak", "mount", "mountain", "summit", "lake", "lakes", "laguna", "lago", "lac",
-        "lookout", "overlook", "viewpoint", "mirador", "falls", "waterfall", "pass", "glacier", "icefield", "base", "hut", "refuge",
-        "tarn", "col", "pico", "cerro", "point", "dome", "ridge"]
-    /// A walk of more than 8 km one way whose name says where it goes: coordinates printed for it may be of the destination.
-    static func mayBeDestination(_ page: AllTrailsPage) -> Bool {
+
+
+public extension WebCoords {
+    /// Whether an agreed spot is tied to the walk's start: a page that prints a point there calls it the trailhead,
+    /// parking or start (0.7.7). Printed coordinates of a lake, summit or viewpoint otherwise may be the destination.
+    static func tiedToStart(_ p: LonLat, _ sightings: [Sighting]) -> Bool {
+        sightings.contains { $0.atStart && Geo.distance($0.point, p) <= pairMaxM }
+    }
+    /// Start and destination are about one place: a walk of 2 km or less one way.
+    static let shortOneWayM = 2_000.0
+    static func isShort(_ page: AllTrailsPage) -> Bool {
         guard let mi = page.miles else { return false }
-        let oneWayKm = mi * 1.609344 / (page.routeType == "Point to point" ? 1 : 2)
-        return oneWayKm > 8 && TrailMatcher.tokens(page.name).contains(where: destinationWords.contains)
+        return mi * 1_609.344 / (page.routeType == "Point to point" ? 1 : 2) <= shortOneWayM
     }
 }

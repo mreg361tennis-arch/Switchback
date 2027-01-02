@@ -578,7 +578,8 @@ extension AllTrailsBrowser {
             guard let f = await webFetch(src, page: page, until: cap), !f.results.isEmpty else { continue }
             answered = true
             // printed coordinates, in the page's state or country (checked on Apple's map for a point outside our squares)
-            let verdicts = WebCoords.verdict(WebCoords.sightings(f.results), anchors: anchors)
+            let sights = WebCoords.sightings(f.results)
+            let verdicts = WebCoords.verdict(sights, anchors: anchors)
             var agreed: [(LonLat, [String])] = []
             for v in verdicts { if case .agreed(let p, let sites) = v, await inRegion(p, page: page, stateAt: stateAt) { agreed.append((p, sites)) } }
             if let pk = park, agreed.contains(where: { pk.contains($0.0) }) { agreed = agreed.filter { pk.contains($0.0) } }
@@ -592,10 +593,12 @@ extension AllTrailsBrowser {
             switch WebPlacing.decide(agreed: agreed, namePoints: at, pending: pending) {
             case .byCoords(let p, let sites):
                 let how = sites.count >= 2 ? "coordinates printed on \(sites.joined(separator: " and ")) (\(src))" : "coordinates printed on \(sites[0]) (\(src)), near the trail-name list's place"
-                // a long walk named for where it goes (Poon Hill, a lake, a pass): the printed point is as likely the
-                // destination as the start, so it places the hike but isn't sure (0.7.7)
-                if WebPlacing.mayBeDestination(page) { return (.unconfirmed(p), how + "; maybe the hike's destination, not its start", true) }
-                return (.one(p), how, true)
+                // printed coordinates make the place sure only when they are the start (0.7.7): a page calls the point the
+                // trailhead, parking or start, or our map has a trailhead or parking there, or the walk is so short that start
+                // and destination are one place. Otherwise the point may be the lake, summit or hut the walk goes to.
+                let atTrailhead = store.places.contains { ($0.kind == "trailhead" || $0.kind == "parking") && Geo.distance($0.coord, p) <= 300 }
+                if WebCoords.tiedToStart(p, sights) || atTrailhead || WebCoords.isShort(page) { return (.one(p), how, true) }
+                return (.unconfirmed(p), how + "; possibly where the hike goes, not where it starts", true)
             case .several(let ps): return (.several(await ranked(ps, web: ps)), "", true)
             case .confirmed(let p): return (.one(p), "\(pendingBy), confirmed on the web (\(src))", true)
             case .unsettled: break
