@@ -895,6 +895,14 @@ struct SettingsView: View {
             if let s = store.privateDataStatus {
                 Section { Text(s).font(.footnote).foregroundStyle(.secondary) }
             }
+            // the version and build this phone runs, from the app's own Info.plist
+            Section {
+                Text("Switchback \(AppVersion.line)")
+                    .font(.footnote).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .center)
+                    .accessibilityIdentifier("appVersion")
+            }
+            .listRowBackground(Color.clear)
         }
         .navigationTitle("Settings")
     }
@@ -1052,5 +1060,15 @@ enum KeyCheck {
         }
         guard let (_, r) = try? await URLSession.shared.data(for: req) else { return nil }
         return (r as? HTTPURLResponse)?.statusCode
+    }
+}
+
+
+/// "version 0.7.7 (26)", read from the app's Info.plist, as iOS and Feather show it.
+enum AppVersion {
+    static var line: String {
+        let i = Bundle.main.infoDictionary ?? [:]
+        let v = i["CFBundleShortVersionString"] as? String ?? "?", b = i["CFBundleVersion"] as? String ?? "?"
+        return "version \(v) (\(b))"
     }
 }

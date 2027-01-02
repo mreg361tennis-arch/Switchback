@@ -381,13 +381,18 @@ extension AllTrailsBrowser {
     /// A card opened at a place she picked: says so; unless our route there fits by name, distance and climb, it is
     /// "Place not verified" whatever line it has, and Navigate asks first.
     private func markPicked(_ id: String, note: String, sure: Bool, store: DataStore) {
-        let text = sure ? note + " Our route there has AllTrails' name, distance and climb." : "Place not verified: " + note
+        // a route that fits fully keeps its own note first, so its label reads as matched (0.7.7: it read "Your pick,
+        // not verified"); the pick is said after it. Otherwise the pick comes first and the card says not verified
+        func joined(_ old: String?) -> String {
+            sure ? ((old ?? "") + " " + note + " Our route there has AllTrails' name, distance and climb.").trimmingCharacters(in: .whitespaces)
+                 : "Place not verified: " + note + " " + (old ?? "")
+        }
         if var c = store.imports.first(where: { $0.id == id }) {
             if !sure { c.subtitle = c.noRoute == true ? "Place not verified" : (c.subtitle ?? "Probable route") }
-            c.matchNote = text + " " + (c.matchNote ?? "")
+            c.matchNote = joined(c.matchNote)
             store.putCard(c)
         } else if let t = store.trails.first(where: { $0.id == id }) {
-            store.setMatchNote(text + " " + (store.matchNote(t) ?? ""), for: id)
+            store.setMatchNote(joined(store.matchNote(t)), for: id)
         }
         if !sure { store.setWebNotice("You picked where this hike is from places that fit its name; it isn't verified. Check where it is before you go.", for: id) }
     }
@@ -874,7 +879,7 @@ struct AllTrailsCardNote: View {
     }
     /// "Our route · AllTrails says 2.3 mi, 314 ft"
     private func shortLine(_ note: String) -> String {
-        let kind = trail.noRoute == true ? "No route yet" : trail.subtitle == "Probable route" ? "Probable route, not verified"
+        let kind = note.hasPrefix("Place not verified") ? "Your pick, place not verified" : trail.noRoute == true ? "No route yet" : trail.subtitle == "Probable route" ? "Probable route, not verified"
             : trail.subtitle == "Built to match" ? "Built to match, not verified"
             : trail.subtitle?.hasPrefix("Our route to") == true ? "Route to a named place, not verified"
             : note.hasPrefix("Matched") ? "Matched" : note.hasPrefix("Your route") ? "Your GPX route"

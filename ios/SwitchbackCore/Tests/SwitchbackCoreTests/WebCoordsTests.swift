@@ -233,5 +233,25 @@ final class WebCoordsTests: XCTestCase {
         XCTAssertEqual(PlaceChoice.pickedNote(town: "Yosemite Valley", of: 5, page: page, by: PlaceAgreement.osm),
                        "You picked this place near Yosemite Valley from 5 places that fit Mist Trail, found by OpenStreetMap (your map or the trail-name list).")
     }
+
+    // a brochure printing several places (visitor centre, campground, trailhead, gondola), copied by two sites; the
+    // coordinates here are made up for the test, about where such places would be
+    func testABrochureOfSeveralPlacesDoesNotHideTheSpotMoreSitesPrint() {
+        let vc = LonLat(-116.1772, 51.4253), camp = LonLat(-116.1780, 51.4170), trailhead = LonLat(-116.2143, 51.4165), gondola = LonLat(-116.1630, 51.4415)
+        var s: [WebCoords.Sighting] = []
+        for h in ["brochure-one.example", "brochure-two.example"] { for p in [vc, camp, trailhead, gondola] { s.append(.init(host: h, point: p)) } }
+        // two more sites print the trailhead alone
+        let more = s + [.init(host: "hikes.example", point: LonLat(-116.2140, 51.4166)), .init(host: "parks.example", point: LonLat(-116.2146, 51.4163))]
+        guard case .agreed(let p, let sites) = WebCoords.verdict(more, anchors: [])[0] else { return XCTFail("no agreement") }
+        XCTAssertLessThan(Geo.distance(p, trailhead), 300)
+        XCTAssertEqual(sites.count, 4)
+        // only the brochure's two copies: the spot nearest the title's names on the map wins, not the first one printed
+        guard case .agreed(let q, _) = WebCoords.verdict(s, anchors: [LonLat(-116.2120, 51.4170)])[0] else { return XCTFail("no agreement") }
+        XCTAssertLessThan(Geo.distance(q, trailhead), 300)
+        // a page that prints one place alone beats a page that prints it among others, at equal support
+        let alone = [WebCoords.Sighting(host: "a.example", point: trailhead), .init(host: "b.example", point: LonLat(-116.2141, 51.4166))]
+        guard case .agreed(let r, _) = WebCoords.verdict(s.filter { $0.point != trailhead } + alone, anchors: [])[0] else { return XCTFail("no agreement") }
+        XCTAssertLessThan(Geo.distance(r, trailhead), 300)
+    }
 }
 

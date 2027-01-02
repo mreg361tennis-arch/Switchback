@@ -363,3 +363,24 @@ final class PlaceCardShots: XCTestCase {
         shot(app, "picked-place-with-line")
     }
 }
+
+
+/// The version Settings shows is the built app's own, the one in project.yml (it showed 1.0 until 0.7.7).
+final class VersionShots: XCTestCase {
+    func testSettingsShowsTheVersion() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-UITest"]
+        app.launch()
+        let saved = app.tabBars.buttons["Saved"]
+        XCTAssertTrue(saved.waitForExistence(timeout: 60), "no Saved tab")
+        saved.tap()
+        let gear = app.buttons["Settings"].firstMatch
+        XCTAssertTrue(gear.waitForExistence(timeout: 20), "no Settings button")
+        gear.tap()
+        let label = app.staticTexts["appVersion"].firstMatch
+        for _ in 0..<12 where !label.exists { app.swipeUp() }
+        XCTAssertTrue(label.waitForExistence(timeout: 10), "no version line in Settings")
+        XCTAssertEqual(label.label, "Switchback version 0.7.7 (26)")
+        let a = XCTAttachment(screenshot: app.screenshot()); a.name = "settings-version"; a.lifetime = .keepAlways; add(a)
+    }
+}

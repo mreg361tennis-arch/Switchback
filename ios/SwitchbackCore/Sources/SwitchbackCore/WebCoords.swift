@@ -122,20 +122,39 @@ public enum WebCoords {
         let s = sightings.filter { keep($0.point) }
         let oneSpot = !anchors.isEmpty && anchors.allSatisfy { Geo.distance($0, anchors[0]) <= 5_000 }
         guard !s.isEmpty else { return [.none] }
-        var found: [Verdict] = []
-        func add(_ p: LonLat, _ sites: [String]) {
-            if found.contains(where: { if case .agreed(let q, _) = $0 { return Geo.distance(p, q) <= 5_000 }; return false }) { return }
-            found.append(.agreed(p, sites: sites))
-        }
+        // every spot that two sites print, or one site beside the names on the map; then the best supported first,
+        // so a page of several places (a brochure's visitor centre, campground and trailhead, copied by two sites) can't
+        // let its first pair hide the spot more sites print (Jan 2 2027). Ties go to the spot nearest the title's names
+        // on the map, then to the spot those pages print alone rather than among other places.
+        var cands: [(p: LonLat, sites: [String])] = []
         for a in s {
             let others = s.filter { $0.host != a.host && Geo.distance($0.point, a.point) <= pairMaxM }
             if !others.isEmpty {
                 let all = [a] + others
                 let c = LonLat(all.map(\.point.lon).reduce(0, +) / Double(all.count), all.map(\.point.lat).reduce(0, +) / Double(all.count))
-                add(c, Array(Set(all.map(\.host))).sorted())
+                cands.append((c, Array(Set(all.map(\.host))).sorted()))
             } else if oneSpot, anchors.contains(where: { Geo.distance($0, a.point) <= anchorMaxM }) {
-                add(a.point, [a.host])
+                cands.append((a.point, [a.host]))
             }
+        }
+        func nearest(_ p: LonLat) -> Double { anchors.map { Geo.distance($0, p) }.min() ?? .infinity }
+        // how many other spots the same sites print within 5 km: a list of places, not this one alone
+        func crowd(_ c: (p: LonLat, sites: [String])) -> Int {
+            s.filter { c.sites.contains($0.host) && Geo.distance($0.point, c.p) > pairMaxM && Geo.distance($0.point, c.p) <= 5_000 }.count
+        }
+        let ranked = cands.enumerated().sorted { x, y in
+            let a = x.element, b = y.element
+            if a.sites.count != b.sites.count { return a.sites.count > b.sites.count }
+            let na = nearest(a.p) <= anchorMaxM, nb = nearest(b.p) <= anchorMaxM
+            if na != nb { return na }
+            if na && nb && abs(nearest(a.p) - nearest(b.p)) > pairMaxM { return nearest(a.p) < nearest(b.p) }
+            let ca = crowd(a), cb = crowd(b)
+            if ca != cb { return ca < cb }
+            return x.offset < y.offset
+        }.map(\.element)
+        var found: [Verdict] = []
+        for c in ranked where !found.contains(where: { if case .agreed(let q, _) = $0 { return Geo.distance(c.p, q) <= 5_000 }; return false }) {
+            found.append(.agreed(c.p, sites: c.sites))
         }
         return found.isEmpty ? [.disagreed(count: s.count)] : found
     }

@@ -18,6 +18,7 @@ for ipa in "$@"; do
     printf '  %-28s %s\n' "$k" "${v:-MISSING}"
     [ -n "$v" ] || fail=1
   done
+  bash "$(dirname "$0")/check_version.sh" "$app" || fail=1
   exe=$(plutil -extract CFBundleExecutable raw -o - "$plist" 2>/dev/null || true)
   if [ -n "$exe" ] && [ -s "$app/$exe" ]; then echo "  program                      $(file -b "$app/$exe" | cut -c1-60)"
   else echo "  program                      MISSING"; fail=1; fi

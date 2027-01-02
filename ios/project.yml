@@ -7,8 +7,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.10"
-    MARKETING_VERSION: "0.7.6"
-    CURRENT_PROJECT_VERSION: "25"
+    MARKETING_VERSION: "0.7.7"
+    CURRENT_PROJECT_VERSION: "26"
     DEVELOPMENT_TEAM: ""
     CODE_SIGN_STYLE: Manual
     # extra compile flags for one build, empty otherwise (codemagic.yaml sets PROTECTED_PLANET for her own build)
@@ -34,6 +34,9 @@ targets:
       path: Switchback/Info.plist
       properties:
         CFBundleDisplayName: Switchback
+        # the version the app shows (without these two, XcodeGen writes 1.0 and 1)
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         UIBackgroundModes: [location, audio]
@@ -74,6 +77,9 @@ targets:
       path: Widgets/Info.plist
       properties:
         CFBundleDisplayName: Switchback
+        # the version the app shows (without these two, XcodeGen writes 1.0 and 1)
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
     settings:
