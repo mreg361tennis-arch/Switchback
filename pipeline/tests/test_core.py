@@ -396,3 +396,12 @@ def test_a_path_beside_a_road_is_not_listed():
     assert "North 56th Street" not in d.named_ways
     assert "Riverfront Trail" in d.named_ways and "Canyon Trail" in d.named_ways
     assert [n for n, _ in d.roadside] == ["North 56th Street"]
+
+
+def test_a_path_named_as_a_path_is_not_a_road_by_its_ending():
+    from switchback_data import osm
+    assert not osm.road_named({"highway": "cycleway", "name": "lago cycle path-two way"})
+    assert osm.road_named({"highway": "path", "name": "Arizona Trail Road"})
+    assert osm.road_named({"highway": "path", "name": "Old Path Road"})
+    assert osm.road_named({"highway": "track", "name": "Honeymoon Trail Road"})
+    assert osm.road_named({"highway": "footway", "name": "North 56th Street"})

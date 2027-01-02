@@ -149,8 +149,21 @@ ROAD_NAME = re.compile(r"\b(road|rd|street|st|avenue|ave|drive|dr|boulevard|blvd
 _OPEN = ("yes", "designated", "permissive", "destination")
 
 
+_PATHWORD = re.compile(r"\b(path|trail|greenway|cycleway|bikeway|walkway|footpath|cycle path|bike path)\b", re.I)
+
+
 def road_named(tags) -> bool:
-    return bool(ROAD_NAME.search((tags.get("name") or "").strip()))
+    name = (tags.get("name") or "").strip()
+    m = ROAD_NAME.search(name)
+    if not m:
+        return False
+    # a line mapped as a path whose name says path, trail or cycleway is not named for a road because it ends like one
+    # ("lago cycle path-two way"); "Arizona Trail Road" and "Old Path Road" still are: the road word follows "Trail"/"Path"
+    if tags.get("highway") in ("path", "footway", "cycleway", "bridleway", "steps"):
+        head = name[:m.start()].strip()
+        if _PATHWORD.search(head) and not re.search(r"\b(trail|path)\W*$", head, re.I):
+            return False
+    return True
 
 
 def motor_allowed(tags) -> bool:
@@ -535,7 +548,7 @@ def drop_roadside(d: "OsmData") -> None:
     for keys, coords in d.roadside_candidates:
         # only a sidewalk goes: a path named as a street or as a sidewalk. A named greenway, shared path, bridle path or
         # a trail's bypass beside a road is still a walking path and stays (Jan 2 2027)
-        if not any(ROAD_NAME.search(k.strip()) or re.search(r"\bsidewalks?\b", k, re.I) for k in keys):
+        if not any(road_named({"name": k, "highway": "path"}) or re.search(r"\bsidewalks?\b", k, re.I) for k in keys):
             continue
         if beside_share(coords, tree, roads) < ROADSIDE_SHARE:
             continue
