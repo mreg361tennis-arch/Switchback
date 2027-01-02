@@ -756,6 +756,11 @@ extension AllTrailsBrowser {
         if let p = store.parks.first(where: { Set(TrailMatcher.tokens($0.name)) == key }), p.bbox.count == 4 {
             return ParkArea(name: name, bbox: p.bbox, by: "your map")
         }
+        // the trail-name list: a park with two or more trails has an entry, boxed around all its trails
+        if let h = TrailSearchStore.shared.index.named(name, region: page.region)
+            .first(where: { $0.placeKind == "Park" && Set(TrailMatcher.tokens($0.name)) == key && $0.box.count == 4 }) {
+            return ParkArea(name: name, bbox: h.box, by: "the trail-name list")
+        }
         let req = MKLocalSearch.Request()
         req.naturalLanguageQuery = name + (page.region.map { ", \($0)" } ?? "")
         guard let res = try? await MKLocalSearch(request: req).start() else { return nil }
