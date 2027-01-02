@@ -17,6 +17,15 @@ pub = [f["name"] for f in meta.get("fields", []) if "ublic" in f["name"]]
 for f in pub:
     vals = get("/query", where="1=1", outFields=f, returnDistinctValues="true", returnGeometry="false")
     print("distinct", f, [x["attributes"][f] for x in vals.get("features", [])][:20])
+print("extent:", meta.get("extent"))
+for w in ("Name_Official_e LIKE '%Louise%'", "Name_Official_e LIKE '%Moraine%'", "Name_Official_e LIKE '%Agnes%'", "Name_Official_e LIKE '%Maligne%'"):
+    r = get("/query", where=w, outFields="Name_Official_e,Trail_system_reseau_de_sentiers,URL_e,General_Activity,Section_Type",
+            returnGeometry="true", outSR="4326", resultRecordCount="50")
+    fs = r.get("features", [])
+    print("W", w, len(fs), sorted({(f["attributes"]["Name_Official_e"], f["attributes"]["Trail_system_reseau_de_sentiers"]) for f in fs})[:12])
+    if fs: print("   first point:", fs[0].get("geometry", {}).get("paths", [[None]])[0][:1], fs[0]["attributes"])
+r = get("/query", where="1=1", outFields="Trail_system_reseau_de_sentiers", returnDistinctValues="true", returnGeometry="false")
+print("systems:", sorted({str(f["attributes"]["Trail_system_reseau_de_sentiers"]) for f in r.get("features", [])})[:80])
 def L(paths):
     t = 0
     for p in paths:
