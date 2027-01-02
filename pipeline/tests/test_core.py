@@ -362,3 +362,46 @@ def test_closed_areas_a_named_trail_runs_into_are_dropped_tribal_kept():
              {"name": "Private Ranch", "kind": "closed", "rings": [far]}]
     trails = [{"name": "Hamburg Trail", "source": "osm", "coords": [[-0.5, 0.5], [0.5, 0.5]]}]
     assert [a["name"] for a in keep_open_trails(areas, trails)] == ["Reservation", "Private Ranch"]
+
+
+def test_road_named_lines_go_by_tags_and_length():
+    from switchback_data import osm
+    # an untagged track with a road's name is a road, even with "Trail" earlier in the name
+    assert osm.open_to_vehicles({"highway": "track", "name": "Honeymoon Trail Road"})
+    assert not osm.open_to_vehicles({"highway": "track", "name": "Bear Canyon Trail"})
+    # a closed old road stays a trail; an open one is a road
+    assert osm.road_line({"highway": "track", "name": "Adams Well Road", "motor_vehicle": "no"}, False, 2000) is None
+    assert osm.road_line({"highway": "path", "name": "Old Chloride Road", "ohv": "yes"}, False, 1000) == "road open to vehicles"
+    # a hiking route that walks a road-named track: listed under the route, not as a trail of its own
+    assert osm.road_line({"highway": "track", "name": "Aravaipa Canyon Road"}, True, 7900) == "road walk on a hiking route"
+    # a short path named for a street is a link between streets; a long one with no motor tags stays
+    assert osm.road_line({"highway": "footway", "name": "Aries Court"}, False, 98) == "short link between streets"
+    assert osm.road_line({"highway": "path", "name": "Pine Canyon Road"}, False, 2300) is None
+    # the name alone never decides: no road word, nothing happens
+    assert osm.road_line({"highway": "path", "name": "Jeep Trail"}, False, 50) is None
+
+
+def test_a_path_beside_a_road_is_not_listed():
+    from switchback_data import osm
+    d = osm.OsmData()
+    road = [(-111.0, 34.0), (-111.0, 34.01)]
+    side = [(-111.00012, 34.0), (-111.00012, 34.01)]      # about 11 m east of the road, all the way
+    away = [(-111.002, 34.0), (-111.002, 34.01)]          # about 180 m away
+    d.vehicle_ways.append(road)
+    side2 = [(-110.99988, 34.0), (-110.99988, 34.01)]     # on the other side, as close
+    for n, c in (("North 56th Street", side), ("Riverfront Trail", side2), ("Canyon Trail", away)):
+        d.named_ways[n].append(c); d.way_info[n].append(({}, 1100)); d.roadside_candidates.append(([n], c))
+    osm.drop_roadside(d)
+    # a sidewalk named for its street goes; a named trail beside the road stays, and one away from it too
+    assert "North 56th Street" not in d.named_ways
+    assert "Riverfront Trail" in d.named_ways and "Canyon Trail" in d.named_ways
+    assert [n for n, _ in d.roadside] == ["North 56th Street"]
+
+
+def test_a_path_named_as_a_path_is_not_a_road_by_its_ending():
+    from switchback_data import osm
+    assert not osm.road_named({"highway": "cycleway", "name": "lago cycle path-two way"})
+    assert osm.road_named({"highway": "path", "name": "Arizona Trail Road"})
+    assert osm.road_named({"highway": "path", "name": "Old Path Road"})
+    assert osm.road_named({"highway": "track", "name": "Honeymoon Trail Road"})
+    assert osm.road_named({"highway": "footway", "name": "North 56th Street"})
