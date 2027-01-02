@@ -1,0 +1,22 @@
+name: Probe ways near Gold Link Trail (by hand)
+on:
+  push:
+    branches: [gold-link-probe]
+    paths: [".github/workflows/goldlink-probe.yml"]
+permissions: {contents: read}
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          sudo apt-get -qq install -y osmium-tool >/dev/null
+          curl -4 -fsL --retry 6 --retry-all-errors -o az.pbf https://download.geofabrik.de/north-america/us/arizona-latest.osm.pbf
+          osmium extract -b -111.585,33.460,-111.560,33.475 -s complete_ways az.pbf -o gl.osm.pbf
+          osmium export gl.osm.pbf -f geojsonseq --geometry-types=linestring -a type,id 2>/dev/null | python3 -c "
+          import sys,json
+          for l in sys.stdin:
+              f=json.loads(l.lstrip('\x1e')); p=f['properties']; c=f['geometry']['coordinates']
+              if p.get('highway') or p.get('route'):
+                  print(p.get('@id'), {k:v for k,v in p.items() if not k.startswith('@')}, 'from', [round(x,5) for x in c[0]], 'to', [round(x,5) for x in c[-1]], 'pts', len(c))
+          "
+          osmium tags-filter gl.osm.pbf r/route -o rel.osm.pbf && osmium cat rel.osm.pbf -f opl | grep "^r" | cut -c1-600
