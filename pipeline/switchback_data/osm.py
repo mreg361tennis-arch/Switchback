@@ -153,6 +153,9 @@ _OPEN = ("yes", "designated", "permissive", "destination")
 
 # a road named by its number ("Forest Road 783", "County Road 274", "FR 783", "FS 606", "CR 274"): ROAD_NAME only reads the
 # last word, so these slipped past it (Jan 2 2027, rest of Missouri); the tags still decide, as for other road names
+# a street named in Spanish or French ("Calle 16 de Septiembre", "Avenida Obregón", "Rue du Lac"): its first word says
+# street, so ROAD_NAME's last word misses it (Jan 2 2027: a Nogales street in an Arizona border square)
+STREET_FIRST = re.compile(r"^\s*(calle|avenida|av\.|calzada|carretera|callej[oó]n|privada|cerrada|bulevar|rue)\b", re.I)
 NUMBERED_ROAD = re.compile(r"\b(road|rd|route|rte|highway|hwy)\s*#?\s*\d+[a-z]?\s*$"
                            r"|^\s*(fr|fs|fsr|nfsr|nf|cr|sr|co\.?\s*rd)\s*[-#]?\s*\d+[a-z]?\s*$", re.I)
 # a name that is only a code ("606", "606A", "147C", "10 & 11"): not listed (her rule: number-only lines stay out);
@@ -180,7 +183,7 @@ _PATHWORD = re.compile(r"\b(path|trail|greenway|cycleway|bikeway|walkway|footpat
 
 def road_named(tags) -> bool:
     name = (tags.get("name") or "").strip()
-    m = ROAD_NAME.search(name) or NUMBERED_ROAD.search(name)
+    m = ROAD_NAME.search(name) or NUMBERED_ROAD.search(name) or STREET_FIRST.search(name)
     if not m:
         return False
     # a line mapped as a path whose name says path, trail or cycleway is not named for a road because it ends like one

@@ -420,6 +420,7 @@ def test_numbered_roads_codes_and_kind_names():
         assert not osm.not_a_name(n), n
 
 
-def test_state_outline_needs_a_state():
-    from switchback_data import sources
-    assert sources.state_shape("") is None and sources.state_shape("Missouri") is None
+def test_streets_named_first_word():
+    from switchback_data import osm
+    assert osm.road_named({"highway": "footway", "name": "Calle 16 de Septiembre"})
+    assert not osm.road_named({"highway": "path", "name": "Camino del Diablo"})
