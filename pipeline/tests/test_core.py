@@ -405,3 +405,25 @@ def test_a_path_named_as_a_path_is_not_a_road_by_its_ending():
     assert osm.road_named({"highway": "path", "name": "Old Path Road"})
     assert osm.road_named({"highway": "track", "name": "Honeymoon Trail Road"})
     assert osm.road_named({"highway": "footway", "name": "North 56th Street"})
+
+
+def test_numbered_roads_codes_and_kind_names():
+    from switchback_data import osm
+    for n in ("Forest Road 783", "County Road 274", "FR 783", "FS 606", "CR 274", "NFSR 3120"):
+        assert osm.road_named({"highway": "track", "name": n}), n
+    for n in ("Route 66 Trail", "White Connector 1", "101 Trail", "Bluff Spur"):
+        assert not osm.road_named({"highway": "path", "name": n}), n
+    for n in ("606", "606A", "147C", "10 & 11", "Unnamed Trail", "Connector", "Spur", "Informal Connector",
+              "Parking Access", "Area Access Trail"):
+        assert osm.not_a_name(n), n
+    for n in ("101 Trail", "152 Trail", "White Connector 1", "Bluff Spur", "Lake Access Trail", "Spur Cross Trail"):
+        assert not osm.not_a_name(n), n
+
+
+def test_state_outline_from_poly(tmp_path, monkeypatch):
+    from switchback_data import sources
+    (tmp_path / "osm").mkdir()
+    (tmp_path / "osm" / "testland.poly").write_text("testland\n1\n 0 0\n 2 0\n 2 2\n 0 2\nEND\n!2\n 0.5 0.5\n 1 0.5\n 1 1\nEND\nEND\n")
+    s = sources.state_shape(str(tmp_path), "https://example.invalid/testland-latest.osm.pbf")
+    from shapely.geometry import Point
+    assert s.contains(Point(1.5, 1.5)) and not s.contains(Point(3, 3)) and not s.contains(Point(0.8, 0.6))

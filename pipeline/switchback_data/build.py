@@ -271,6 +271,9 @@ def main(argv=None):
     log(f"road-named lines not listed as trails: {len({n for n, _ in od.road_lines})} names {dict(rl)}: "
         f"{sorted({(n, w) for n, w in od.road_lines})[:400]}")
     log(f"paths beside a road (sidewalks, roadside paths) not listed as trails: {len(od.roadside)}: {sorted(od.roadside)[:400]}")
+    log(f"road-named lines kept as trails (their tags keep cars off, or they are mapped as paths): {len(od.road_named_kept)}: "
+        f"{sorted(od.road_named_kept, key=lambda x: x[0])[:400]}")
+    log(f"names that don't name a trail, read as unnamed links: {len(od.not_names)} {dict(Counter(od.not_names))}")
 
     gaps = []
     # an agency's own service that didn't answer in full: USGS's copy stands in only where the live square has none of
@@ -408,6 +411,28 @@ def main(argv=None):
     edge_trails = [t for t in trails if not owned(t["start"]) and t.get("source") not in ("combo", "via")
                    and len(t.get("coords") or []) > 1] if os.environ.get("EDGE_LINKS", "yes") != "no" else []
     trails = [t for t in trails if owned(t["start"])]
+    # a name that doesn't name a trail ("606A", "Unnamed Trail", "Connector"), from any source: not a hike, but its
+    # line still joins trails together
+    unnamed = [t for t in trails if t.get("source") not in ("combo", "via") and osm_mod.not_a_name(t.get("name") or "")]
+    if unnamed:
+        log(f"not listed, the name doesn't name a trail: {sorted((t['name'], t.get('source')) for t in unnamed)}")
+        edge_trails += [t for t in unnamed if len(t.get("coords") or []) > 1]
+        gone = {id(t) for t in unnamed}; trails = [t for t in trails if id(t) not in gone]
+    # a national source's line wholly in a neighbouring state belongs with that state: a link here, never listed
+    try:
+        shape = sources.state_shape(args.cache, region.get("osm_extract", sources.GEOFABRIK_AZ))
+    except Exception as e:
+        log("state outline not read, no trail left out for being in another state:", e)
+        shape = None
+    if shape is not None:
+        from shapely.geometry import LineString, Point
+        def in_state(t):
+            c = t.get("coords") or []
+            return shape.intersects(LineString(c) if len(c) > 1 else Point(t["start"]))
+        away = [t for t in trails if t.get("source") not in ("combo", "via") and not in_state(t)]
+        log(f"not listed, wholly in another state (kept as links): {len(away)}: {sorted((t['name'], t.get('source')) for t in away)}")
+        edge_trails += [t for t in away if len(t.get("coords") or []) > 1]
+        gone = {id(t) for t in away}; trails = [t for t in trails if id(t) not in gone]
     trails.sort(key=lambda t: t["name"])
     names_before_merge = {t["name"] for t in trails}
     trails, aliases, merged = dedupe.dedupe(trails)

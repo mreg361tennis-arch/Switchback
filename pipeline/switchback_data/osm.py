@@ -41,6 +41,8 @@ class OsmData:
     borderline_tracks: set = field(default_factory=set)
     road_lines: list = field(default_factory=list)            # (name, why): road-named lines not listed as trails
     roadside_candidates: list = field(default_factory=list)   # (name, coords): named paths, checked against the roads
+    road_named_kept: list = field(default_factory=list)       # (name, tags, metres): road-named lines kept as trails, for the log
+    not_names: list = field(default_factory=list)             # names that don't name a trail, read as unnamed
     roadside: list = field(default_factory=list)              # (name, metres): paths beside a road, not listed   # tracks kept only because the name says trail
     landmarks: List[Tuple[Coord, Optional[str], str]] = field(default_factory=list)  # (coord, name, kind)
     # named places hikes turn around at that aren't sights on a trail (a campground, a mesa): for search and for
@@ -149,12 +151,36 @@ ROAD_NAME = re.compile(r"\b(road|rd|street|st|avenue|ave|drive|dr|boulevard|blvd
 _OPEN = ("yes", "designated", "permissive", "destination")
 
 
+# a road named by its number ("Forest Road 783", "County Road 274", "FR 783", "FS 606", "CR 274"): ROAD_NAME only reads the
+# last word, so these slipped past it (Jan 2 2027, rest of Missouri); the tags still decide, as for other road names
+NUMBERED_ROAD = re.compile(r"\b(road|rd|route|rte|highway|hwy)\s*#?\s*\d+[a-z]?\s*$"
+                           r"|^\s*(fr|fs|fsr|nfsr|nf|cr|sr|co\.?\s*rd)\s*[-#]?\s*\d+[a-z]?\s*$", re.I)
+# a name that is only a code ("606", "606A", "147C", "10 & 11"): not listed (her rule: number-only lines stay out);
+# "101 Trail" and "152 Trail" are names and stay
+CODE_ONLY = re.compile(r"^\s*#?\d+[a-z]?(\s*(?:&|and|/|,|\+|-)\s*#?\d+[a-z]?)*\s*$", re.I)
+# a name that says what kind of line it is rather than which trail ("Unnamed Trail", "Connector", "Spur",
+# "Parking Access", "Area Access Trail"): not a hike; "White Connector 1" and "Bluff Spur" name real trails and stay
+GENERIC_NAME = re.compile(r"^\s*(unnamed(\s+(trail|path|road))?|(informal\s+)?connector(\s+trail)?|spur(\s+trail)?"
+                          r"|parking(\s+lot)?\s+access(\s+trail)?|(area\s+)?access(\s+trail|\s+path)?|trail|path|footpath)\s*$", re.I)
+
+
+def _tagdict(t) -> dict:
+    if isinstance(t, dict):
+        return dict(t)
+    return {tg.k: tg.v for tg in t}
+
+
+def not_a_name(name: str) -> bool:
+    """A name that doesn't name a trail: listed as no hike, but the line still joins trails together."""
+    return bool(name) and bool(CODE_ONLY.match(name) or GENERIC_NAME.match(name))
+
+
 _PATHWORD = re.compile(r"\b(path|trail|greenway|cycleway|bikeway|walkway|footpath|cycle path|bike path)\b", re.I)
 
 
 def road_named(tags) -> bool:
     name = (tags.get("name") or "").strip()
-    m = ROAD_NAME.search(name)
+    m = ROAD_NAME.search(name) or NUMBERED_ROAD.search(name)
     if not m:
         return False
     # a line mapped as a path whose name says path, trail or cycleway is not named for a road because it ends like one
@@ -361,6 +387,11 @@ class _Main(osmium.SimpleHandler):
         if len(coords) < 2:
             return
         routes = self.way_routes.get(w.id, [])
+        if t.get("name") and not_a_name(t.get("name")) and (_usable_trail(t) or t.get("highway") in STREETS):
+            # read as unnamed: it joins trails together but is never listed as a hike
+            self.data.not_names.append(t.get("name"))
+            t = _tagdict(t)
+            t.pop("name", None)
         if w.id in self.wanted:
             self.way_lines[w.id] = coords
             if t.get("name"):
@@ -425,7 +456,10 @@ class _Main(osmium.SimpleHandler):
                 self.data.connectors.append(coords)
                 if not routes:
                     return
-                t = dict(t); t.pop("name", None)
+                t = _tagdict(t); t.pop("name", None)
+            elif road_named(t):
+                self.data.road_named_kept.append((t.get("name"), {k: t.get(k) for k in ("highway", "motor_vehicle", "access", "foot", "surface")
+                                                                  if t.get(k)}, round(sum(_seg_m(a, b) for a, b in zip(coords, coords[1:])))))
         if t.get("name") and _usable_trail(t) and borderline_track(t, bool(routes)):
             self.data.borderline_tracks.add(t.get("name"))
         if _usable_trail(t) or (routes and t.get("highway")):
