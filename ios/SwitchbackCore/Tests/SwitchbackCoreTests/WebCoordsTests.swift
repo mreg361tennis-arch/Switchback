@@ -286,6 +286,11 @@ final class WebCoordsTests: XCTestCase {
         XCTAssertEqual(top.count, 1); XCTAssertFalse(top[0].1)
         let other = WebCoords.extractNear("Parkplatz Seceda: 46.5744, 11.7233") + WebCoords.extractNear("登山口 35.3950, 138.7320")
         XCTAssertTrue(other.allSatisfy(\.1))
+        // a map card's accessibility note is no start, and a point labeled as the summit stays the summit even with
+        // "Start" further off (texts written for this test)
+        XCTAssertFalse(WebCoords.extractNear("Services: No wheelchair-accessible car park Coordinates: 28.4003169, 83.6891699")[0].1)
+        XCTAssertFalse(WebCoords.extractNear("Summit -41.68456°, 145.95128° GDA2020 ... Start at the Ronny Creek car park")[0].1)
+        XCTAssertTrue(WebCoords.extractNear("Start at the Ronny Creek car park: -41.6357, 145.9496. The summit is 6 km on.")[0].1)
         // two sites print the summit, one of them also prints the car park near it: only that point is tied to the start
         let s = [WebCoords.Sighting(host: "a.example", point: LonLat(83.6893, 28.4002)), .init(host: "b.example", point: LonLat(83.6895, 28.4001)),
                  .init(host: "b.example", point: LonLat(83.8050, 28.2466), atStart: true)]

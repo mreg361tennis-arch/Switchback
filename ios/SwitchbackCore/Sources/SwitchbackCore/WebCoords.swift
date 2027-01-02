@@ -39,7 +39,15 @@ public enum WebCoords {
         + #"inicio del (sendero|camino|ruta|recorrido)|partenza|parcheggio|parkplatz|ausgangspunkt|startpunkt|parkeerplaats|"#
         + #"parkering|駐車場|登山口|停车场|주차장|들머리"#, options: [.caseInsensitive])
 
-    /// Each printed point, and whether the words around it (about a sentence either side) say it is the start.
+    /// Words that say a printed point is where the walk goes, not where it starts.
+    static let goalWords = try! NSRegularExpression(pattern:
+        #"summit|peak|top\b|viewpoint|lookout|overlook|vista|lake\b|lac\b|lago\b|laguna|tarn|hut\b|refuge|refugio|rifugio|"#
+        + #"hütte|falls|waterfall|pass\b|col\b|glacier|mirador|sommet|cima\b|cumbre|gipfel|山頂|頂上|展望台"#, options: [.caseInsensitive])
+    /// Accessibility notes on map place cards ("No wheelchair-accessible car park") say nothing about a start.
+    static let notAStart = try! NSRegularExpression(pattern: #"accessible (car ?park|parking)|parking (is )?(not )?available"#, options: [.caseInsensitive])
+
+    /// Each printed point, and whether the words around it (about a sentence either side) say it is the start: a start
+    /// word there, and none of the words that name where a walk goes nearer to the point than it (0.7.7).
     public static func extractNear(_ raw: String) -> [(LonLat, Bool)] {
         var out: [LonLat] = []
         var atStart: [Bool] = []
@@ -56,7 +64,15 @@ public enum WebCoords {
             guard abs(lat) <= 90, abs(lon) <= 180, !(lat == 0 && lon == 0) else { return }
             let p = LonLat(lon, lat)
             let lo = max(0, cur.location - 160), hi = min(ns.length, cur.location + cur.length + 160)
-            let near = startWords.firstMatch(in: text, range: NSRange(location: lo, length: hi - lo)) != nil
+            let win = NSRange(location: lo, length: hi - lo)
+            func gap(_ r: NSRange) -> Int {
+                r.location + r.length <= cur.location ? cur.location - (r.location + r.length) : max(0, r.location - (cur.location + cur.length))
+            }
+            let skip = notAStart.matches(in: text, range: win).map(\.range)
+            let starts = startWords.matches(in: text, range: win).map(\.range)
+                .filter { r in !skip.contains { NSIntersectionRange($0, r).length > 0 } }.map(gap)
+            let goals = goalWords.matches(in: text, range: win).map { gap($0.range) }
+            let near = (starts.min() ?? .max) < (goals.min() ?? .max)
             if let i = out.firstIndex(where: { Geo.distance($0, p) < 5 }) { atStart[i] = atStart[i] || near }
             else { out.append(p); atStart.append(near) }
         }
