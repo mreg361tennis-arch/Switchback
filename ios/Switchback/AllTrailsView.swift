@@ -242,6 +242,10 @@ final class AllTrailsBrowser: NSObject, ObservableObject, WKNavigationDelegate, 
         // a file the page makes in memory (a blob: or data: link with a download name) is handed over only
         // when it is a GPX file, at the moment the page itself downloads it
         ucc.addUserScript(WKUserScript(source: Self.catchScript, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+        // AllTrails' "better in the app" prompts hidden (0.7.7, Settings › AllTrails tab); nothing else on the page changes
+        if UserDefaults.standard.object(forKey: AppPromptHider.settingKey) as? Bool ?? true {
+            ucc.addUserScript(WKUserScript(source: AppPromptHider.script, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
+        }
         cfg.userContentController = ucc
         view = WKWebView(frame: .zero, configuration: cfg)
         super.init()
@@ -254,6 +258,16 @@ final class AllTrailsBrowser: NSObject, ObservableObject, WKNavigationDelegate, 
     func loadHomeIfEmpty() {
         // UI tests: no AllTrails page at all; -AllTrailsBarDemo shows the bar as on a trail page, with a notice
         if Config.isUITest {
+            // a made-up page at an alltrails.com address: an app banner and pop-up to hide, a cookie notice, sign-in,
+            // an alert and the GPX export to keep
+            if ProcessInfo.processInfo.arguments.contains("-PromptDemo") {
+                view.loadHTMLString(Self.promptDemo, baseURL: URL(string: "https://www.alltrails.com/trail/us/arizona/demo"))
+                return
+            }
+            if ProcessInfo.processInfo.arguments.contains("-RealPageDemo") {
+                view.load(URLRequest(url: URL(string: "https://www.alltrails.com/trail/canada/alberta/lake-louise-lakeshore")!))
+                return
+            }
             if ProcessInfo.processInfo.arguments.contains("-AllTrailsBarDemo"), trailURL == nil {
                 trailURL = URL(string: "https://www.alltrails.com/trail/us/arizona/demo")
                 if ProcessInfo.processInfo.arguments.contains("-AllTrailsNoticeDemo") {
@@ -528,4 +542,75 @@ private final class WeakHandler: NSObject, WKScriptMessageHandler {
     func userContentController(_ ucc: WKUserContentController, didReceive m: WKScriptMessage) {
         target?.userContentController(ucc, didReceive: m)
     }
+}
+
+
+/// Hides AllTrails' prompts to open its app ("better in the app", "Open in app", app-store banners) in the AllTrails tab.
+/// It only hides elements, only on alltrails.com, only those whose short text or links are about the app, and gives the
+/// page its scrolling back if such a prompt had locked it. Sign-in, membership and paywall screens, cookie and consent
+/// notices, safety alerts and the GPX export controls are never touched: an element that mentions any of those is left
+/// alone, and a change of layout on their side leaves the page as it would be without this.
+enum AppPromptHider {
+    static let settingKey = "hideAllTrailsAppPrompts"
+    static let script = #"""
+    (() => {
+      if (!/(^|\.)alltrails\.com$/.test(location.hostname)) return;
+      const APP = /(better in (the )?app|open (in|the) (the )?app|get the app|use the app|continue in (the )?app|download the app|switch to the app|alltrails app)/i;
+      const KEEP = /(sign ?in|log ?in|sign ?up|create account|password|member|subscri|peak|plus|premium|upgrade|trial|price|cookie|consent|privacy|gdpr|alert|closure|closed|warning|danger|safety|fire|export|gpx|download (map|route|file))/i;
+      const STORE = /apps\.apple\.com|itunes\.apple\.com|play\.google\.com|alltrails\.page\.link|app\.link|onelink\.me/i;
+      const hidden = new WeakSet();
+      function fixedish(el) {
+        for (let e = el, i = 0; e && e !== document.body && i < 8; e = e.parentElement, i++) {
+          const p = getComputedStyle(e).position;
+          if (p === 'fixed' || p === 'sticky' || e.getAttribute('role') === 'dialog' || e.getAttribute('aria-modal') === 'true') return e;
+        }
+        return null;
+      }
+      function sweep() {
+        let changed = false;
+        document.querySelectorAll('a, button, div, section, aside').forEach(el => {
+          if (hidden.has(el)) return;
+          const t = (el.innerText || '').trim();
+          if (t.length === 0 || t.length > 220) return;
+          const storeLink = el.tagName === 'A' && STORE.test(el.href || '');
+          if (!(APP.test(t) || storeLink)) return;
+          const box = fixedish(el);
+          if (!box || hidden.has(box)) return;
+          const bt = (box.innerText || '').trim();
+          if (bt.length > 400 || KEEP.test(bt)) return;   // not only an app prompt: leave it
+          box.style.setProperty('display', 'none', 'important');
+          hidden.add(box); changed = true;
+        });
+        if (changed) {
+          // the prompt may have locked scrolling; give it back unless something else still covers the page
+          const modal = [...document.querySelectorAll('[role="dialog"],[aria-modal="true"]')].some(d => !hidden.has(d) && d.offsetParent !== null);
+          if (!modal) for (const e of [document.documentElement, document.body]) {
+            if (getComputedStyle(e).overflow === 'hidden') e.style.setProperty('overflow', 'auto', 'important');
+            if (getComputedStyle(e).position === 'fixed') e.style.setProperty('position', 'static', 'important');
+          }
+        }
+      }
+      sweep();
+      let pending = false;
+      new MutationObserver(() => { if (!pending) { pending = true; setTimeout(() => { pending = false; sweep(); }, 400); } })
+        .observe(document.documentElement, { childList: true, subtree: true });
+    })()
+    """#
+}
+
+
+extension AllTrailsBrowser {
+    static let promptDemo = """
+    <html><head><meta name="viewport" content="width=device-width"><style>
+    body{font:17px -apple-system;margin:0;overflow:hidden} .bar{position:fixed;bottom:0;left:0;right:0;background:#eee;padding:12px}
+    .pop{position:fixed;top:30%;left:10%;right:10%;background:#fff;border:1px solid #999;padding:20px}
+    .cookie{position:fixed;top:0;left:0;right:0;background:#ffd;padding:10px}</style></head><body>
+    <div class="cookie">We use cookies. <button>Accept cookies</button></div>
+    <h1 style="margin-top:80px">Demo Trail</h1><p>Moderate • Demo National Park</p>
+    <p><button>Sign in</button> <button>Export GPX</button></p><p>Alert: trail closed past the bridge</p>
+    <div style="height:2000px"></div>
+    <div class="pop" role="dialog" aria-modal="true">AllTrails is better in the app <a href="https://alltrails.page.link/x">Open app</a> <button>Not now</button></div>
+    <div class="bar">Get the app for offline maps <a href="https://apps.apple.com/app/id405075943">App Store</a></div>
+    </body></html>
+    """
 }

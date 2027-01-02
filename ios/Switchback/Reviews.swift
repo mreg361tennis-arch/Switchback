@@ -808,6 +808,7 @@ struct SettingsView: View {
     @State private var backupURL: URL?
     @State private var backupNote: String?
     @State private var pickingBackup = false
+    @AppStorage(AppPromptHider.settingKey) private var hideAppPrompts = true
 
     var body: some View {
         Form {
@@ -884,6 +885,12 @@ struct SettingsView: View {
                 Text(WebLookup.hasKey || keysTick < 0
                      ? "On: when you're online, Tavily (or Exa) checks where each new hike from an AllTrails page is, even when your map found it; if they disagree you choose. Off: the web only when your map and Apple's search can't place it. Details: a small line at the bottom of the card with what placed the hike and how long it took."
                      : "Needs a Tavily or Exa key below. Details: a small line at the bottom of the card with what placed the hike and how long it took.")
+            }
+            Section {
+                Toggle("Hide \"open in the app\" prompts", isOn: $hideAppPrompts)
+                    .accessibilityIdentifier("hideAppPrompts")
+            } header: { Text("AllTrails tab") } footer: {
+                Text("Hides AllTrails' banners and pop-ups asking you to use their app. Sign-in, membership, cookie notices, alerts and the GPX export stay as they are. Takes effect the next time Switchback opens.")
             }
             KeySection(title: "Hike look-up: Tavily", service: KeyStore.tavilyService,
                        note: "Optional. Answers are read once, for names only, and not kept.", onChange: { keysTick += 1 })

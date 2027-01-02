@@ -253,5 +253,26 @@ final class WebCoordsTests: XCTestCase {
         guard case .agreed(let r, _) = WebCoords.verdict(s.filter { $0.point != trailhead } + alone, anchors: [])[0] else { return XCTFail("no agreement") }
         XCTAssertLessThan(Geo.distance(r, trailhead), 300)
     }
+
+    // page text written for this test, in the layout of a trail page's header
+    func testTheParkUnderTheName() {
+        let text = "Lake Louise Lakeshore\nEasy • 4.6 (1,234) • Banff National Park\nPhotos (500)\nGet to know this 4.5-km out-and-back trail."
+        XCTAssertEqual(ParkName.read(text, after: "Lake Louise Lakeshore"), "Banff National Park")
+        XCTAssertEqual(ParkName.read("Sentier des Douaniers\nModerate • Parc naturel régional d'Armorique\n", after: "Sentier des Douaniers"),
+                       "Parc naturel régional d'Armorique")
+        // no park printed: nothing, and the trail's own name is never taken for a park
+        XCTAssertNil(ParkName.read("Falls Trail\nHard • 4.8 (900)\nLength 3.2 mi", after: "Falls Trail"))
+        XCTAssertNil(ParkName.read("Central Park Loop\nEasy\nCentral Park\n", after: "Central Park Loop"))
+        // a reviewer's words further down never count
+        XCTAssertNil(ParkName.read("Cascade Falls\nEasy\n4.5 mi\nLength\nElevation\nRoute\nReviews: better than Zion National Park", after: "Cascade Falls"))
+    }
+
+    func testCandidatesOutsideTheParkNeverDecide() {
+        let banff = ParkArea(name: "Banff National Park", bbox: [-116.6, 50.7, -115.5, 52.2], by: "test")
+        let lakeLouise = LonLat(-116.2143, 51.4165), foothills = LonLat(-114.2, 50.6), justOutside = LonLat(-115.46, 51.0)
+        XCTAssertEqual(banff.keep([foothills, lakeLouise]), [lakeLouise])
+        XCTAssertTrue(banff.contains(justOutside))          // a trailhead just outside: within the margin
+        XCTAssertEqual(banff.keep([foothills]), [foothills]) // nothing inside: as before
+    }
 }
 

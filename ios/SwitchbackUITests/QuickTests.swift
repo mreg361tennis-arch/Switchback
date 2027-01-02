@@ -384,3 +384,31 @@ final class VersionShots: XCTestCase {
         let a = XCTAttachment(screenshot: app.screenshot()); a.name = "settings-version"; a.lifetime = .keepAlways; add(a)
     }
 }
+
+/// AllTrails' app prompts hidden in the AllTrails tab; a cookie notice, sign-in, an alert and the GPX export kept.
+final class PromptShots: XCTestCase {
+    func testAppPromptsHidden() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-UITest", "-PromptDemo"]
+        app.launch()
+        let tab = app.tabBars.buttons["AllTrails"]
+        XCTAssertTrue(tab.waitForExistence(timeout: 60), "no AllTrails tab")
+        tab.tap()
+        let web = app.webViews.firstMatch
+        XCTAssertTrue(web.staticTexts["Demo Trail"].waitForExistence(timeout: 30), "the page didn't load")
+        sleep(2)
+        XCTAssertFalse(web.staticTexts["AllTrails is better in the app"].exists, "the app pop-up is still shown")
+        XCTAssertFalse(web.links["App Store"].exists, "the app banner is still shown")
+        XCTAssertTrue(web.buttons["Accept cookies"].exists, "the cookie notice was hidden")
+        XCTAssertTrue(web.buttons["Sign in"].exists && web.buttons["Export GPX"].exists, "sign-in or the GPX export was hidden")
+        let a = XCTAttachment(screenshot: app.screenshot()); a.name = "prompts-hidden"; a.lifetime = .keepAlways; add(a)
+        app.terminate()
+        // the real page, if it loads here: a picture only, to see what the hider leaves
+        app.launchArguments = ["-UITest", "-RealPageDemo"]
+        app.launch()
+        XCTAssertTrue(tab.waitForExistence(timeout: 60))
+        tab.tap()
+        sleep(25)
+        let b = XCTAttachment(screenshot: app.screenshot()); b.name = "real-page"; b.lifetime = .keepAlways; add(b)
+    }
+}

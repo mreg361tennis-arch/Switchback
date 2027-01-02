@@ -482,16 +482,22 @@ extension AllTrailsBrowser {
         // the name list (0.7.6): every state and the other countries in the search files, other names included, kept to
         // the page's state or country; a source of its own
         let index = TrailSearchStore.shared.index
-        let idxPts: [[LonLat]] = parts.map { index.named($0, region: page.region).map(\.coord) }
+        // the park the page prints (0.7.7): candidates outside it (with a margin) rank last and never decide when one inside exists
+        let park = await Self.parkArea(page, store: store)
+        let idxPts: [[LonLat]] = parts.map { park?.keep(index.named($0, region: page.region).map(\.coord)) ?? index.named($0, region: page.region).map(\.coord) }
         let idxAll = idxPts.flatMap { $0 }
         let ourPts = zip(HikeLocator.inState(parts.map { ours($0, store: store, loaded: loaded) }, state: page.region, stateAt: stateAt), idxPts)
-            .map { $0 + $1 }
-        let mapOnly = HikeLocator.inState(parts.map { ours($0, store: store, loaded: loaded) }, state: page.region, stateAt: stateAt).flatMap { $0 }
+            .map { park?.keep($0 + $1) ?? ($0 + $1) }
+        let mapOnlyAll = HikeLocator.inState(parts.map { ours($0, store: store, loaded: loaded) }, state: page.region, stateAt: stateAt).flatMap { $0 }
+        let mapOnly = park?.keep(mapOnlyAll) ?? mapOnlyAll
         var applePts: [[LonLat]]?
         func apple() async -> [[LonLat]] {
             if let a = applePts { return a }
             var a: [[LonLat]] = []
-            for part in parts { a.append(await Self.mapSearch(part + (page.region.map { ", \($0)" } ?? ""), state: page.region)) }
+            for part in parts {
+                let pts = await Self.mapSearch(part + (page.park.map { ", \($0)" } ?? "") + (page.region.map { ", \($0)" } ?? ""), state: page.region)
+                a.append(park?.keep(pts) ?? pts)
+            }
             applePts = a
             return a
         }
@@ -527,6 +533,7 @@ extension AllTrailsBrowser {
         // others; a title naming two or more places found together, or the description's names, only support one.
         // Returns what agreed, in words, or nil.
         func trusted(_ s: LonLat, web: [LonLat] = []) async -> String? {
+            if let pk = park, !pk.contains(s) { return nil }   // outside the page's park: never sure
             if HikeLocator.trailFits(page, at: s, trails: loaded) { return "your map: a trail with this name and distance" }
             let ap = await apple().flatMap { $0 }
             // 5 km, not 10: a town a few miles off (Lake Louise for Moraine Lake) must not pass for the trail
@@ -541,7 +548,9 @@ extension AllTrailsBrowser {
             let osmPts = mapOnly + idxAll
             // sources agreeing first; the description's names only break ties
             let score = ps.map { p in [osmPts, ap, web].filter { HikeLocator.agrees(p, $0, within: 5_000) }.count * 100 + min(describedCount(p), 99) }
-            return ps.indices.sorted { score[$0] != score[$1] ? score[$0] > score[$1] : $0 < $1 }.map { ps[$0] }
+            // inside the page's park first, whatever else agrees
+            let inPark = ps.map { park?.contains($0) ?? true }
+            return ps.indices.sorted { inPark[$0] != inPark[$1] ? inPark[$0] : score[$0] != score[$1] ? score[$0] > score[$1] : $0 < $1 }.map { ps[$0] }
         }
         var pending: LonLat?
         var pendingBy = ""
@@ -572,6 +581,7 @@ extension AllTrailsBrowser {
             let verdicts = WebCoords.verdict(WebCoords.sightings(f.results), anchors: anchors)
             var agreed: [(LonLat, [String])] = []
             for v in verdicts { if case .agreed(let p, let sites) = v, await inRegion(p, page: page, stateAt: stateAt) { agreed.append((p, sites)) } }
+            if let pk = park, agreed.contains(where: { pk.contains($0.0) }) { agreed = agreed.filter { pk.contains($0.0) } }
             coordVerdict = agreed.first.map { .agreed($0.0, sites: $0.1) } ?? verdicts.first(where: { if case .disagreed = $0 { return true }; return false }) ?? .none
             var at: [LonLat] = []
             if agreed.isEmpty {
@@ -736,6 +746,26 @@ extension AllTrailsBrowser {
             if PlaceKind.isOnlyAPlace(name: i.name, locality: pm.locality, subArea: pm.subAdministrativeArea, area: pm.administrativeArea, country: pm.country) { return nil }
             return LonLat(c.longitude, c.latitude)
         }
+    }
+
+    /// The park the page prints, from our own sources: a park in the loaded squares with that name, then Apple's map
+    /// search (its circle). nil when there's no park name or it can't be found: placing then works as before.
+    static func parkArea(_ page: AllTrailsPage, store: DataStore) async -> ParkArea? {
+        guard let name = page.park, !name.isEmpty else { return nil }
+        let key = Set(TrailMatcher.tokens(name))
+        if let p = store.parks.first(where: { Set(TrailMatcher.tokens($0.name)) == key }), p.bbox.count == 4 {
+            return ParkArea(name: name, bbox: p.bbox, by: "your map")
+        }
+        let req = MKLocalSearch.Request()
+        req.naturalLanguageQuery = name + (page.region.map { ", \($0)" } ?? "")
+        guard let res = try? await MKLocalSearch(request: req).start() else { return nil }
+        for i in res.mapItems.prefix(5) {
+            guard let n = i.name, Set(TrailMatcher.tokens(n)) == key else { continue }
+            let c = i.placemark.coordinate
+            let r = (i.placemark.region as? CLCircularRegion)?.radius ?? 25_000
+            return ParkArea(name: name, bbox: ParkArea.box(LonLat(c.longitude, c.latitude), radiusM: min(max(r, 3_000), 150_000)), by: "Apple's map search")
+        }
+        return nil
     }
 
     static func town(_ p: LonLat) async -> String? {
@@ -1053,7 +1083,7 @@ enum WebLookup {
     /// and order of trails walked". Only the page's name, its town and state, distance and type: never its description.
     static func query(_ page: AllTrailsPage) -> String {
         var q = page.name
-        for part in [page.near, page.region].compactMap({ $0 }) where !part.isEmpty && !q.localizedCaseInsensitiveContains(part) { q += ", " + part }
+        for part in [page.park, page.near, page.region].compactMap({ $0 }) where !part.isEmpty && !q.localizedCaseInsensitiveContains(part) { q += ", " + part }
         let type = page.routeType.map { $0 == "Out & back" ? "out-and-back" : $0.lowercased() } ?? ""
         let len = page.miles.map { String(format: "%.1f mile ", $0) } ?? ""
         return q + ": \(len)\(type.isEmpty ? "" : type + " ")hike. Trailhead, parking, and order of trails walked"
@@ -1070,7 +1100,7 @@ enum WebLookup {
         if let r = main.range(of: #"\s+via\s+"#, options: [.regularExpression, .caseInsensitive]) { main = String(main[..<r.lowerBound]) }
         let combined = main.range(of: #"(,|\band\b|\bto\b|&)"#, options: [.regularExpression, .caseInsensitive]) != nil
         var q = combined ? main : "\"\(main)\""
-        for part in [page.near, page.region].compactMap({ $0 }) where !part.isEmpty && !q.localizedCaseInsensitiveContains(part) { q += " " + part }
+        for part in [page.park, page.near, page.region].compactMap({ $0 }) where !part.isEmpty && !q.localizedCaseInsensitiveContains(part) { q += " " + part }
         return q + " trailhead parking GPS coordinates"
     }
 

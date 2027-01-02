@@ -14,6 +14,9 @@ public struct AllTrailsPage: Codable, Hashable, Sendable {
     /// "arizona", from the page's address (alltrails.com/trail/us/arizona/...).
     public var region: String?
     public var url: String
+    /// "Banff National Park": the park the page prints under the name (0.7.7). A name in the page's text, used for this
+    /// one look-up like the title and figures; nothing else is taken from the page.
+    public var park: String? = nil
 
     public init(name: String, miles: Double?, gainFeet: Double?, routeType: String?, near: String?, region: String?, url: String) {
         self.name = name; self.miles = miles; self.gainFeet = gainFeet; self.routeType = routeType
@@ -82,7 +85,9 @@ public struct AllTrailsPage: Codable, Hashable, Sendable {
         }
         var near: String?
         if let g = first(#"trail near ([A-Z][^.\n]{1,60}?)(?:\.|\n|$)"#, in: summary) { near = g[0].trimmingCharacters(in: .whitespaces) }
-        return AllTrailsPage(name: name, miles: miles, gainFeet: gain, routeType: type, near: near, region: region, url: url)
+        var page = AllTrailsPage(name: name, miles: miles, gainFeet: gain, routeType: type, near: near, region: region, url: url)
+        page.park = ParkName.read(text, after: name)
+        return page
     }
 
     static func first(_ pattern: String, in t: String) -> [String]? {
@@ -924,5 +929,60 @@ public enum MatchCheck {
         }
         return "Not verified: \(how), but the \(d.joined(separator: ", ")) \(d.count == 1 ? "differs" : "differ"). "
             + ProbableRoute.compare(page, t) + " Use GPX puts AllTrails' exact route on this card."
+    }
+}
+
+
+/// The park a trail page prints under the trail's name ("Banff National Park", "Parc national de la Vanoise").
+public enum ParkName {
+    static let kinds = #"(?:National Park(?: and Preserve)?|National Forest|National Recreation Area|National Monument|National Seashore|"#
+        + #"National Lakeshore|National Wildlife Refuge|National Grassland|State Park|State Forest|State Natural Area|Provincial Park|"#
+        + #"Regional Park|County Park|Metro Park|Nature Preserve|Nature Reserve|Natural Area|Conservation Area|Recreation Area|"#
+        + #"Wilderness(?: Area)?|Forest Preserve|Preserve|Reserve|Park)"#
+    /// In the first lines after the name: a line that is a park's name, or "… • Banff National Park" at a line's end.
+    public static func read(_ text: String, after name: String) -> String? {
+        guard let r = text.range(of: name) else { return nil }
+        let block = String(text[r.upperBound...].prefix(400))
+        let lines = block.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.prefix(6)
+        let own = Set(TrailMatcher.tokens(name))
+        for line in lines {
+            for piece in line.components(separatedBy: CharacterSet(charactersIn: "•·|")).map({ $0.trimmingCharacters(in: .whitespaces) }) {
+                guard piece.count <= 70, !piece.isEmpty else { continue }
+                let english = piece.range(of: #"^[A-Z][A-Za-z0-9'’.\- ]*\b"# + kinds + #"$"#, options: .regularExpression) != nil
+                let other = piece.range(of: #"^(Parc national|Parc naturel|Parque Nacional|Parque Natural|Parco Nazionale|Nationalpark|Naturpark|Réserve naturelle|Reserva Natural)\b.{2,50}$"#,
+                                        options: [.regularExpression, .caseInsensitive]) != nil
+                    || piece.range(of: #"^[A-ZÀ-Ý][\p{L}'’.\- ]{1,40}(Nationalpark|nationalpark)$"#, options: .regularExpression) != nil
+                guard english || other else { continue }
+                // not the trail's own name ("Lake Louise Lakeshore" is no park)
+                if Set(TrailMatcher.tokens(piece)).isSubset(of: own) { continue }
+                return piece
+            }
+        }
+        return nil
+    }
+}
+
+/// Where a park lies, once found: its box, with a margin for trailheads just outside. Used to keep the hike's candidate
+/// places inside the park the page names (0.7.7).
+public struct ParkArea: Sendable, Equatable {
+    public var name: String
+    public var bbox: [Double]       // lon, lat, lon, lat
+    public var by: String
+    public static let marginM = 5_000.0
+    public init(name: String, bbox: [Double], by: String) { self.name = name; self.bbox = bbox; self.by = by }
+    public func contains(_ p: LonLat) -> Bool {
+        guard bbox.count == 4 else { return true }
+        let dLat = Self.marginM / 110_540, dLon = Self.marginM / (111_320 * max(0.2, cos(p.lat * .pi / 180)))
+        return p.lon >= bbox[0] - dLon && p.lon <= bbox[2] + dLon && p.lat >= bbox[1] - dLat && p.lat <= bbox[3] + dLat
+    }
+    /// The candidates inside the park when any is; all of them otherwise (behave as before).
+    public func keep(_ ps: [LonLat]) -> [LonLat] {
+        let inside = ps.filter(contains)
+        return inside.isEmpty ? ps : inside
+    }
+    /// A park's box from a centre and a radius (Apple's search gives a circle for a park).
+    public static func box(_ c: LonLat, radiusM r: Double) -> [Double] {
+        let dLat = r / 110_540, dLon = r / (111_320 * max(0.2, cos(c.lat * .pi / 180)))
+        return [c.lon - dLon, c.lat - dLat, c.lon + dLon, c.lat + dLat]
     }
 }
