@@ -420,10 +420,6 @@ def test_numbered_roads_codes_and_kind_names():
         assert not osm.not_a_name(n), n
 
 
-def test_state_outline_from_poly(tmp_path, monkeypatch):
+def test_state_outline_needs_a_state():
     from switchback_data import sources
-    (tmp_path / "osm").mkdir()
-    (tmp_path / "osm" / "testland.poly").write_text("testland\n1\n 0 0\n 2 0\n 2 2\n 0 2\nEND\n!2\n 0.5 0.5\n 1 0.5\n 1 1\nEND\nEND\n")
-    s = sources.state_shape(str(tmp_path), "https://example.invalid/testland-latest.osm.pbf")
-    from shapely.geometry import Point
-    assert s.contains(Point(1.5, 1.5)) and not s.contains(Point(3, 3)) and not s.contains(Point(0.8, 0.6))
+    assert sources.state_shape("") is None and sources.state_shape("Missouri") is None

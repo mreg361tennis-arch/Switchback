@@ -420,7 +420,7 @@ def main(argv=None):
         gone = {id(t) for t in unnamed}; trails = [t for t in trails if id(t) not in gone]
     # a national source's line mostly in a neighbouring state belongs with that state: a link here, never listed
     try:
-        shape = sources.state_shape(args.cache, region.get("osm_extract", sources.GEOFABRIK_AZ))
+        shape = sources.state_shape(region.get("state", ""))
     except Exception as e:
         log("state outline not read, no trail left out for being in another state:", e)
         shape = None

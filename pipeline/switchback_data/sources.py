@@ -372,37 +372,23 @@ def mo_trail_sections(bbox) -> List[dict]:
     return out
 
 
-def state_shape(cache: str, extract_url: str):
-    """The outline Geofabrik cuts its state extract to (its .poly file beside the .osm.pbf), as a shapely shape, or
-    None when the extract has none. Lines from the national sources (USGS, Forest Service, Park Service) don't stop at
-    a state line, so a square on the border can pick up a neighbour's trails (Jan 2 2027: Shimek Forest, Iowa, in a
-    Missouri square); those belong with that state."""
-    from shapely.geometry import Polygon
-    from shapely.ops import unary_union
-    if not extract_url.endswith("-latest.osm.pbf"):
-        return None
-    url = extract_url[: -len("-latest.osm.pbf")] + ".poly"
-    path = download(url, os.path.join(cache, "osm", os.path.basename(url)))
-    rings, cur, hole, parts = [], None, False, []
-    lines = [l.strip() for l in open(path) if l.strip()]
-    for l in lines[1:]:
-        if cur is None:
-            if l == "END":
-                break
-            cur, hole = [], l.startswith("!")
-        elif l == "END":
-            if len(cur) >= 3:
-                rings.append((hole, cur))
-            cur = None
-        else:
-            x, y = l.split()[:2]
-            cur.append((float(x), float(y)))
-    outer = [Polygon(r) for h, r in rings if not h]
-    holes = [Polygon(r) for h, r in rings if h]
-    if not outer:
-        return None
-    shape = unary_union(outer)
-    if holes:
-        shape = shape.difference(unary_union(holes))
-    return shape.buffer(0.003)   # about 300 m: a trailhead on the line is still in
+TIGER_STATES = "https://tigerweb.geo.census.gov/arcgis/rest/services/TIGERweb/State_County/MapServer/0/query"
 
+
+def state_shape(state: str):
+    """The state's outline from the Census Bureau's TIGERweb (public domain), as a shapely shape, or None when the
+    region names no state. Lines from the national sources (USGS, Forest Service, Park Service) don't stop at a state
+    line, so a square on the border can pick up a neighbour's trails (Jan 2 2027: Shimek Forest, Iowa, in a Missouri
+    square); those belong with that state. Geofabrik's extract outline was tried first and is too rough for this: it
+    put most of Bonanza Bill Trail, Arizona, in New Mexico."""
+    import requests
+    from shapely.geometry import shape as to_shape
+    if not state or not re.fullmatch(r"[A-Z]{2}", state):
+        return None
+    r = requests.get(TIGER_STATES, params={"where": f"STUSAB='{state}'", "outFields": "STUSAB", "returnGeometry": "true",
+                                           "outSR": "4326", "maxAllowableOffset": "0.0002", "f": "geojson"}, timeout=120)
+    r.raise_for_status()
+    feats = r.json().get("features") or []
+    if len(feats) != 1:
+        raise ValueError(f"TIGERweb gave {len(feats)} outlines for {state}")
+    return to_shape(feats[0]["geometry"]).buffer(0.002)   # about 200 m: a trailhead on the line is still in
