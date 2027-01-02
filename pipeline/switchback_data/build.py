@@ -418,7 +418,7 @@ def main(argv=None):
         log(f"not listed, the name doesn't name a trail: {sorted((t['name'], t.get('source')) for t in unnamed)}")
         edge_trails += [t for t in unnamed if len(t.get("coords") or []) > 1]
         gone = {id(t) for t in unnamed}; trails = [t for t in trails if id(t) not in gone]
-    # a national source's line wholly in a neighbouring state belongs with that state: a link here, never listed
+    # a national source's line mostly in a neighbouring state belongs with that state: a link here, never listed
     try:
         shape = sources.state_shape(args.cache, region.get("osm_extract", sources.GEOFABRIK_AZ))
     except Exception as e:
@@ -427,10 +427,15 @@ def main(argv=None):
     if shape is not None:
         from shapely.geometry import LineString, Point
         def in_state(t):
+            # a line belongs to the state that holds most of it: one that only dips across the line (a trailhead on
+            # the border) goes with its neighbour, one mostly here stays
             c = t.get("coords") or []
-            return shape.intersects(LineString(c) if len(c) > 1 else Point(t["start"]))
+            if len(c) < 2:
+                return shape.contains(Point(t["start"]))
+            line = LineString(c)
+            return line.length == 0 or line.intersection(shape).length >= 0.5 * line.length
         away = [t for t in trails if t.get("source") not in ("combo", "via") and not in_state(t)]
-        log(f"not listed, wholly in another state (kept as links): {len(away)}: {sorted((t['name'], t.get('source')) for t in away)}")
+        log(f"not listed, mostly in another state (kept as links): {len(away)}: {sorted((t['name'], t.get('source')) for t in away)}")
         edge_trails += [t for t in away if len(t.get("coords") or []) > 1]
         gone = {id(t) for t in away}; trails = [t for t in trails if id(t) not in gone]
     trails.sort(key=lambda t: t["name"])
