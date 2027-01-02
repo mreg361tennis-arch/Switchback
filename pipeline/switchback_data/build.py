@@ -418,26 +418,35 @@ def main(argv=None):
         log(f"not listed, the name doesn't name a trail: {sorted((t['name'], t.get('source')) for t in unnamed)}")
         edge_trails += [t for t in unnamed if len(t.get("coords") or []) > 1]
         gone = {id(t) for t in unnamed}; trails = [t for t in trails if id(t) not in gone]
-    # a national source's line mostly in a neighbouring state belongs with that state: a link here, never listed
+    # a square on a state line holds real trails on both sides: every one stays, listed with the state it is really
+    # in (the state that holds most of its length) and no town from this state's list; a street abroad goes
     try:
-        shape = sources.state_shape(region.get("state", ""))
+        shapes = sources.state_shapes(grab)
     except Exception as e:
-        log("state outline not read, no trail left out for being in another state:", e)
-        shape = None
-    if shape is not None:
+        log("state outlines not read, every trail keeps the region's state:", e)
+        shapes = {}
+    if shapes:
         from shapely.geometry import LineString, Point
-        def in_state(t):
-            # a line belongs to the state that holds most of it: one that only dips across the line (a trailhead on
-            # the border) goes with its neighbour, one mostly here stays
-            c = t.get("coords") or []
-            if len(c) < 2:
-                return shape.contains(Point(t["start"]))
-            line = LineString(c)
-            return line.length == 0 or line.intersection(shape).length >= 0.5 * line.length
-        away = [t for t in trails if t.get("source") not in ("combo", "via") and not in_state(t)]
-        log(f"not listed, mostly in another state (kept as links): {len(away)}: {sorted((t['name'], t.get('source')) for t in away)}")
-        edge_trails += [t for t in away if len(t.get("coords") or []) > 1]
-        gone = {id(t) for t in away}; trails = [t for t in trails if id(t) not in gone]
+        here = region.get("state", "")
+        relabelled, abroad = Counter(), []
+        for t in trails:
+            if t.get("source") in ("combo", "via"):
+                continue
+            c = [p[:2] for p in (t.get("coords") or [])]
+            geom = LineString(c) if len(c) > 1 else Point(t["start"])
+            share = {st: (geom.intersection(sh).length if len(c) > 1 else float(sh.contains(geom))) for st, sh in shapes.items()}
+            st = max(share, key=share.get) if share and max(share.values()) > 0 else ""
+            if not st:
+                if osm_mod.road_named({"name": t.get("name") or "", "highway": "track"}):
+                    abroad.append(t)
+                continue
+            if st != here:
+                t["state"] = st
+                t.pop("city", None)   # the nearest town on this state's list is across the line
+                relabelled[st] += 1
+        log(f"trails listed with a neighbouring state: {dict(relabelled)}; streets outside the US, not listed: "
+            f"{sorted(t['name'] for t in abroad)}")
+        gone = {id(t) for t in abroad}; trails = [t for t in trails if id(t) not in gone]
     trails.sort(key=lambda t: t["name"])
     names_before_merge = {t["name"] for t in trails}
     trails, aliases, merged = dedupe.dedupe(trails)

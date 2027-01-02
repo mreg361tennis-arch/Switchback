@@ -375,20 +375,24 @@ def mo_trail_sections(bbox) -> List[dict]:
 TIGER_STATES = "https://tigerweb.geo.census.gov/arcgis/rest/services/TIGERweb/State_County/MapServer/0/query"
 
 
-def state_shape(state: str):
-    """The state's outline from the Census Bureau's TIGERweb (public domain), as a shapely shape, or None when the
-    region names no state. Lines from the national sources (USGS, Forest Service, Park Service) don't stop at a state
-    line, so a square on the border can pick up a neighbour's trails (Jan 2 2027: Shimek Forest, Iowa, in a Missouri
-    square); those belong with that state. Geofabrik's extract outline was tried first and is too rough for this: it
-    put most of Bonanza Bill Trail, Arizona, in New Mexico."""
+def state_shapes(bbox) -> Dict[str, object]:
+    """Every state outline the box touches, from the Census Bureau's TIGERweb (public domain), as {"MO": shape}.
+    A square on a state line holds real trails on both sides: each is listed with the state it is really in (Jan 2
+    2027: the Shawnee National Forest trails in an eastern Missouri square are in Illinois). Geofabrik's extract
+    outline was tried first and is too rough for this."""
     import requests
     from shapely.geometry import shape as to_shape
-    if not state or not re.fullmatch(r"[A-Z]{2}", state):
-        return None
-    r = requests.get(TIGER_STATES, params={"where": f"STUSAB='{state}'", "outFields": "STUSAB", "returnGeometry": "true",
-                                           "outSR": "4326", "maxAllowableOffset": "0.0002", "f": "geojson"}, timeout=120)
+    w, s_, e, n = bbox
+    r = requests.get(TIGER_STATES, params={"where": "1=1", "geometry": f"{w},{s_},{e},{n}", "geometryType": "esriGeometryEnvelope",
+                                           "inSR": "4326", "spatialRel": "esriSpatialRelIntersects", "outFields": "STUSAB",
+                                           "returnGeometry": "true", "outSR": "4326", "maxAllowableOffset": "0.0002",
+                                           "f": "geojson"}, timeout=180)
     r.raise_for_status()
-    feats = r.json().get("features") or []
-    if len(feats) != 1:
-        raise ValueError(f"TIGERweb gave {len(feats)} outlines for {state}")
-    return to_shape(feats[0]["geometry"]).buffer(0.002)   # about 200 m: a trailhead on the line is still in
+    out = {}
+    for f in r.json().get("features") or []:
+        st = (f.get("properties") or {}).get("STUSAB")
+        if st and f.get("geometry"):
+            out[st] = to_shape(f["geometry"])
+    if not out:
+        raise ValueError("TIGERweb gave no state outline for the square")
+    return out
