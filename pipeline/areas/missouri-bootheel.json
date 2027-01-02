@@ -1,0 +1,14 @@
+{
+ "id": "mox",
+ "name": "Missouri Bootheel",
+ "state": "MO",
+ "bbox": [
+  -90.4,
+  35.99,
+  -89.09,
+  36.49
+ ],
+ "osm_extract": "https://download.geofabrik.de/north-america/us/missouri-latest.osm.pbf",
+ "exclude_bboxes": [],
+ "cell_deg": 1.0
+}

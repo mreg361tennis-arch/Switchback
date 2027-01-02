@@ -1,0 +1,14 @@
+{
+ "id": "mox",
+ "name": "Northwestern Missouri",
+ "state": "MO",
+ "bbox": [
+  -95.78,
+  39.0,
+  -95.0,
+  40.62
+ ],
+ "osm_extract": "https://download.geofabrik.de/north-america/us/missouri-latest.osm.pbf",
+ "exclude_bboxes": [],
+ "cell_deg": 1.0
+}
