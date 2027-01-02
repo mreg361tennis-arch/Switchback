@@ -1,0 +1,16 @@
+name: Experiment - lake walks (by hand)
+on:
+  push:
+    branches: [lake-walk-rule]
+    paths: ["ci/probe/lake_probe.py", ".github/workflows/lake-probe.yml"]
+permissions: {contents: read}
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install -q -r pipeline/requirements.txt
+      - run: python ci/probe/lake_probe.py
