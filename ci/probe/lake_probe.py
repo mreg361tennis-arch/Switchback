@@ -159,6 +159,8 @@ for region, url, lat0 in REGIONS:
     for wid, nm, ids, pts in h.ways:
         for (a, pa), (b, pb) in zip(zip(ids, pts), zip(ids[1:], pts[1:])):
             pos[a] = pa; pos[b] = pb; L = seglen(pa, pb); G[a][b] = L; G[b][a] = L
+    named = [(nm, LineString(pts)) for wid, nm, ids, pts in h.ways if nm]
+    wtree = STRtree([g for _, g in named])
     # the test walks: named ways whose name says lake walk, joined by name, mostly along one lake's shore
     byname = collections.defaultdict(list)
     for wid, nm, ids, pts in h.ways:
@@ -180,8 +182,8 @@ for region, url, lat0 in REGIONS:
         if not best or best[0] < 0.7: continue
         loop = Point(m.coords[0]).distance(Point(m.coords[-1])) <= 100
         # other named paths near this shore that aren't the walk: the hard cases
-        others = len({n for wid, n, ids, pts in h.ways if n and n != nm and best[2].boundary.distance(LineString(pts)) <= 80
-                      and LineString(pts).distance(Point(m.coords[0])) <= 3000})
+        near_idx = wtree.query(Point(m.coords[0]).buffer(3000))
+        others = len({named[i][0] for i in near_idx if named[i][0] != nm and best[2].boundary.distance(named[i][1]) <= 80})
         r = build_route(m.coords[0], m.length, loop, best[2], G, pos)
         if r is None or len(r) < 2: verdict = "no route"
         else:
