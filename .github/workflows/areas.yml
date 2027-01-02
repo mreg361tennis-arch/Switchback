@@ -21,7 +21,7 @@ on:
   schedule:
     - cron: "47 9 * * 1"   # Mondays, after the Sedona data run
   push:
-    branches: [next]   # a push to next is always a test build, never the live release
+    branches: [next, osm-roads-rule]   # a push here is always a test build, never the live release
     paths: [".github/workflows/areas.yml", "pipeline/areas/**", "pipeline/switchback_data/**"]
 
 permissions:

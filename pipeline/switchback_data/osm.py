@@ -38,7 +38,10 @@ class OsmData:
     vehicle_tracks: int = 0   # named tracks open to vehicles, left out of the trail list
     # every road and track open to vehicles (named or not): an official "trail" that runs on one is a road
     vehicle_ways: List[List[Coord]] = field(default_factory=list)
-    borderline_tracks: set = field(default_factory=set)   # tracks kept only because the name says trail
+    borderline_tracks: set = field(default_factory=set)
+    road_lines: list = field(default_factory=list)            # (name, why): road-named lines not listed as trails
+    roadside_candidates: list = field(default_factory=list)   # (name, coords): named paths, checked against the roads
+    roadside: list = field(default_factory=list)              # (name, metres): paths beside a road, not listed   # tracks kept only because the name says trail
     landmarks: List[Tuple[Coord, Optional[str], str]] = field(default_factory=list)  # (coord, name, kind)
     # named places hikes turn around at that aren't sights on a trail (a campground, a mesa): for search and for
     # matching a page's name ("Plateau Point via Havasupai Gardens"); never shown as trail landmarks
@@ -139,6 +142,38 @@ def public_parking(t) -> bool:
 # Jan 1 2027: Old Jeep Trail in the McDowell Sonoran Preserve, closed to motor vehicles; the tags decide there)
 _MOTOR_NAME = re.compile(r"\b(ohv|atv|utv|4x4|4wd|motori[sz]ed|motorcycles?|snowmobiles?)\b", re.I)
 _CLOSED = ("no", "private", "agricultural", "forestry")
+# a name whose last word says road or street ("Honeymoon Trail Road", "Aries Court"): the name of a road, even with "Trail"
+# earlier in it (Jan 2 2027)
+ROAD_NAME = re.compile(r"\b(road|rd|street|st|avenue|ave|drive|dr|boulevard|blvd|lane|ln|parkway|pkwy|highway|hwy|court|ct|"
+                       r"place|pl|circle|cir|terrace|way)\.?\s*$", re.I)
+_OPEN = ("yes", "designated", "permissive", "destination")
+
+
+def road_named(tags) -> bool:
+    return bool(ROAD_NAME.search((tags.get("name") or "").strip()))
+
+
+def motor_allowed(tags) -> bool:
+    """Tags that let motor vehicles on: a car, or an OHV, ATV or motorcycle, allowed or built for."""
+    return any(tags.get(k) in _OPEN for k in ("motor_vehicle", "motorcar", "vehicle", "ohv", "atv", "motorcycle", "4wd_only")) \
+        or tags.get("4wd_only") == "recommended"
+
+
+def road_line(tags, in_hiking_route: bool, length_m: float) -> Optional[str]:
+    """A named path or track whose name says road, listed as a trail only when its tags keep motor vehicles off it and it
+    is more than a short link between streets. Returns why it isn't a trail, or None. The name alone never decides:
+    it takes the name and the tags, or the name and the length."""
+    if not road_named(tags):
+        return None
+    closed = any(tags.get(k) in _CLOSED for k in ("motor_vehicle", "motorcar", "vehicle", "access"))
+    if motor_allowed(tags) and not closed:
+        return "road open to vehicles"
+    if tags.get("highway") == "track" and not closed:
+        # a road-named track: a hiking route may walk it, but it is listed under the route's name, not as a trail
+        return "road walk on a hiking route" if in_hiking_route else "road (a track with a road's name)"
+    if tags.get("highway") != "track" and not in_hiking_route and length_m < 400 and not closed:
+        return "short link between streets"
+    return None
 
 
 def open_to_vehicles(tags, in_hiking_route: bool = False) -> bool:
@@ -166,7 +201,8 @@ def open_to_vehicles(tags, in_hiking_route: bool = False) -> bool:
     if any(tags.get(k) in ("yes", "designated", "permissive", "destination") for k in ("motor_vehicle", "motorcar", "4wd_only")) \
             or tags.get("4wd_only") == "recommended" or "vehicle" in name:
         return True
-    return not (" trail" in name or name.startswith("trail"))
+    # an untagged track counts as a trail only when its name ends as one ("Honeymoon Trail Road" is a road)
+    return road_named(tags) or not (" trail" in name or name.startswith("trail"))
 
 
 def borderline_track(tags, in_hiking_route: bool = False) -> bool:
@@ -368,6 +404,15 @@ class _Main(osmium.SimpleHandler):
             if sum(_seg_m(a, b) for a, b in zip(coords, coords[1:])) < 400:
                 self.data.connectors.append(coords)
             return
+        if t.get("name") and _usable_trail(t):
+            why = road_line(t, bool(routes), sum(_seg_m(a, b) for a, b in zip(coords, coords[1:])))
+            if why:
+                # not listed as a trail; it can still join trails together, and a hiking route keeps its line
+                self.data.road_lines.append((t.get("name"), why))
+                self.data.connectors.append(coords)
+                if not routes:
+                    return
+                t = dict(t); t.pop("name", None)
         if t.get("name") and _usable_trail(t) and borderline_track(t, bool(routes)):
             self.data.borderline_tracks.add(t.get("name"))
         if _usable_trail(t) or (routes and t.get("highway")):
@@ -378,7 +423,11 @@ class _Main(osmium.SimpleHandler):
                 parts = [p for p in re.split(r"\s*(?:\s/\s|;)\s*", name) if len(p) >= 3]
                 ref = (t.get("ref") or "").strip()
                 alts = other_names(t) + ([f"{name} {ref}"] if ref and ref.lower() not in name.lower() else [])
-                for n in (parts if len(parts) > 1 else [name]):
+                keys = parts if len(parts) > 1 else [name]
+                if t.get("highway") != "track" and not routes:
+                    # checked once the roads are read: a path that runs beside a road is a sidewalk or roadside path
+                    self.data.roadside_candidates.append((keys, coords))
+                for n in keys:
                     self.data.named_ways[n].append(coords)
                     self.data.way_aka[n].update(alts)
                     info = {k: t[k] for k in ("surface", "dog", "wheelchair", "fee") if t.get(k)}
@@ -443,7 +492,61 @@ def read_osm(path: str) -> OsmData:
     main = _Main(rel.way_routes, {w for ws in flat.values() for w in ws})
     main.apply_file(path, locations=True, idx="flex_mem")
     main.data.route_relations = relation_records(rel.rels, flat, main.way_lines, main.way_names)
+    drop_roadside(main.data)
     return main.data
+
+
+ROADSIDE_M = 15.0      # a path this close to a road's centre line runs beside it
+ROADSIDE_SHARE = 0.8   # for this much of its length: a sidewalk or roadside path, not a hike
+
+
+def beside_share(coords: List[Coord], tree, roads) -> float:
+    from shapely.geometry import LineString
+    import math
+    lat0 = coords[0][1]; kx = 111_320 * math.cos(math.radians(lat0)); ky = 110_540.0
+    tol = ROADSIDE_M / ky
+    line = LineString(coords)
+    near = [roads[i] for i in tree.query(line.buffer(tol * 2))]
+    if not near:
+        return 0.0
+    L = sum(_seg_m(a, b) for a, b in zip(coords, coords[1:]))
+    n = max(2, int(L // 20) + 1)
+    hit = 0
+    for k in range(n):
+        p = line.interpolate(k / (n - 1), normalized=True)
+        # distances in metres: scale the degree offsets
+        for r in near:
+            q = r.interpolate(r.project(p))
+            if math.hypot((q.x - p.x) * kx, (q.y - p.y) * ky) <= ROADSIDE_M:
+                hit += 1
+                break
+    return hit / n
+
+
+def drop_roadside(d: "OsmData") -> None:
+    """A named path that runs beside a road for most of its length (a sidewalk, a roadside multi-use path) is not listed
+    as a trail; it still joins trails together. Decided by where it lies, not by its name (Jan 2 2027)."""
+    if not d.roadside_candidates or not d.vehicle_ways:
+        return
+    from shapely.geometry import LineString
+    from shapely.strtree import STRtree
+    roads = [LineString(c) for c in d.vehicle_ways if len(c) >= 2]
+    tree = STRtree(roads)
+    for keys, coords in d.roadside_candidates:
+        if beside_share(coords, tree, roads) < ROADSIDE_SHARE:
+            continue
+        for name in keys:
+            ways = d.named_ways.get(name, [])
+            for i, c in enumerate(ways):
+                if c is coords:
+                    ways.pop(i)
+                    if i < len(d.way_info.get(name, [])):
+                        d.way_info[name].pop(i)
+                    break
+            if name in d.named_ways and not ways:
+                d.named_ways.pop(name, None)
+        d.connectors.append(coords)
+        d.roadside.append((" / ".join(keys), round(sum(_seg_m(a, b) for a, b in zip(coords, coords[1:])))))
 
 
 def relation_records(rels: Dict[int, dict], flat: Dict[int, List[int]], lines: Dict[int, List[Coord]],

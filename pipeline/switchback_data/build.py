@@ -267,6 +267,10 @@ def main(argv=None):
         f"{len(od.trailheads)} trailheads, {len(od.parking)} parking, {len(od.parks)} park areas, "
         f"{od.vehicle_tracks} named roads open to vehicles left out of the trail list")
     log(f"borderline tracks kept (name says trail, tags say nothing about vehicles): {sorted(od.borderline_tracks)}")
+    rl = Counter(w for _, w in od.road_lines)
+    log(f"road-named lines not listed as trails: {len({n for n, _ in od.road_lines})} names {dict(rl)}: "
+        f"{sorted({(n, w) for n, w in od.road_lines})[:400]}")
+    log(f"paths beside a road (sidewalks, roadside paths) not listed as trails: {len(od.roadside)}: {sorted(od.roadside)[:400]}")
 
     gaps = []
     # an agency's own service that didn't answer in full: USGS's copy stands in only where the live square has none of
