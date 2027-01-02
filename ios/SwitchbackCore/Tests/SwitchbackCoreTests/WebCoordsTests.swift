@@ -274,5 +274,14 @@ final class WebCoordsTests: XCTestCase {
         XCTAssertTrue(banff.contains(justOutside))          // a trailhead just outside: within the margin
         XCTAssertEqual(banff.keep([foothills]), [foothills]) // nothing inside: as before
     }
+
+    func testALongWalkNamedForItsDestinationIsNotSureFromCoordinates() {
+        func page(_ n: String, _ mi: Double, _ t: String) -> AllTrailsPage {
+            AllTrailsPage(name: n, miles: mi, gainFeet: 3000, routeType: t, near: nil, region: "gandaki", url: "https://www.alltrails.com/trail/x")
+        }
+        XCTAssertTrue(WebPlacing.mayBeDestination(page("Poon Hill Trek", 24, "Out & back")))
+        XCTAssertFalse(WebPlacing.mayBeDestination(page("Poon Hill Trek", 6, "Out & back")))       // short: the start is near
+        XCTAssertFalse(WebPlacing.mayBeDestination(page("Abel Tasman Coast Track", 37, "Point to point")))  // no destination word
+    }
 }
 

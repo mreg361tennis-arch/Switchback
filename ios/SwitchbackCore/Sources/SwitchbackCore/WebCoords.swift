@@ -395,3 +395,16 @@ public extension PlaceChoice {
         "You picked this place near \(town ?? "here") from \(n) places that fit \(page.name)" + (by.isEmpty ? "." : ", found by \(by).")
     }
 }
+
+
+public extension WebPlacing {
+    static let destinationWords: Set<String> = ["hill", "peak", "mount", "mountain", "summit", "lake", "lakes", "laguna", "lago", "lac",
+        "lookout", "overlook", "viewpoint", "mirador", "falls", "waterfall", "pass", "glacier", "icefield", "base", "hut", "refuge",
+        "tarn", "col", "pico", "cerro", "point", "dome", "ridge"]
+    /// A walk of more than 8 km one way whose name says where it goes: coordinates printed for it may be of the destination.
+    static func mayBeDestination(_ page: AllTrailsPage) -> Bool {
+        guard let mi = page.miles else { return false }
+        let oneWayKm = mi * 1.609344 / (page.routeType == "Point to point" ? 1 : 2)
+        return oneWayKm > 8 && TrailMatcher.tokens(page.name).contains(where: destinationWords.contains)
+    }
+}

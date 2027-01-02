@@ -592,6 +592,9 @@ extension AllTrailsBrowser {
             switch WebPlacing.decide(agreed: agreed, namePoints: at, pending: pending) {
             case .byCoords(let p, let sites):
                 let how = sites.count >= 2 ? "coordinates printed on \(sites.joined(separator: " and ")) (\(src))" : "coordinates printed on \(sites[0]) (\(src)), near the trail-name list's place"
+                // a long walk named for where it goes (Poon Hill, a lake, a pass): the printed point is as likely the
+                // destination as the start, so it places the hike but isn't sure (0.7.7)
+                if WebPlacing.mayBeDestination(page) { return (.unconfirmed(p), how + "; maybe the hike's destination, not its start", true) }
                 return (.one(p), how, true)
             case .several(let ps): return (.several(await ranked(ps, web: ps)), "", true)
             case .confirmed(let p): return (.one(p), "\(pendingBy), confirmed on the web (\(src))", true)
