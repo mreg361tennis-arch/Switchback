@@ -1,0 +1,17 @@
+name: Probe state outline services (by hand)
+on:
+  push:
+    branches: [state-line-probe]
+    paths: [".github/workflows/state-probe.yml"]
+permissions: {contents: read}
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          for u in "https://tigerweb.geo.census.gov/arcgis/rest/services/TIGERweb/State_County/MapServer?f=json" \
+                   "https://carto.nationalmap.gov/arcgis/rest/services/govunits/MapServer?f=json"; do
+            echo "== $u"; curl -s -m 60 "$u" | python3 -c "import sys,json; d=json.load(sys.stdin); [print(l['id'],l['name']) for l in d.get('layers',[])]" || echo failed
+          done
+          q="where=STUSAB%3D%27MO%27&outFields=NAME,STUSAB&returnGeometry=true&outSR=4326&maxAllowableOffset=0.0005&f=geojson"
+          curl -s -m 120 "https://tigerweb.geo.census.gov/arcgis/rest/services/TIGERweb/State_County/MapServer/0/query?$q" | python3 -c "import sys,json; d=json.load(sys.stdin); f=d['features'][0]; g=f['geometry']; print(f['properties'], g['type'], sum(len(r) for p in ([g['coordinates']] if g['type']=='Polygon' else g['coordinates']) for r in p))" || echo tiger-query-failed
