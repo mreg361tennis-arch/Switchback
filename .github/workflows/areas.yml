@@ -21,7 +21,7 @@ on:
   schedule:
     - cron: "47 9 * * 1"   # Mondays, after the Sedona data run
   push:
-    branches: [next, osm-roads-rule, missouri-rest]   # a push here is always a test build, never the live release
+    branches: [next, osm-roads-rule, missouri-rest, names-live]   # a push here is always a test build, never the live release
     paths: [".github/workflows/areas.yml", "pipeline/areas/**", "pipeline/switchback_data/**"]
 
 permissions:
@@ -45,7 +45,7 @@ jobs:
       - id: c
         working-directory: pipeline
         run: |
-          A="${{ github.event.inputs.areas || 'missouri-west missouri-northwest missouri-northeast missouri-strip missouri-bootheel' }}"
+          A="${{ github.event.inputs.areas || 'arizona missouri-east' }}"
           F=$(for a in $A; do printf 'areas/%s.json ' "$a"; done)
           python -m switchback_data.cells $F cells "$BASE" > /tmp/all.json
           python -c "import json,sys;p=json.load(open('/tmp/all.json'));o='${{ github.event.inputs.only }}';p=[x for x in p if o in x];print('cells='+json.dumps(p))" >> "$GITHUB_OUTPUT"
